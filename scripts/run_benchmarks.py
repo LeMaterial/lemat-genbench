@@ -51,8 +51,10 @@ from lemat_genbench.benchmarks.uniqueness_benchmark import UniquenessBenchmark
 from lemat_genbench.preprocess.distribution_preprocess import DistributionPreprocessor
 from lemat_genbench.preprocess.fingerprint_preprocess import FingerprintPreprocessor
 from lemat_genbench.preprocess.multi_mlip_preprocess import (
+    DEFAULT_MATMUL_PRECISION,
     MultiMLIPStabilityPreprocessor,
 )
+from lemat_genbench.preprocess.reference_energies import configure_hull_method
 from lemat_genbench.preprocess.validity_preprocess import ValidityPreprocessor
 from lemat_genbench.utils.logging import logger
 
@@ -639,6 +641,9 @@ def run_remaining_preprocessors(
             extract_embeddings=extract_embeddings,
             timeout=300,
             n_jobs=mlip_n_jobs,
+            matmul_precision=preprocessor_config_from_file.get(
+                "matmul_precision", DEFAULT_MATMUL_PRECISION
+            ),
         )
 
         # Add progress bar for structure processing
@@ -960,6 +965,7 @@ def main():
         # Load benchmark configuration
         logger.info(f"Loading benchmark configuration: {args.config}")
         config = load_benchmark_config(args.config)
+        configure_hull_method(config)
 
         # Add fingerprint method to config (use config file value as default, override with command line if provided)
         if (

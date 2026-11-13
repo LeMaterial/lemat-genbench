@@ -45,6 +45,7 @@ from lemat_genbench.preprocess.distribution_preprocess import DistributionPrepro
 from lemat_genbench.preprocess.multi_mlip_preprocess import (
     MultiMLIPStabilityPreprocessor,
 )
+from lemat_genbench.preprocess.reference_energies import configure_hull_method
 from lemat_genbench.utils.logging import logger
 
 
@@ -635,6 +636,7 @@ def main():
         # Load benchmark configuration
         logger.info(f"Loading benchmark configuration: {args.config}")
         config = load_benchmark_config(args.config)
+        configure_hull_method(config)
         logger.info(f"✅ Loaded configuration: {config.get('type', 'unknown')}")
 
         # Determine benchmark families to run
