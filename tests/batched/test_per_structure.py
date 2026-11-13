@@ -1,4 +1,4 @@
-"""Literal per-structure properties, pinned to the output of upstream main."""
+"""Literal per-structure properties: upstream main's output plus each failed model's error."""
 
 import time
 from copy import deepcopy
@@ -57,6 +57,7 @@ def test_per_structure_literal_properties(monkeypatch, case):
         mlip_names=list(calculators), timeout=0.1 if case == "one_model_times_out" else 1,
         calculate_formation_energy=formation, calculate_energy_above_hull=hull,
     )
+    assert preprocessor.config.execution_mode == "per_structure"
     structure = Structure(
         Lattice.cubic(4), ["Na", "Cl"], [[0, 0, 0], [0.5, 0.5, 0.5]],
         properties={"source": "upstream-parity"},
@@ -79,6 +80,8 @@ def test_per_structure_literal_properties(monkeypatch, case):
     if hull:
         scalars.update(e_above_hull=0.25, relaxed_e_above_hull=0.25)
     expected = {"source": "upstream-parity"}
+    if error:  # the one addition over upstream: the failed model's error text
+        expected["mlip_error_mace"] = error
     for name, energy in [("orb", 1.0), ("mace", 3.0)]:
         if name == "mace" and error:
             continue

@@ -10,6 +10,7 @@ import gc
 import multiprocessing
 import warnings
 from dataclasses import dataclass, field
+from numbers import Integral
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -17,7 +18,11 @@ import torch
 from func_timeout import FunctionTimedOut, func_timeout
 from pymatgen.core import Structure
 
-from lemat_genbench.preprocess.base import BasePreprocessor, PreprocessorConfig
+from lemat_genbench.preprocess.base import (
+    BasePreprocessor,
+    PreprocessorConfig,
+    PreprocessorResult,
+)
 from lemat_genbench.utils.logging import logger
 
 multiprocessing.set_start_method("spawn", force=True)
@@ -110,6 +115,15 @@ def _get_or_create_calculator(mlip_name: str, mlip_config: Dict[str, Any]):
     return cache[cache_key]
 
 
+_BATCHED_DEFAULTS = {
+    "workers_per_model": 8,
+    "structures_per_worker": 16,
+    "max_atoms_per_worker": "auto",
+    "uma_fixes": True,
+    "max_requests": 1000,
+}
+
+
 def _merge_model_config(mlip_name, mlip_config):
     """Apply the same model defaults for logging and both execution modes."""
     defaults = {
@@ -118,6 +132,42 @@ def _merge_model_config(mlip_name, mlip_config):
         "uma": {"task": "omat", "device": "cpu"},
     }
     return {**defaults.get(mlip_name, {"device": "cpu"}), **mlip_config}
+
+
+def _validate_execution_settings(execution_mode, matmul_precision, batched):
+    """Validate execution settings and their compatibility.
+
+    Parameters
+    ----------
+    execution_mode : str
+        Per-structure or batched execution mode.
+    matmul_precision : str or None
+        Requested float32 matrix multiplication precision.
+    batched : dict
+        Batched settings merged with the defaults.
+    """
+    if execution_mode not in ("per_structure", "batched"):
+        raise ValueError("execution_mode must be 'per_structure' or 'batched'")
+    if matmul_precision not in MATMUL_PRECISIONS:
+        raise ValueError("matmul_precision must be 'highest', 'high' or None")
+    if execution_mode == "batched" and matmul_precision is None:
+        raise ValueError("batched mode requires matmul_precision='highest' or 'high'")
+    unknown = batched.keys() - _BATCHED_DEFAULTS.keys()
+    if unknown:
+        raise ValueError(f"Unknown batched keys: {', '.join(map(str, unknown))}")
+    for key in (
+        "workers_per_model",
+        "structures_per_worker",
+        "max_requests",
+        "max_atoms_per_worker",
+    ):
+        value = batched[key]
+        if key == "max_atoms_per_worker" and (value is None or value == "auto"):
+            continue
+        if isinstance(value, bool) or not isinstance(value, Integral) or value <= 0:
+            raise ValueError(f"{key} must be a positive integer")
+    if not isinstance(batched["uma_fixes"], bool):
+        raise ValueError("uma_fixes must be a bool")
 
 
 def _initialize_worker_models(
@@ -143,6 +193,7 @@ def _initialize_worker_models(
 # Float32 matmul precision set after the models are loaded; None keeps what the loaders set.
 DEFAULT_MATMUL_PRECISION = None
 MATMUL_PRECISIONS = ("highest", "high", None)
+_UNSET_MATMUL_PRECISION = object()
 
 
 @dataclass
@@ -166,11 +217,16 @@ class MultiMLIPStabilityPreprocessorConfig(PreprocessorConfig):
     extract_embeddings : bool
         Whether to extract embeddings
     timeout : int
-        Timeout per structure per MLIP (seconds)
+        Timeout per structure per MLIP (seconds) in per_structure mode
+    execution_mode : str
+        per_structure (default) or batched model passes
     matmul_precision : str or None
         Float32 matmul precision enforced after loading the models: "highest"
-        (TF32 off) or "high" (TF32 on). None (default) leaves whatever the model
-        loaders set; loading ORB sets "high" for the whole process.
+        (TF32 off) or "high" (TF32 on). Defaults to "highest" in batched mode,
+        which rejects None. Per-structure mode defaults to None, leaving whatever
+        the loaders set; loading ORB sets "high" for the whole process.
+    batched : Dict[str, Any]
+        Worker, batch and relaxation request settings
     """
 
     mlip_names: List[str] = field(default_factory=lambda: ["orb", "mace", "uma"])
@@ -183,7 +239,21 @@ class MultiMLIPStabilityPreprocessorConfig(PreprocessorConfig):
     calculate_energy_above_hull: bool = True
     extract_embeddings: bool = True
     timeout: int = 300
-    matmul_precision: Optional[str] = DEFAULT_MATMUL_PRECISION
+    execution_mode: str = "per_structure"
+    matmul_precision: Optional[str] = _UNSET_MATMUL_PRECISION
+    batched: Dict[str, Any] = field(default_factory=lambda: dict(_BATCHED_DEFAULTS))
+
+    def __post_init__(self):
+        if self.matmul_precision is _UNSET_MATMUL_PRECISION:
+            self.matmul_precision = (
+                "highest"
+                if self.execution_mode == "batched"
+                else DEFAULT_MATMUL_PRECISION
+            )
+        if self.execution_mode == "batched":
+            _validate_execution_settings(
+                self.execution_mode, self.matmul_precision, self.batched
+            )
 
 
 class MultiMLIPStabilityPreprocessor(BasePreprocessor):
@@ -210,11 +280,16 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
     extract_embeddings : bool
         Whether to extract embeddings
     timeout : int
-        Timeout per structure per MLIP (seconds)
+        Timeout per structure per MLIP (seconds) in per_structure mode
+    execution_mode : str
+        per_structure (default) or batched model passes
     matmul_precision : str or None
         Float32 matmul precision enforced after loading the models: "highest"
-        (TF32 off) or "high" (TF32 on). None (default) leaves whatever the model
-        loaders set; loading ORB sets "high" for the whole process.
+        (TF32 off) or "high" (TF32 on). Defaults to "highest" in batched mode,
+        which rejects None. Per-structure mode defaults to None, leaving whatever
+        the loaders set; loading ORB sets "high" for the whole process.
+    batched : Dict[str, Any]
+        Worker, batch and relaxation request settings
     name : str, optional
         Custom name for the preprocessor
     description : str, optional
@@ -237,14 +312,24 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
         description: str = None,
         n_jobs: int = 4,  # Use 4 cores to balance speed and memory
         *,
-        matmul_precision: Optional[str] = DEFAULT_MATMUL_PRECISION,
+        execution_mode: str = "per_structure",
+        matmul_precision: Optional[str] = _UNSET_MATMUL_PRECISION,
+        batched: Dict[str, Any] = None,
     ):
-        if matmul_precision not in MATMUL_PRECISIONS:
-            raise ValueError("matmul_precision must be 'highest', 'high' or None")
+        if matmul_precision is _UNSET_MATMUL_PRECISION:
+            matmul_precision = (
+                "highest" if execution_mode == "batched" else DEFAULT_MATMUL_PRECISION
+            )
+        batched = {**_BATCHED_DEFAULTS, **(batched if batched is not None else {})}
+        _validate_execution_settings(execution_mode, matmul_precision, batched)
 
         # Set defaults
         if mlip_names is None:
             mlip_names = ["orb", "mace", "uma"]
+        if execution_mode == "batched":
+            for mlip_name in mlip_names:
+                if mlip_name not in ("orb", "mace", "uma"):
+                    raise ValueError(f"Unknown batched MLIP: {mlip_name!r}")
         if mlip_configs is None:
             mlip_configs = {}
         if relaxation_config is None:
@@ -274,11 +359,27 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
             calculate_energy_above_hull=calculate_energy_above_hull,
             extract_embeddings=extract_embeddings,
             timeout=timeout,
+            execution_mode=execution_mode,
             matmul_precision=matmul_precision,
+            batched=batched,
         )
 
         # Configure models (will be loaded in each worker process)
         _initialize_worker_models(self.config.mlip_names, self.config.mlip_configs)
+
+    def run(self, structures: list[Structure]) -> PreprocessorResult:
+        """Process structures using the configured per-structure or batched mode.
+
+        Parameters
+        ----------
+        structures : list[Structure]
+            Input structures to preprocess.
+        """
+        if self.config.execution_mode == "batched":
+            from lemat_genbench.batched.stage import run_batched_stage
+
+            return run_batched_stage(structures, self.config)
+        return super().run(structures)
 
     def _get_process_attributes(self) -> Dict[str, Any]:
         """Get the attributes for the process_structure method."""
@@ -426,6 +527,7 @@ def _merge_mlip_results(
     vector_metrics = {"forces": []}
     for mlip_name, result in mlip_results.items():
         if "error" in result:
+            structure.properties[f"mlip_error_{mlip_name}"] = result["error"]
             continue
         for metric_name in scalar_metrics:
             if metric_name in result and result[metric_name] is not None:
