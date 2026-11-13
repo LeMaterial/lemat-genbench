@@ -419,6 +419,8 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
             for mlip_name, result in mlip_results.items():
                 if "error" not in result:
                     _store_mlip_properties(structure, mlip_name, result)
+                else:
+                    structure.properties[f"mlip_error_{mlip_name}"] = result["error"]
 
             # Calculate and store ensemble statistics
             _calculate_ensemble_statistics(structure, scalar_metrics, vector_metrics)

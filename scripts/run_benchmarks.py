@@ -17,6 +17,7 @@ Usage:
 """
 
 import argparse
+import copy
 import gc
 import json
 import os
@@ -48,6 +49,11 @@ from lemat_genbench.benchmarks.sun_benchmark import (
     SUNBenchmark,  # Updated SUN benchmark
 )
 from lemat_genbench.benchmarks.uniqueness_benchmark import UniquenessBenchmark
+from lemat_genbench.preprocess.coverage import (
+    coverage_warnings,
+    mlip_coverage,
+    preprocessor_coverage,
+)
 from lemat_genbench.preprocess.distribution_preprocess import DistributionPreprocessor
 from lemat_genbench.preprocess.fingerprint_preprocess import FingerprintPreprocessor
 from lemat_genbench.preprocess.multi_mlip_preprocess import (
@@ -55,6 +61,7 @@ from lemat_genbench.preprocess.multi_mlip_preprocess import (
 )
 from lemat_genbench.preprocess.validity_preprocess import ValidityPreprocessor
 from lemat_genbench.utils.logging import logger
+from lemat_genbench.utils.provenance import collect_provenance
 
 
 def get_memory_usage():
@@ -404,14 +411,19 @@ def create_preprocessor_config(
 
 
 def run_validity_preprocessing_and_filtering(
-    structures, config: Dict[str, Any], monitor_memory: bool = False
+    structures,
+    config: Dict[str, Any],
+    monitor_memory: bool = False,
+    *,
+    return_preprocessor_result: bool = False,
 ):
     """Run validity preprocessing and generate benchmark result, then filter to valid structures only.
 
     Returns
     -------
     tuple
-        (validity_benchmark_result, valid_structures, validity_filtering_metadata)
+        (validity_benchmark_result, valid_structures, validity_filtering_metadata).
+        If return_preprocessor_result is True, append validity_preprocessor_result.
     """
     # Log initial memory usage
     log_memory_usage("before validity processing", force_log=monitor_memory)
@@ -513,7 +525,31 @@ def run_validity_preprocessing_and_filtering(
     # Log final memory usage
     log_memory_usage("after validity filtering", force_log=monitor_memory)
 
+    if return_preprocessor_result:
+        return (
+            validity_benchmark_result,
+            valid_structures,
+            validity_filtering_metadata,
+            validity_preprocessor_result,
+        )
     return validity_benchmark_result, valid_structures, validity_filtering_metadata
+
+
+def _log_empty_preprocessor_output(name, result):
+    """Report when a remaining preprocessor lost every input."""
+    if result.n_input_structures > 0 and not result.processed_structures:
+        reason = preprocessor_coverage(result)["empty_output_reason"]
+        logger.error(f"Preprocessor {name} returned zero structures: {reason}")
+
+
+def _log_coverage(coverage):
+    """Log each coverage gap, or a summary when preprocessing is complete."""
+    messages = coverage_warnings(coverage)
+    if messages:
+        for message in messages:
+            logger.warning(message)
+    else:
+        logger.info("Preprocessing coverage: no missing values or failures")
 
 
 def run_remaining_preprocessors(
@@ -552,6 +588,7 @@ def run_remaining_preprocessors(
             fingerprint_method=fingerprint_method
         )
         fingerprint_result = fingerprint_preprocessor(processed_structures)
+        _log_empty_preprocessor_output("fingerprint", fingerprint_result)
         processed_structures = fingerprint_result.processed_structures
         preprocessor_results["fingerprint"] = fingerprint_result
         elapsed_time = time.time() - start_time
@@ -570,6 +607,7 @@ def run_remaining_preprocessors(
         start_time = time.time()
         dist_preprocessor = DistributionPreprocessor()
         dist_result = dist_preprocessor(processed_structures)
+        _log_empty_preprocessor_output("distribution", dist_result)
         processed_structures = dist_result.processed_structures
         preprocessor_results["distribution"] = dist_result
         elapsed_time = time.time() - start_time
@@ -646,6 +684,7 @@ def run_remaining_preprocessors(
             f"🔥 Processing {len(processed_structures)} valid structures with MLIP models..."
         )
         mlip_result = mlip_preprocessor(processed_structures)
+        _log_empty_preprocessor_output("multi_mlip", mlip_result)
         processed_structures = mlip_result.processed_structures
         preprocessor_results["multi_mlip"] = mlip_result
         elapsed_time = time.time() - start_time
@@ -816,6 +855,9 @@ def save_results(
     run_name: str,
     config_name: str,
     n_total_structures: int,
+    *,
+    coverage: Dict[str, Any] | None = None,
+    provenance: Dict[str, Any] | None = None,
 ):
     """Save benchmark results to JSON file."""
     # Create results directory
@@ -846,6 +888,10 @@ def save_results(
         "validity_filtering": validity_filtering_metadata,
         "results": all_results,
     }
+    if coverage is not None:
+        output_data["coverage"] = coverage
+    if provenance is not None:
+        output_data["run_info"]["provenance"] = provenance
 
     # Save to JSON
     with open(filepath, "w") as f:
@@ -966,6 +1012,9 @@ def main():
             args.fingerprint_method != "short-bawl"
         ):  # Only override if explicitly specified
             config["fingerprint_method"] = args.fingerprint_method
+        # Keep the configuration as loaded. The rest of the run record is collected when
+        # results are saved, so its CUDA query runs after the preprocessing worker pools.
+        loaded_config = copy.deepcopy(config)
         logger.info(f"✅ Loaded configuration: {config.get('type', 'unknown')}")
         logger.info(
             f"🔍 Using fingerprint method: {config.get('fingerprint_method', args.fingerprint_method)}"
@@ -1011,11 +1060,15 @@ def main():
         log_memory_usage("after loading structures", force_log=args.monitor_memory)
 
         # Step 1: Run validity processing and filtering
-        validity_result, valid_structures, validity_filtering_metadata = (
-            run_validity_preprocessing_and_filtering(
-                structures, config, args.monitor_memory
-            )
+        (
+            validity_result,
+            valid_structures,
+            validity_filtering_metadata,
+            validity_preprocessor_result,
+        ) = run_validity_preprocessing_and_filtering(
+            structures, config, args.monitor_memory, return_preprocessor_result=True
         )
+        coverage = {"validity": preprocessor_coverage(validity_preprocessor_result)}
 
         # Check if we have valid structures to continue
         if len(valid_structures) == 0:
@@ -1024,6 +1077,7 @@ def main():
             )
 
             # Save results with empty remaining benchmarks
+            _log_coverage(coverage)
             results_file = save_results(
                 validity_result,
                 {},
@@ -1031,6 +1085,10 @@ def main():
                 args.name,
                 args.config,
                 n_total_structures,
+                coverage=coverage,
+                provenance=collect_provenance(
+                    loaded_config, runner_path=__file__, torch_module=torch
+                ),
             )
 
             # Print summary
@@ -1061,6 +1119,21 @@ def main():
             args.monitor_memory,
             args.generate_embedding_plots,
         )
+        coverage["preprocessors"] = {
+            name: preprocessor_coverage(result)
+            for name, result in preprocessor_results.items()
+        }
+        if "multi_mlip" in preprocessor_results:
+            mlip_result = preprocessor_results["multi_mlip"]
+            coverage["multi_mlip"] = mlip_coverage(
+                mlip_result.processed_structures,
+                mlip_result.config.mlip_names,
+                formation_energy=mlip_result.config.calculate_formation_energy,
+                e_above_hull=mlip_result.config.calculate_energy_above_hull,
+                relaxed=mlip_result.config.relax_structures,
+                embeddings=mlip_result.config.extract_embeddings,
+            )
+        _log_coverage(coverage)
 
         # Step 4: Run remaining benchmarks on valid structures only
         remaining_benchmark_results = run_remaining_benchmarks(
@@ -1075,6 +1148,10 @@ def main():
             args.name,
             args.config,
             n_total_structures,
+            coverage=coverage,
+            provenance=collect_provenance(
+                loaded_config, runner_path=__file__, torch_module=torch
+            ),
         )
 
         # Final cleanup
