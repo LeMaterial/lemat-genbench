@@ -726,6 +726,7 @@ def run_remaining_benchmarks(
     Note: validity benchmark is already complete.
     """
     results = {}
+    use_reference_index = config.get("use_reference_index", False)
 
     if len(valid_structures) == 0:
         logger.warning(
@@ -776,6 +777,7 @@ def run_remaining_benchmarks(
                     # Use original novelty benchmark
                     novelty_settings = config.get("novelty_settings", {})
                     benchmark = NoveltyBenchmark(
+                        use_reference_index=use_reference_index,
                         fingerprint_method=config.get(
                             "fingerprint_method", "short-bawl"
                         ),
@@ -786,6 +788,7 @@ def run_remaining_benchmarks(
                     # Use original uniqueness benchmark
                     _ = config.get("uniqueness_settings", {})
                     benchmark = UniquenessBenchmark(
+                        use_reference_index=use_reference_index,
                         fingerprint_method=config.get(
                             "fingerprint_method", "short-bawl"
                         ),
@@ -804,6 +807,7 @@ def run_remaining_benchmarks(
                     # Use updated SUN benchmark with hierarchical order
                     sun_settings = config.get("sun_settings", {})
                     benchmark = SUNBenchmark(
+                        use_reference_index=use_reference_index,
                         stability_threshold=sun_settings.get(
                             "stability_threshold", 0.0
                         ),

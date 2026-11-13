@@ -7,7 +7,8 @@ Uses LeMat-Bulk dataset and BAWL fingerprinting.
 
 import warnings
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Set
+from functools import cached_property
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 from datasets import load_dataset
@@ -19,8 +20,13 @@ from lemat_genbench.fingerprinting.encode_compositions import (
     get_all_compositions,
     lematbulk_item_to_structure,
 )
+from lemat_genbench.fingerprinting.reference_index import (
+    get_reference_index,
+    novelty_cache_key,
+    pruning_is_exact,
+)
 from lemat_genbench.fingerprinting.utils import get_fingerprint, get_fingerprinter
-from lemat_genbench.metrics.base import BaseMetric, MetricConfig
+from lemat_genbench.metrics.base import BaseMetric, MetricConfig, MetricResult
 from lemat_genbench.utils.logging import logger
 
 warnings.filterwarnings("ignore", message="No oxidation states specified on sites!")
@@ -40,6 +46,8 @@ class NoveltyConfig(MetricConfig):
         HuggingFace dataset name to use as reference for known materials.
     reference_config : str, default="compatible_pbe"
         Configuration/subset of the reference dataset to use.
+    use_reference_index : bool, default=False
+        Opt into composition-indexed matching; the default uses upstream matching.
     fingerprint_method : str, default="bawl"
         Method to use for structure fingerprinting. Currently supports "bawl".
     cache_reference : bool, default=True
@@ -54,6 +62,7 @@ class NoveltyConfig(MetricConfig):
     fingerprint_method: str = "bawl"
     cache_reference: bool = True
     max_reference_size: Optional[int] = None
+    use_reference_index: bool = False
 
 
 class NoveltyMetric(BaseMetric):
@@ -68,12 +77,18 @@ class NoveltyMetric(BaseMetric):
 
     where G is the set of generated structures and T is the set of known materials.
 
+    Indexed structure matching loads only the reference columns ``elements``,
+    ``immutable_id``, ``chemical_formula_descriptive``, ``energy``,
+    ``species_at_sites``, ``cartesian_site_positions``, and ``lattice_vectors``.
+
     Parameters
     ----------
     reference_dataset : str, default="LeMaterial/LeMat-Bulk"
         HuggingFace dataset name to use as reference.
     reference_config : str, default="compatible_pbe"
         Configuration/subset of the reference dataset to use.
+    use_reference_index : bool, default=False
+        Opt into composition-indexed matching; the default uses upstream matching.
     fingerprint_method : str, default="bawl"
         Method to use for structure fingerprinting.
     cache_reference : bool, default=True
@@ -102,6 +117,7 @@ class NoveltyMetric(BaseMetric):
         lower_is_better: bool = False,
         n_jobs: int = 1,
         verbose: bool = False,
+        use_reference_index: bool = False,
     ):
         super().__init__(
             name=name or "Novelty",
@@ -120,6 +136,7 @@ class NoveltyMetric(BaseMetric):
             reference_dataset=reference_dataset,
             reference_config=reference_config,
             fingerprint_method=fingerprint_method,
+            use_reference_index=use_reference_index,
             cache_reference=cache_reference,
             max_reference_size=max_reference_size,
         )
@@ -128,7 +145,7 @@ class NoveltyMetric(BaseMetric):
         self._init_fingerprinter()
 
         # Cache for reference fingerprints
-        self._dataset_information: Optional[Set[str]] = None
+        self._dataset_information: Optional[dict[str, Any]] = None
         self._reference_loaded = False
 
     def _init_fingerprinter(self) -> None:
@@ -142,7 +159,55 @@ class NoveltyMetric(BaseMetric):
                 "Currently supported: 'bawl', 'short-bawl', 'structure-matcher'"
             ) from e
 
+    @cached_property
+    def _use_reference_index(self) -> bool:
+        """Resolve composition pruning once for this metric's matcher."""
+        if (
+            not self.config.use_reference_index
+            or self.config.fingerprint_method.lower() != "structure-matcher"
+        ):
+            return False
+        if pruning_is_exact(self.fingerprinter):
+            return True
+        logger.warning(
+            f"{self.name}: using legacy matching because exact composition pruning "
+            "requires an inspectable PymatgenStructureSimilarity/StructureMatcher "
+            "with SpeciesComparator, allow_subset=False, and no ignored species."
+        )
+        return False
+
     def _load_reference_dataset(self) -> dict[str, Any]:
+        """Load reference data for the configured matching path."""
+        if self._use_reference_index:
+            return self._load_reference_dataset_indexed()
+        return self._load_reference_dataset_legacy()
+
+    def _load_reference_dataset_indexed(self) -> dict[str, Any]:
+        """Load the composition index for structure matching."""
+        if self._dataset_information is not None and self._reference_loaded:
+            return self._dataset_information
+
+        logger.info(
+            f"Loading reference dataset: {self.config.reference_dataset} "
+            f"(config: {self.config.reference_config})"
+        )
+        try:
+            dataset_information = {
+                "reference_index": get_reference_index(
+                    self.config.reference_dataset,
+                    self.config.reference_config,
+                    self.config.max_reference_size,
+                )
+            }
+            if self.config.cache_reference:
+                self._dataset_information = dataset_information
+                self._reference_loaded = True
+            return dataset_information
+        except Exception as e:
+            logger.error(f"Failed to load reference dataset: {str(e)}")
+            raise
+
+    def _load_reference_dataset_legacy(self) -> dict[str, Any]:
         """Load and fingerprint the reference dataset.
 
         Returns
@@ -302,8 +367,118 @@ class NoveltyMetric(BaseMetric):
             "verbose": self.verbose,
         }
 
+    def compute(self, structures: list[Structure], **compute_args: Any) -> MetricResult:
+        """Compute novelty and retain results produced by worker processes.
+
+        Parameters
+        ----------
+        structures : list[Structure]
+            Structures to evaluate.
+        **compute_args : Any
+            Additional arguments accepted by the base metric.
+
+        Returns
+        -------
+        MetricResult
+            Novelty values and aggregate metrics.
+        """
+        result = super().compute(structures, **compute_args)
+        if (
+            self._use_reference_index
+            and self.config.n_jobs > 1
+            and self.config.fingerprint_method.lower() == "structure-matcher"
+        ):
+            index = self._load_reference_dataset()["reference_index"]
+            failed = set(result.failed_indices)
+            for i, value in enumerate(result.individual_values):
+                if i not in failed and not np.isnan(value):
+                    key = novelty_cache_key(structures[i], self.fingerprinter)
+                    index.novelty_cache[key] = value
+        return result
+
     @staticmethod
     def compute_structure(
+        structure: Structure,
+        dataset_information: dict[str, Any],
+        fingerprinter: Any,
+        verbose: bool = False,
+    ) -> float:
+        """Check if a structure is novel compared to the reference dataset.
+
+        Parameters
+        ----------
+        structure : Structure
+            A pymatgen Structure object to evaluate.
+        dataset_information : dict[str, Any]
+            Reference index, or upstream-format reference fingerprints and data.
+        fingerprinter : Any
+            Fingerprinting method object.
+        verbose: bool
+            If True, print detailed information about the novelty check process.
+
+        Returns
+        -------
+        float
+            1.0 if the structure is novel (not in reference), 0.0 otherwise.
+        """
+        if "reference_index" in dataset_information:
+            return NoveltyMetric._compute_structure_indexed(
+                structure, dataset_information, fingerprinter, verbose
+            )
+        return NoveltyMetric._compute_structure_legacy(
+            structure, dataset_information, fingerprinter, verbose
+        )
+
+    @staticmethod
+    def _compute_structure_indexed(
+        structure: Structure,
+        dataset_information: dict[str, Any],
+        fingerprinter: Any,
+        verbose: bool = False,
+    ) -> float:
+        """Check if a structure is novel compared to the reference dataset.
+
+        Parameters
+        ----------
+        structure : Structure
+            A pymatgen Structure object to evaluate.
+        dataset_information : dict[str, Any]
+            Dictionary containing the reference composition index.
+        fingerprinter : Any
+            Fingerprinting method object.
+        verbose: bool
+            If True, print detailed information about the novelty check process.
+
+        Returns
+        -------
+        float
+            1.0 if the structure is novel (not in reference), 0.0 otherwise.
+        """
+        try:
+            index = dataset_information["reference_index"]
+            cache_key = novelty_cache_key(structure, fingerprinter)
+            if cache_key in index.novelty_cache:
+                return index.novelty_cache[cache_key]
+            is_novel = True
+            for row in tqdm(index.candidates(structure), disable=not verbose):
+                ref_structure = index.structure(row)
+                if fingerprinter.is_equivalent(structure, ref_structure):
+                    is_novel = False
+                    break
+            index.novelty_cache[cache_key] = 1.0 if is_novel else 0.0
+
+            return 1.0 if is_novel else 0.0
+
+        except Exception as e:
+            # Log the specific error and structure details for debugging
+            logger.warning(
+                f"Error computing novelty for structure {structure.composition.reduced_formula}: {str(e)}"
+            )
+            # Return NaN for failed fingerprinting, but don't crash
+            return float("nan")
+
+    @staticmethod
+    def _compute_structure_legacy(
         structure: Structure,
         dataset_information: dict[str, Any],
         fingerprinter: Any,

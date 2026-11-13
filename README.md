@@ -237,6 +237,11 @@ material_id,structure,other_metadata
 | `structure-matcher` | PyMatGen StructureMatcher comparison | Slow | High |
 | `pdd` | Packing density descriptor | Medium | Medium |
 
+By default, novelty, uniqueness and SUN use upstream's all-pairs matching. For `structure-matcher`, we recommend
+setting the top-level YAML option `use_reference_index: true` to compare only candidates with the same reduced
+composition. This is much faster and gives identical results: StructureMatcher rejects different reduced
+compositions before any geometry work.
+
 ```bash
 # Use structure-matcher for better accuracy (slower)
 uv run scripts/run_benchmarks.py \
