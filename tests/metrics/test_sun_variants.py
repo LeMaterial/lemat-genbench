@@ -1,0 +1,109 @@
+import importlib.util
+from pathlib import Path
+
+import numpy as np
+from pymatgen.core import Composition, Lattice, Structure
+
+# Loaded by path: the package __init__ imports every MLIP, which these pure functions do not need.
+_path = (
+    Path(__file__).resolve().parents[2]
+    / "src"
+    / "lemat_genbench"
+    / "metrics"
+    / "sun_variants.py"
+)
+_spec = importlib.util.spec_from_file_location("sun_variants", _path)
+sv = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sv)
+
+
+def rocksalt(a="Na", b="Cl", lattice=5.64):
+    return Structure.from_spacegroup(
+        "Fm-3m", Lattice.cubic(lattice), [a, b], [[0, 0, 0], [0.5, 0.5, 0.5]]
+    )
+
+
+def test_sun_mask_follows_sun_metric_order():
+    stable = [True, True, False, True, True]
+    matches = {
+        1: [0],
+        3: [2],
+        4: [0, 2],
+    }  # 1 and 4 duplicate stable 0; 3 duplicates only unstable 2
+    novel = [True, True, True, False, True]
+    assert sv.sun_mask(stable, matches, novel).tolist() == [
+        True,
+        False,
+        False,
+        False,
+        False,
+    ]
+    # A non-novel stable representative still removes its duplicates (unique before novel).
+    assert sv.sun_mask([True, True], {1: [0]}, [False, True]).tolist() == [False, False]
+
+
+def test_continuous_stability():
+    cs = sv.continuous_stability([-0.2, 0.0, sv.CS_TAU / 2, 1.0, np.nan])
+    assert np.allclose(cs, [1, 1, 0.5, 0, 0])
+
+
+def test_hull_standard_and_discovery():
+    hull = sv.Hull([["Li"], ["Na"]], [0.0, 0.0])
+    comps = [Composition("LiNa"), Composition("LiNa"), Composition("Li2Na2")]
+    energies = [-1.0, -0.5, None]
+    e = hull.e_above_hull(comps, energies)
+    assert np.allclose(e[:2], [-0.5, -0.25]) and np.isnan(
+        e[2]
+    )  # below the reference hull
+    d = hull.e_above_hull(comps, energies, with_generated=True)
+    assert np.allclose(
+        d[:2], [-0.25, 0.25]
+    )  # each against the other: only the lower one stays stable
+    tie = hull.e_above_hull(comps[:2], [-1.0, -1.0], with_generated=True)
+    assert np.allclose(
+        tie, 0
+    )  # exact duplicates are both on the hull; uniqueness then keeps one
+    assert hull.density(["Li", "Na"]) == 2 and hull.density(["Li"]) == 1
+    # A system with a missing elemental reference is skipped, not an error.
+    assert np.isnan(hull.e_above_hull([Composition("LiK")], [-1.0])[0])
+
+
+def test_symmetry_labels_rocksalt():
+    sg, template, prototype = sv.structure_labels(rocksalt())
+    assert (sg, template, prototype) == (225, "225:ab", "225:a.b")
+    assert sv.structure_labels(rocksalt("K", "Br", 6.6)) == (
+        sg,
+        template,
+        prototype,
+    )  # element-agnostic
+
+
+def test_substitution_groups_and_disorder():
+    assert sv.substitution_groups(["Fe", "Co", "O"]) == [
+        {sv.Element("Fe"), sv.Element("Co")}
+    ]
+    assert sv.substitution_groups(["Na", "Cl"]) == []
+    s = Structure(
+        Lattice.cubic(2.86), ["Fe", "Co"], [[0, 0, 0], [0.5, 0.5, 0.5]]
+    )  # B2 FeCo
+    d = sv.disorder(s)
+    assert not d.is_ordered and d.composition.reduced_formula == "FeCo"
+    assert sv.disorder(rocksalt()) is None
+
+
+def test_matches_known():
+    b2 = Structure(Lattice.cubic(2.86), ["Fe", "Co"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    # Another ordering of bcc FeCo (Fe and Co layers): a different ordered structure...
+    layered = Structure(
+        Lattice.tetragonal(2.86, 5.72),
+        ["Fe", "Fe", "Co", "Co"],
+        [[0, 0, 0], [0.5, 0.5, 0.25], [0, 0, 0.5], [0.5, 0.5, 0.75]],
+    )
+    assert not sv.ORDERED.fit(layered, b2)
+    # ...but the same alloy once interchangeable elements share sites, so it is not new.
+    assert sv.matches_known(layered, [rocksalt(), b2]) == 1
+    assert sv.matches_known(b2.copy().scale_lattice(b2.volume * 1.03), [b2]) == 0
+    assert sv.matches_known(rocksalt(), [b2]) is None
+    assert sv.BENCHMARK.fit(
+        rocksalt(), rocksalt(lattice=5.8)
+    )  # the benchmark's matcher rescales volume
