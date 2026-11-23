@@ -42,6 +42,17 @@ def test_sun_mask_follows_sun_metric_order():
     assert sv.sun_mask([True, True], {1: [0]}, [False, True]).tolist() == [False, False]
 
 
+def test_sun_mask_soft_weights_count_each_duplicate_group_once():
+    # 1 duplicates 0 with a higher weight; 2 duplicates 0 with a lower one.
+    credit = sv.sun_mask([0.2, 0.9, 0.1, 0.5], {1: [0], 2: [0]}, [True] * 4)
+    assert np.allclose(credit, [0.2, 0.7, 0.0, 0.5])
+
+
+def test_soft_stability():
+    s = sv.soft_stability([0.0, -2 * sv.SOFT_SIGMA, np.inf, np.nan])
+    assert np.allclose(s, [0.5, 0.97725, 0, 0], atol=1e-5)
+
+
 def test_continuous_stability():
     cs = sv.continuous_stability([-0.2, 0.0, sv.CS_TAU / 2, 1.0, np.nan])
     assert np.allclose(cs, [1, 1, 0.5, 0, 0])

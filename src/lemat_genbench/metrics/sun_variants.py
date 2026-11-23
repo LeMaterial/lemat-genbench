@@ -5,6 +5,7 @@ without rerunning the MLIPs:
 
 - ``sun_mask``: stable -> unique within the stable set -> novel, as in ``SUNMetric``.
 - ``continuous_stability``: cS of Negishi, Park, Mastej & Walsh, MLST 7, 035064 (2026).
+- ``soft_stability``: the same idea with a width matched to MLIP error, Phi(-E_hull / sigma).
 - ``Hull.e_above_hull(..., with_generated=True)``: hull that also contains the run's own
   entries, so generated phases compete with each other (GNoME; Szymanski & Bartel,
   Mater. Horiz. 12, 8000 (2025)).
@@ -21,6 +22,7 @@ from itertools import combinations
 
 import numpy as np
 import spglib
+from scipy.special import ndtr
 from pymatgen.analysis.phase_diagram import PDEntry, PhaseDiagram
 from pymatgen.analysis.structure_matcher import (
     OrderDisorderElementComparator,
@@ -32,6 +34,7 @@ MLIPS = ("orb", "mace", "uma")
 CS_TAU = (
     0.4289  # eV/atom, 99.9th percentile of the MP-20 test-set E_hull (Negishi et al.)
 )
+SOFT_SIGMA = 0.03  # eV/atom, about the MLIPs' E_hull error against DFT
 SPARSE_HULL = 12  # fewer near-hull reference phases than this is the "sparse" tier (Prakash et al.)
 
 
@@ -40,22 +43,30 @@ def sun_mask(stable, matches, novel):
 
     ``matches[i]`` holds the indices j < i whose structure matches structure i; i is unique
     when none of them is stable, as in ``SUNMetric._compute_uniqueness_within_set``.
+    ``stable`` may also be a soft weight in [0, 1]: each structure then keeps only what it
+    adds over its earlier matches, so a group of duplicates counts its best member once.
     """
-    stable = np.asarray(stable, bool)
-    unique = np.array(
+    w = np.asarray(stable, float)
+    credit = np.array(
         [
-            s and not any(stable[j] for j in matches.get(i, ()))
-            for i, s in enumerate(stable)
-        ],
-        bool,
-    )
-    return unique & np.asarray(novel, bool)
+            max(0.0, x - max((w[j] for j in matches.get(i, ())), default=0.0))
+            for i, x in enumerate(w)
+        ]
+    ).reshape(w.shape) * np.asarray(novel, bool)
+    return credit.astype(bool) if np.asarray(stable).dtype == bool else credit
 
 
 def continuous_stability(e_hull, tau=CS_TAU):
     """1 on or below the hull, linear down to 0 at ``tau`` eV/atom; missing energies score 0."""
     e = np.asarray(e_hull, float)
     return np.where(np.isnan(e), 0.0, np.clip(1 - np.maximum(e, 0) / tau, 0, 1))
+
+
+def soft_stability(e_hull, sigma=SOFT_SIGMA):
+    """Probability that the true E_hull is <= 0 when the estimate has Gaussian error ``sigma``
+    eV/atom: 0.5 on the hull, 0.98 at 2 sigma below; missing energies score 0."""
+    e = np.asarray(e_hull, float)
+    return np.where(np.isnan(e), 0.0, ndtr(-e / sigma))
 
 
 class Hull:
