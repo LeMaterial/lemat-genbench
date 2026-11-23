@@ -22,13 +22,13 @@ from itertools import combinations
 
 import numpy as np
 import spglib
-from scipy.special import ndtr
 from pymatgen.analysis.phase_diagram import PDEntry, PhaseDiagram
 from pymatgen.analysis.structure_matcher import (
     OrderDisorderElementComparator,
     StructureMatcher,
 )
 from pymatgen.core import Composition, Element, Structure
+from scipy.special import ndtr
 
 MLIPS = ("orb", "mace", "uma")
 CS_TAU = (
