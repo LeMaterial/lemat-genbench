@@ -53,6 +53,11 @@ def test_soft_stability():
     assert np.allclose(s, [0.5, 0.97725, 0, 0], atol=1e-5)
 
 
+def test_plausible():
+    e = [[0.0, 0.01, -0.02], [-0.15, -0.12, -0.13], [0.0, 0.0, 0.2], [0.0, np.nan, 0.0]]
+    assert sv.plausible(e).tolist() == [True, False, False, False]
+
+
 def test_continuous_stability():
     cs = sv.continuous_stability([-0.2, 0.0, sv.CS_TAU / 2, 1.0, np.nan])
     assert np.allclose(cs, [1, 1, 0.5, 0, 0])

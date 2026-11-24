@@ -36,6 +36,10 @@ CS_TAU = (
 )
 SOFT_SIGMA = 0.03  # eV/atom, about the MLIPs' E_hull error against DFT
 SPARSE_HULL = 12  # fewer near-hull reference phases than this is the "sparse" tier (Prakash et al.)
+# eV/atom: further below the hull is an MLIP or reference failure (Prakash et al.)
+IMPLAUSIBLE = -0.1
+# eV/atom, about 3 SOFT_SIGMA: MLIPs that disagree by more leave stability open
+MAX_SPREAD = 0.1
 
 
 def sun_mask(stable, matches, novel):
@@ -67,6 +71,13 @@ def soft_stability(e_hull, sigma=SOFT_SIGMA):
     eV/atom: 0.5 on the hull, 0.98 at 2 sigma below; missing energies score 0."""
     e = np.asarray(e_hull, float)
     return np.where(np.isnan(e), 0.0, ndtr(-e / sigma))
+
+
+def plausible(e_hull):
+    """Per row of per-MLIP E_hull (one column per MLIP): the mean is not implausibly far below the
+    hull and the MLIPs agree within MAX_SPREAD. Rows with a missing energy are not plausible."""
+    e = np.asarray(e_hull, float)
+    return (e.mean(1) >= IMPLAUSIBLE) & (np.ptp(e, 1) <= MAX_SPREAD)
 
 
 class Hull:
