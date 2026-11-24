@@ -1,0 +1,173 @@
+@import "tailwindcss";
+@source "./site";
+
+/* Design tokens. Family colors are validated with the dataviz palette checker:
+   light on #ffffff, dark on #16171d (adjacent-pair CVD separation and contrast). */
+:root {
+  color-scheme: light;
+  --bg: #f6f5fa;
+  --surface: #ffffff;
+  --raised: #fbfaff;
+  --ink: #17181c;
+  --ink-2: #464a55;
+  --muted: #646875;
+  --line: #e5e3ee;
+  --line-2: #d3d0e0;
+  --track: #efedf5;
+  --brand: #5e33e9;
+  --brand-ink: #4b25cf;
+  --brand-soft: #efeafd;
+  --peer: #a9a6b8;
+  --f-yield: #6d3fe0;
+  --f-energy: #eb6834;
+  --f-distribution: #1baf7a;
+  --f-diversity: #2a78d6;
+  --f-hhi: #eda100;
+  /* Compare colors A-E: every pair checked with the palette validator (--pairs all). */
+  --c1: #6d3fe0;
+  --c2: #008300;
+  --c3: #e87ba4;
+  --c4: #184f95;
+  --c5: #eda100;
+  --picked: #e6e7ff;
+  --lost: #c9c6d6;
+  --g1: #5e33e9; --g2: #7b3cd9; --g3: #ac4cbe; --g4: #c654b0;
+  --warn-bg: #fff6e0;
+  --warn-ink: #7a4b00;
+  --bad-ink: #b4232f;
+  --good-ink: #146c4c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #111216;
+    --surface: #17181c;
+    --raised: #1d1f25;
+    --ink: #eceef3;
+    --ink-2: #c1c3c8;
+    --muted: #9a9daa;
+    --line: #2a2d36;
+    --line-2: #3a3e4a;
+    --track: #262830;
+    --brand: #a58bff;
+    --brand-ink: #b9a5ff;
+    --brand-soft: #2a2342;
+    --peer: #5d6070;
+    --f-yield: #8f6cf0;
+    --f-energy: #d95926;
+    --f-distribution: #199e70;
+    --f-diversity: #3987e5;
+    --f-hhi: #c98500;
+    --c1: #8f6cf0;
+    --c2: #008300;
+    --c3: #d55181;
+    --c4: #256abf;
+    --c5: #c98500;
+    --picked: #302b48;
+    --lost: #4a4d5a;
+    --g1: #8f6cf0; --g2: #a175e8; --g3: #c47fd6; --g4: #d98bc8;
+    --warn-bg: #3a2c0c;
+    --warn-ink: #f3c86b;
+    --bad-ink: #ff8a93;
+    --good-ink: #5fd3a5;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111216;
+  --surface: #17181c;
+  --raised: #1d1f25;
+  --ink: #eceef3;
+  --ink-2: #c1c3c8;
+  --muted: #9a9daa;
+  --line: #2a2d36;
+  --line-2: #3a3e4a;
+  --track: #262830;
+  --brand: #a58bff;
+  --brand-ink: #b9a5ff;
+  --brand-soft: #2a2342;
+  --peer: #5d6070;
+  --f-yield: #8f6cf0;
+  --f-energy: #d95926;
+  --f-distribution: #199e70;
+  --f-diversity: #3987e5;
+  --f-hhi: #c98500;
+  --c1: #8f6cf0;
+  --c2: #008300;
+  --c3: #d55181;
+  --c4: #256abf;
+  --c5: #c98500;
+  --picked: #302b48;
+  --lost: #4a4d5a;
+  --g1: #8f6cf0; --g2: #a175e8; --g3: #c47fd6; --g4: #d98bc8;
+  --warn-bg: #3a2c0c;
+  --warn-ink: #f3c86b;
+  --bad-ink: #ff8a93;
+  --good-ink: #5fd3a5;
+}
+
+@theme inline {
+  --font-display: "Lexend Deca", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Nunito", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-track: var(--track);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-peer: var(--peer);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-ink: var(--warn-ink);
+  --color-bad: var(--bad-ink);
+  --color-good: var(--good-ink);
+}
+
+@layer base {
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-feature-settings: "tnum" 0;
+  }
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+  }
+  a { color: var(--brand-ink); }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+}
+
+@layer components {
+  .num { font-variant-numeric: tabular-nums; }
+  .gradient-text {
+    background: linear-gradient(90deg, var(--g1), var(--g2) 35%, var(--g3) 75%, var(--g4));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .gradient-rule { background: linear-gradient(90deg, #5e33e9, #6937e3, #7b3cd9, #8f43ce, #ac4cbe, #c052b3, #c654b0); }
+  .hatch {
+    background-image: repeating-linear-gradient(135deg, var(--lost) 0 2px, transparent 2px 5px);
+    box-shadow: inset 0 0 0 1px var(--lost);
+  }
+  /* The header row sticks under the site header; sticky cells need an opaque background. */
+  .board thead { position: sticky; top: var(--hdr, 0px); z-index: 20; }
+  .board th, .board td.sticky { background: var(--surface); }
+  .board thead th { background: var(--bg); }
+  .board .sorted { background-color: color-mix(in oklab, var(--brand) 6%, var(--surface)); }
+  .board tr.baseline td, .baseline-swatch { background-color: color-mix(in oklab, var(--track) 55%, var(--surface)); }
+  .board tr.baseline td.sorted { background-color: color-mix(in oklab, var(--brand) 6%, color-mix(in oklab, var(--track) 55%, var(--surface))); }
+  .board tbody tr:hover td { background-color: color-mix(in oklab, var(--brand) 9%, var(--surface)); }
+  .board thead th.sorted { background-color: color-mix(in oklab, var(--brand) 9%, var(--bg)); }
+  .board tbody tr.picked td { background-color: var(--picked); }
+  .board tbody tr.picked td:first-child { box-shadow: inset 4px 0 0 var(--pick); }
+  .katex { font-size: 1.05em; }
+}
