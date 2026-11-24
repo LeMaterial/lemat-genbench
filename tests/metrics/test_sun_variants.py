@@ -115,6 +115,8 @@ def test_matches_known():
     assert sv.matches_known(layered, [rocksalt(), b2]) == 1
     assert sv.matches_known(b2.copy().scale_lattice(b2.volume * 1.03), [b2]) == 0
     assert sv.matches_known(rocksalt(), [b2]) is None
+    # Uniqueness uses the same check: the layered ordering duplicates B2, rocksalt is new.
+    assert sv.duplicates([b2, rocksalt(), layered, b2.copy()]) == [None, None, 0, 0]
     assert sv.BENCHMARK.fit(
         rocksalt(), rocksalt(lattice=5.8)
     )  # the benchmark's matcher rescales volume
