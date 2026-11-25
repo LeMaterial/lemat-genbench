@@ -77,7 +77,7 @@ $1 - n_\text{attempts}/n_\text{drawn}$.
 | `n_gpus` | integer | |
 | `gpu_hours` | number ≥ 0 | total for all `n_drawn` (or `n_attempts`) generations; needs `gpu` |
 | `batch_size` | integer | |
-| `peak_vram_gb` | number ≥ 0 | per GPU |
+| `peak_vram_gb` | number ≥ 0 | peak `torch.cuda.max_memory_allocated` per GPU while sampling |
 | `precision` | `fp32`, `tf32`, `bf16`, `fp16`, `mixed` | |
 
 ### Publication and contact

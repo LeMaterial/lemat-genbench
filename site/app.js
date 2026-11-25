@@ -986,7 +986,7 @@ function renderModel(id, query) {
             r.compute?.gpu_hours != null ? gpuTime(r.compute.gpu_hours) : "",
             r.compute?.gpu ? `${r.compute.n_gpus ? `${r.compute.n_gpus} × ` : ""}${esc(r.compute.gpu)}` : "",
             r.compute?.batch_size ? `batch ${int(r.compute.batch_size)}` : "",
-            r.compute?.peak_vram_gb != null ? `${nf(r.compute.peak_vram_gb, 0)} GB peak` : "",
+            r.compute?.peak_vram_gb != null ? `${r.compute.peak_vram_lower_bound ? "≥ " : ""}${nf(r.compute.peak_vram_gb, 1)} GB peak` : "",
             esc(r.compute?.precision || ""),
           ]
             .filter(Boolean)
@@ -1360,7 +1360,7 @@ const FIELDS = {
   n_gpus: { group: "Compute", type: "int", label: "GPUs" },
   gpu_hours: { group: "Compute", type: "number", label: "GPU-hours", hint: "For all generations.", meaning: "Total for all generations, n_drawn or n_attempts; needs gpu." },
   batch_size: { group: "Compute", type: "int", label: "Batch size" },
-  peak_vram_gb: { group: "Compute", type: "number", label: "Peak memory (GB)", meaning: "Per GPU.", hint: "Per GPU." },
+  peak_vram_gb: { group: "Compute", type: "number", label: "Peak memory (GB)", meaning: "Peak torch.cuda.max_memory_allocated per GPU while sampling, in GB.", hint: "Peak torch.cuda.max_memory_allocated per GPU while sampling, in GB." },
   precision: { group: "Compute", type: "enum", values: ["fp32", "tf32", "bf16", "fp16", "mixed"], label: "Precision" },
   structures_visibility: {
     group: "Publication", type: "enum", values: ["anonymous", "public"], required: true, label: "Structures",

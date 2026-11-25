@@ -31,6 +31,7 @@ RESULTS_REPO = "LeMaterial/lemat-genbench-results"
 V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results under data/
 OUT = Path(__file__).with_name("site") / "data" / "board.json"
 MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
+COMPUTE = Path(__file__).with_name("compute.json")  # measured batch size and GPU memory per v2 run_name
 STRUCTURES = OUT.parent / "structures"
 STATS = OUT.parent / "stats"
 BUNDLES = Path(__file__).with_name("v2_runs")
@@ -50,6 +51,7 @@ GROUPS = [
     ("distribution", "Distribution", "How close the set is to the reference data."),
     ("diversity", "Diversity", "How much of chemical and structural space the set covers."),
     ("hhi", "Supply risk", "Concentration of the production and reserves of the elements used."),
+    ("compute", "Compute", "How long sampling took and how much GPU memory it needed."),
 ]
 
 # key: (source, label, unit, direction, group, digits, definition)
@@ -86,6 +88,10 @@ VALUES = {
     "size": ("physical_size_diversity", "Physical size", "", 1, "diversity", 3, "Mean normalised entropy of density, lattice parameters and packing fraction."),
     "hhi_production": ("hhi_production_mean", "HHI production", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries producing the elements, mean over the set."),
     "hhi_reserve": ("hhi_reserve_mean", "HHI reserves", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries holding the reserves, mean over the set."),
+    "gpu_hours": (None, "GPU-hours per 10k", "h", -1, "compute", 2, "GPU-hours to sample 10,000 structures, on the GPU named in the run details."),
+    "batch": (None, "Batch size", "", 0, "compute", 0, "Structures generated per batch while sampling."),
+    "peak_vram": (None, "Peak memory", "GB", -1, "compute", 1, "Peak torch.cuda.max_memory_allocated per GPU while sampling, re-measured over a few batches at each run's own settings, so an estimate. A run marked ≥ in its details likely peaked higher."),
+    "gb_hours": (None, "GB-hours per 10k", "GB·h", -1, "compute", 2, "GPU-hours per 10k times peak memory, the cost of sampling if only the memory needed were paid for. An estimate, as peak memory is."),
     "hhi_combined": ("hhi_combined_mean", "HHI combined", "0–10", -1, "hhi", 2, "Production and reserve HHI combined. Shown, not scored."),
 }
 
@@ -170,7 +176,7 @@ DERIVED = {
 VIEWS = [
     # Overview: the ranking, then one headline per family; the tabs hold the rest.
     ("overview", "Overview", "",
-     ["score", "sun_msun", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group"]),
+     ["score", "sun_msun", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group", "gb_hours"]),
     ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
      ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
     ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
@@ -183,6 +189,8 @@ VIEWS = [
      ["hhi_production", "hhi_reserve", "grade_hhi"]),
     ("points", "Points", "Where each row's score comes from: the yield base plus the points each quality family earns.",
      ["score", "yield", "quality", "points_base", "points_energy", "points_distribution", "points_diversity", "points_hhi", "points_lost"]),
+    ("compute", "Compute", "Sampling cost as each run recorded it, with peak memory re-measured over a few batches. The GPUs differ between runs and batch sizes were not tuned, so compare GB-hours rather than GPU-hours: a larger batch cuts the time but raises the memory, and their product changes little.",
+     ["gpu_hours", "batch", "peak_vram", "gb_hours"]),
 ]
 
 # Column groups drawn as a header row: (label, tooltip, columns).
@@ -192,6 +200,7 @@ VIEW_GROUPS = {
         ("Energy", "Mean energy above the hull; more in the Energy tab.", ["ehull"]),
         ("Distribution", "Distance to the reference on space groups, crystal systems and compositions; more in the Distribution tab.", ["js"]),
         ("Diversity", "Share of the reference's space groups that the set covers; more in the Diversity tab.", ["space_group"]),
+        ("Compute", "Sampling time and memory combined, an estimate; more in the Compute tab.", ["gb_hours"]),
     ],
     "discovery": [
         ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
@@ -526,7 +535,7 @@ def build_v2_run(sub, models, v1_papers, fields):
     structures by default and on the submitted ones in its raw mode."""
     n = sub["n_attempts"]
     counts = {key: number(sub.get(V2_FIELDS[key])) for key, (source, *_rest) in RATES.items() if source}
-    values = {key: number(sub.get(V2_FIELDS[key])) for key in VALUES}
+    values = {key: number(sub.get(V2_FIELDS.get(key))) for key in VALUES}
     modes = {"relaxed": relaxed_measured(sub, n, counts, values, fields), "raw": {**measured(n, counts, values), "models": None}}
     model = {"Oqmd": "OQMD"}.get(sub["model_name"], sub["model_name"])
     meta = models.get(model, {})
@@ -539,6 +548,12 @@ def build_v2_run(sub, models, v1_papers, fields):
     sampled_by = {"sampled_pretrained": "benchmark", "sampled_own_training": "benchmark", "sampled_own_model": "benchmark" if checkpoint else "submitter"}.get(source)
     sampling = re.sub(r"^ours; ", "", sub.get("sampling_note") or "") or None
     seconds = number(sub.get("gpu_seconds_per_1000"))
+    timing = {} if seconds is None else {"gpu": sub.get("timing_gpu"), "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": sub.get("timing_precision")}
+    extra = json.loads(COMPUTE.read_text()).get(sub["run_name"], {})
+    cost = {"gpu_hours": None if seconds is None else round(seconds / 360, 4), "batch": extra.get("batch_size"), "peak_vram": extra.get("peak_vram_gb")}
+    cost["gb_hours"] = None if None in (cost["gpu_hours"], cost["peak_vram"]) else round(cost["gpu_hours"] * cost["peak_vram"], 4)
+    for m in modes.values():  # compute does not change with relaxation
+        m["values"].update(cost)
     date = stamp_date(sub.get("timestamp"))
     notes = (sampling[0].upper() + sampling[1:] + ".") if kind else f"Training data: {note}." if note and note.lower() != (label or "").lower() else None
     fid_models = [m.upper() for m in ("orb", "mace", "uma") if sub.get(f"distribution_frechet_distance_{m}") is not None]
@@ -560,7 +575,7 @@ def build_v2_run(sub, models, v1_papers, fields):
         "post_training_note": meta.get("post_training_note"),
         "protocol": "v2",
         "sampling": None if kind else {"note": sampling, "raw": bool(sub.get("raw"))},
-        "compute": None if seconds is None else {"gpu": sub.get("timing_gpu"), "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": sub.get("timing_precision")},
+        "compute": {**timing, **extra} or None,
         "structures": {"visibility": visibility(sub)},
         "prerelaxed": False,
         "run_name": sub["run_name"],
@@ -620,6 +635,10 @@ PLAIN = {
     "points_hhi": "Score points earned by the supply risk grade.",
     "points_lost": "Yield points lost to imperfect quality.",
     "n": "How many structures were submitted.",
+    "gpu_hours": "How long sampling 10,000 structures took on a GPU.",
+    "batch": "How many structures were generated at once.",
+    "peak_vram": "How much GPU memory sampling needed.",
+    "gb_hours": "Sampling time and memory combined, so lower is cheaper.",
 }
 
 
