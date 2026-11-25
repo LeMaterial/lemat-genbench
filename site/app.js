@@ -2668,12 +2668,20 @@ let lastPage = null;
 // #/m/<id>?f=<filter>&vs=<id>: one run's statistics from its per-attempt columns and summary: values
 // of the relaxed structures by energy model, sample-size curves, distributions (optionally against a
 // second run), where the attempts went, attempts by status, the run record and every summary value.
+// The last entry is the flags a filter keeps; null keeps every scored attempt.
 const ST_FILTERS = [
-  ["scored", "All scored", "Valid, preprocessed and with an ensemble energy.", (d, i) => d.statuses[d.C.status[i]] === "scored"],
-  ["valid", "Valid", "Passed every validity check.", (d, i) => d.C.valid[i] === 1],
-  ["novel", "Novel", "Matches no known material.", (d, i) => d.C.novel[i] === 1],
-  ["hits", "Discovered", "SUN or mSUN: stable or metastable, unique and novel.", (d, i) => d.C.sun[i] === 1 || d.C.msun[i] === 1],
+  ["scored", "All scored", "Valid, preprocessed and with an ensemble energy.", null],
+  ["valid", "Valid", "Passed every validity check.", ["valid"]],
+  ["novel", "Novel", "Matches no known material.", ["novel"]],
+  ["hits", "Discovered", "SUN or mSUN: stable or metastable, unique and novel.", ["sun", "msun"]],
 ];
+// Weight of attempt i for flags ks, judged on structures g: 0 or 1 for "raw" or one energy model, the models' share for "mean", as on the board.
+function stWeight(d, i, ks, g = "mean") {
+  if (!ks) return +(d.statuses[d.C.status[i]] === "scored");
+  if (S.relax === false || !d.C.r_sun_orb) g = "raw";
+  const one = (m) => ks.reduce((s, k) => s + (d.C[m === "raw" ? k : `r_${k}_${m}`][i] ?? 0), 0);
+  return g === "mean" ? SV_MODELS.reduce((s, m) => s + one(m), 0) / 3 : one(g);
+}
 const SYSTEMS = [["triclinic", 2, "tri"], ["monoclinic", 15, "mono"], ["orthorhombic", 74, "ortho"], ["tetragonal", 142, "tetra"], ["trigonal", 167, "trig"], ["hexagonal", 194, "hex"], ["cubic", 230, "cub"]];
 const systemOf = (g) => SYSTEMS.findIndex(([, last]) => g <= last);
 const firstOf = (k) => (k ? SYSTEMS[k - 1][1] + 1 : 1);
@@ -2716,12 +2724,13 @@ async function stLoad(id) {
 }
 
 const stName = (r, other) => (other?.model === r.model ? fullName(r) : r.model);
-function stRows(d) {
-  const test = ST_FILTERS.find(([k]) => k === ST.f)[3];
+function stRows(d, g) {
+  const ks = ST_FILTERS.find(([k]) => k === ST.f)[3];
   const out = [];
-  for (let i = 0; i < d.n; i++) if (test(d, i)) out.push(i);
+  for (let i = 0; i < d.n; i++) if (stWeight(d, i, ks, g) > 0) out.push(i);
   return out;
 }
+const stW = (d, rows, g) => rows.map((i) => stWeight(d, i, ST_FILTERS.find(([k]) => k === ST.f)[3], g));
 // Mean over the energy models that have a value, when at least two do.
 function stEnsemble(C, prefix, i) {
   let s = 0;
@@ -2736,30 +2745,32 @@ function stEnsemble(C, prefix, i) {
 const stEnergy = (d, kind, model, relaxed) => (i) =>
   relaxed ? (model === "mean" ? stEnsemble(d.C, `relaxed_${kind}_`, i) : d.C[`relaxed_${kind}_${model}`]?.[i] ?? null) : d.C[model === "mean" ? kind : `${kind}_${model}`]?.[i] ?? null;
 
-function binFloats(values, lo, hi, nb) {
+function binFloats(values, lo, hi, nb, ws) {
   const counts = new Array(nb).fill(0);
   let n = 0;
   let below = 0;
   let above = 0;
-  for (const v of values) {
-    if (v == null) continue;
-    n++;
-    if (v < lo) below++;
-    else if (v >= hi) above++;
-    else counts[Math.min(nb - 1, Math.floor(((v - lo) / (hi - lo)) * nb))]++;
-  }
+  values.forEach((v, j) => {
+    if (v == null) return;
+    const w = ws ? ws[j] : 1;
+    n += w;
+    if (v < lo) below += w;
+    else if (v >= hi) above += w;
+    else counts[Math.min(nb - 1, Math.floor(((v - lo) / (hi - lo)) * nb))] += w;
+  });
   return { counts, n, below, above, shares: counts.map((c) => (n ? c / n : 0)) };
 }
-function binInts(values, last) {
+function binInts(values, last, ws) {
   const counts = new Array(last).fill(0);
   let n = 0;
   let above = 0;
-  for (const v of values) {
-    if (v == null) continue;
-    n++;
-    if (v > last) above++;
-    else if (v >= 1) counts[v - 1]++;
-  }
+  values.forEach((v, j) => {
+    if (v == null) return;
+    const w = ws ? ws[j] : 1;
+    n += w;
+    if (v > last) above += w;
+    else if (v >= 1) counts[v - 1] += w;
+  });
   return { counts, n, below: 0, above, shares: counts.map((c) => (n ? c / n : 0)) };
 }
 const quantile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))];
@@ -2955,21 +2966,22 @@ const modelSeg = (key, label, mean = true) => stSeg(key, [...(mean ? [["mean", "
 
 // ---- the cards
 
-function elementShares(d, rows) {
+function elementShares(d, rows, ws) {
   const counts = {};
   let n = 0;
-  for (const i of rows) {
-    if (!d.C.formula[i]) continue;
-    n++;
-    for (const el of d.els[i]) counts[el] = (counts[el] ?? 0) + 1;
-  }
+  rows.forEach((i, j) => {
+    if (!d.C.formula[i]) return;
+    const w = ws ? ws[j] : 1;
+    n += w;
+    for (const el of d.els[i]) counts[el] = (counts[el] ?? 0) + w;
+  });
   return { n, counts, share: (el) => (n ? (counts[el] ?? 0) / n : 0) };
 }
 
 function elementsCard(rowsA, rowsB) {
   const A = ST.A;
-  const main = elementShares(A, rowsA);
-  const other = ST.B ? elementShares(ST.B, rowsB) : null;
+  const main = elementShares(A, rowsA, stW(A, rowsA));
+  const other = ST.B ? elementShares(ST.B, rowsB, stW(ST.B, rowsB)) : null;
   if (ST.o.el === "vs" && !other) ST.o.el = "share";
   const nameA = stName(A.r, ST.B?.r);
   const pts = (v) => `${v >= 0 ? "+" : "−"}${pc(Math.abs(v))} points`;
@@ -3009,7 +3021,7 @@ function elementsCard(rowsA, rowsB) {
   } else {
     const scored = [];
     for (let i = 0; i < A.n; i++) if (A.statuses[A.C.status[i]] === "scored") scored.push(i);
-    const hits = elementShares(A, scored.filter((i) => A.C.sun[i] === 1 || A.C.msun[i] === 1));
+    const hits = elementShares(A, scored, scored.map((i) => stWeight(A, i, ["sun", "msun"])));
     const all = elementShares(A, scored);
     const enrich = (el) => (hits.n ? hits.share(el) - all.share(el) : 0);
     explain = "Frequency among the discovered structures (SUN or mSUN) minus frequency among all scored ones: which elements discovery favours. Ignores the structure filter.";
@@ -3039,12 +3051,16 @@ function elementsCard(rowsA, rowsB) {
 function spaceGroupCard(rowsA, rowsB) {
   const { sg, tol } = ST.o;
   const col = sg === "raw" ? (tol === "0.1" ? "space_group" : "space_group_001") : tol === "0.1" ? `relaxed_space_group_${sg}` : `relaxed_space_group_001_${sg}`;
-  const of = (d, rows) => binInts(rows.map((i) => d.C[col]?.[i] ?? null), 230);
-  const raw = of(ST.A, rowsA);
-  const series = stSeries(raw, null, ST.B && of(ST.B, rowsB));
+  const of = (d, rows, ws) => binInts(rows.map((i) => d.C[col]?.[i] ?? null), 230, ws);
+  const pick = (d) => {
+    const rows = stRows(d, sg);
+    return of(d, rows, stW(d, rows, sg));
+  };
+  const raw = pick(ST.A);
+  const series = stSeries(raw, null, ST.B && pick(ST.B));
   if (ST.o.hits === "1") {
     const hits = [];
-    for (let i = 0; i < ST.A.n; i++) if (ST.A.C.sun[i] === 1 || ST.A.C.msun[i] === 1) hits.push(i);
+    for (let i = 0; i < ST.A.n; i++) if (stWeight(ST.A, i, ["sun", "msun"], sg) > 0) hits.push(i);
     const found = of(ST.A, hits);
     if (found.n) series.splice(1, 0, { key: "found", label: `${stName(ST.A.r, ST.B?.r)}: SUN and mSUN`, color: "var(--c5)", ...found });
   }
@@ -3112,22 +3128,34 @@ function energyCard(kind, rowsA, rowsB) {
   const isHull = kind === "ehull";
   const model = ST.o[isHull ? "ehull" : "form"];
   const values = (d, rows, relaxed) => rows.map(stEnergy(d, kind, model, relaxed));
-  const raw = values(ST.A, rowsA, false);
-  const rel = values(ST.A, rowsA, true);
+  const ra = stRows(ST.A, model);
+  const rb = ST.B ? stRows(ST.B, model) : [];
+  const wa = stW(ST.A, ra, model);
+  const wb = ST.B ? stW(ST.B, rb, model) : null;
+  const raw = values(ST.A, ra, false);
+  const rel = values(ST.A, ra, true);
   const hasRel = rel.some((v) => v != null);
-  const other = ST.B ? values(ST.B, rowsB, false) : null;
+  const other = ST.B ? values(ST.B, rb, false) : null;
   const [lo, hi] = isHull ? [-0.2, 1.0] : niceRange([...raw, ...(hasRel ? rel : []), ...(other ?? [])], 0.005, 0.995, 0.5);
   const nb = isHull ? 60 : 50;
-  const series = stSeries(binFloats(raw, lo, hi, nb), hasRel && binFloats(rel, lo, hi, nb), other && binFloats(other, lo, hi, nb));
+  const series = stSeries(binFloats(raw, lo, hi, nb, wa), hasRel && binFloats(rel, lo, hi, nb, wa), other && binFloats(other, lo, hi, nb, wb));
   const pos = (v) => ((v - lo) / (hi - lo)) * nb;
-  const lists = { raw, relaxed: rel, vs: other };
-  const summary = (vals) => {
-    const v = vals.filter((x) => x != null);
-    if (!v.length) return "no structure in the selection has a value";
-    if (!isHull) return `mean ${minus(nf(v.reduce((a, b) => a + b, 0) / v.length, 3))} eV/atom over ${int(v.length)} structures`;
-    const st = v.filter((x) => x <= 0).length;
-    const ms = v.filter((x) => x > 0 && x <= 0.1).length;
-    return `${pc(st / v.length)}% stable · ${pc(ms / v.length)}% metastable · ${pc((v.length - st - ms) / v.length)}% above 0.1, of ${int(v.length)} with a value`;
+  const lists = { raw: [raw, wa], relaxed: [rel, wa], vs: [other, wb] };
+  const summary = ([vals, ws]) => {
+    let n = 0;
+    let s = 0;
+    let st = 0;
+    let ms = 0;
+    vals.forEach((x, j) => {
+      if (x == null) return;
+      n += ws[j];
+      s += ws[j] * x;
+      if (x <= 0) st += ws[j];
+      else if (x <= 0.1) ms += ws[j];
+    });
+    if (!n) return "no structure in the selection has a value";
+    if (!isHull) return `mean ${minus(nf(s / n, 3))} eV/atom over ${int(n)} structures`;
+    return `${pc(st / n)}% stable · ${pc(ms / n)}% metastable · ${pc((n - st - ms) / n)}% above 0.1, of ${int(n)} with a value`;
   };
   const step = isHull ? 0.2 : hi - lo > 6 ? 1 : 0.5;
   const ticks = [];
@@ -3161,10 +3189,15 @@ function countCard(kind, rowsA, rowsB) {
   const b = ST.B ? rowsB.map(of(ST.B)) : null;
   const present = [...a, ...(b ?? [])].filter((v) => v != null).sort((x, y) => x - y);
   const last = sites ? Math.min(80, Math.max(4, present.length ? quantile(present, 0.995) : 4)) : Math.min(12, Math.max(5, present.at(-1) ?? 5));
-  const series = stSeries(binInts(a, last), null, b && binInts(b, last));
+  const wa = stW(ST.A, rowsA);
+  const series = stSeries(binInts(a, last, wa), null, b && binInts(b, last, stW(ST.B, rowsB)));
   for (const s of series) s.bar = true;
   const step = sites ? [1, 2, 5, 10, 20].find((s) => last / s <= 10) : 1;
-  const own = a.filter((v) => v != null);
+  let n = 0;
+  let sum = 0;
+  a.forEach((v, j) => {
+    if (v != null) (n += wa[j]), (sum += wa[j] * v);
+  });
   const NAMES = ["unary", "binary", "ternary", "quaternary", "quinary", "senary", "septenary", "octonary"];
   return stCard({
     title: sites ? "Sites per cell" : "Elements per structure",
@@ -3181,18 +3214,20 @@ function countCard(kind, rowsA, rowsB) {
         xTitle: sites ? "sites in the cell" : "distinct elements",
       }),
     ),
-    note: `<div>${own.length ? (sites ? `Mean ${nf(own.reduce((s, v) => s + v, 0) / own.length, 1)} sites over ${int(own.length)} structures.` : `Mean ${nf(own.reduce((s, v) => s + v, 0) / own.length, 2)} elements over ${int(own.length)} structures with a formula.`) : "Nothing to draw in this selection."}</div>${outside(series, "1", `${last}`)}`,
+    note: `<div>${n ? (sites ? `Mean ${nf(sum / n, 1)} sites over ${int(n)} structures.` : `Mean ${nf(sum / n, 2)} elements over ${int(n)} structures with a formula.`) : "Nothing to draw in this selection."}</div>${outside(series, "1", `${last}`)}`,
   });
 }
 
 function displacementCard(rowsA, rowsB) {
   const m = ST.o.rmsd;
-  const a = rowsA.map((i) => ST.A.C[`rmsd_${m}`]?.[i] ?? null);
-  const b = ST.B ? rowsB.map((i) => ST.B.C[`rmsd_${m}`]?.[i] ?? null) : null;
+  const ra = stRows(ST.A, m);
+  const rb = ST.B ? stRows(ST.B, m) : [];
+  const a = ra.map((i) => ST.A.C[`rmsd_${m}`]?.[i] ?? null);
+  const b = ST.B ? rb.map((i) => ST.B.C[`rmsd_${m}`]?.[i] ?? null) : null;
   const [, hi] = niceRange([...a, ...(b ?? [])], 0, 0.99, 0.1);
   const nb = 40;
-  const series = stSeries(binFloats(a, 0, hi, nb), null, b && binFloats(b, 0, hi, nb));
-  const conv = rowsA.map((i) => ST.A.C[`converged_${m}`]?.[i]).filter((v) => v != null);
+  const series = stSeries(binFloats(a, 0, hi, nb, stW(ST.A, ra, m)), null, b && binFloats(b, 0, hi, nb, stW(ST.B, rb, m)));
+  const conv = ra.map((i) => ST.A.C[`converged_${m}`]?.[i]).filter((v) => v != null);
   const un = conv.filter((v) => v === 0).length;
   const step = hi > 1.2 ? 0.5 : hi > 0.5 ? 0.2 : 0.1;
   const ticks = [];
@@ -3209,20 +3244,22 @@ function displacementCard(rowsA, rowsB) {
   });
 }
 
-function classOf(d, i) {
+function classOf(d, i, m = "raw") {
   const C = d.C;
-  if (d.statuses[C.status[i]] !== "scored") return "failed";
-  if (C.sun[i] === 1) return "sun";
-  if (C.msun[i] === 1) return "msun";
-  if (C.sun[i] == null || C.msun[i] == null || C.unique[i] == null) return "unknown";
-  if (C.unique[i] === 0) return "duplicate";
-  if (C.novel[i] == null) return "unknown";
-  return C.novel[i] === 0 ? "known" : "novel";
+  const f = (k) => C[m === "raw" ? k : `r_${k}_${m}`][i];
+  if (d.statuses[C.status[i]] !== "scored" || f("valid") === 0) return "failed";
+  if (f("sun") === 1) return "sun";
+  if (f("msun") === 1) return "msun";
+  if (f("sun") == null || f("msun") == null || f("unique") == null) return "unknown";
+  if (f("unique") === 0) return "duplicate";
+  if (f("novel") == null) return "unknown";
+  return f("novel") === 0 ? "known" : "novel";
 }
 function attemptsCard() {
   const tally = (d) => {
     const k = Object.fromEntries(ATTEMPT_CLASSES.map(([c]) => [c, 0]));
-    for (let i = 0; i < d.n; i++) k[classOf(d, i)]++;
+    const ms = S.relax === false || !d.C.r_sun_orb ? ["raw"] : SV_MODELS;
+    for (let i = 0; i < d.n; i++) for (const m of ms) k[classOf(d, i, m)] += 1 / ms.length;
     return k;
   };
   const runs = [ST.A, ST.B].filter(Boolean).map((d) => ({ d, k: tally(d) }));
@@ -3232,7 +3269,7 @@ function attemptsCard() {
       .join("")}</div>`;
   return stCard({
     title: "Every attempt, by outcome",
-    explain: "Every attempt in exactly one class, the first that applies: invalid or failed, then SUN, mSUN, duplicate, known, novel but not discovered. Only SUN and mSUN earn points. Shares are of all attempts, whatever the filter.",
+    explain: "Every attempt in exactly one class, the first that applies: invalid or failed, then SUN, mSUN, duplicate, known, novel but not discovered. Only SUN and mSUN earn points. Shares are of all attempts, whatever the filter. With relaxed scores each energy model sorts the attempt by its own relaxed structure, and each verdict counts a third.",
     body: `<div class="space-y-3">${runs.map((x) => `<div>${runs.length > 1 ? `<div class="mb-1 text-[13px] font-semibold">${esc(stName(x.d.r, (x.d === ST.A ? ST.B : ST.A).r))}</div>` : ""}${bar(x)}</div>`).join("")}</div>
       <ul class="mt-3 grid grid-cols-2 gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-4 lg:grid-cols-7">${ATTEMPT_CLASSES.map(
         ([c, label, style, note]) =>
@@ -3450,12 +3487,12 @@ async function renderStats(r, query) {
   ${ST.A.curves ? '<div id="st-curves"></div>' : ""}
   <section class="mt-8" aria-labelledby="st-dist-title">
     <h2 id="st-dist-title" class="font-display text-xl font-semibold">Distributions</h2>
-    <p class="mt-1 text-[14px] text-ink-2">Computed in your browser from every attempt of this run. <span class="font-semibold">Discovered</span>: stable or metastable, unique and novel, that is SUN or mSUN.</p>
+    <p class="mt-1 text-[14px] text-ink-2">Computed in your browser from every attempt of this run. <span class="font-semibold">Discovered</span>: stable or metastable, unique and novel, that is SUN or mSUN. With relaxed scores an attempt counts as the share of the three energy models that give it the flag, as on the board, and a card set to one energy model counts that model's verdict.</p>
     <div class="sticky top-14 z-20 -mx-4 mt-3 border-y border-line bg-bg/95 px-4 py-2.5 backdrop-blur sm:mx-0 sm:rounded-xl sm:border sm:px-3">
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div class="flex flex-wrap gap-1.5" role="group" aria-label="Structures shown">${ST_FILTERS.map(([k, label, tip, test]) => {
+        <div class="flex flex-wrap gap-1.5" role="group" aria-label="Structures shown">${ST_FILTERS.map(([k, label, tip, ks]) => {
           let c = 0;
-          for (let i = 0; i < ST.A.n; i++) c += test(ST.A, i);
+          for (let i = 0; i < ST.A.n; i++) c += stWeight(ST.A, i, ks);
           return `<button type="button" data-st="f" data-v="${k}"${tipAttr(`${label}\n${tip}`)}>${label} <span class="num font-normal">${int(c)}</span></button>`;
         }).join("")}</div>
         <label class="flex items-center gap-2 text-[14px]"><span class="text-muted">Overlay</span>
