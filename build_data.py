@@ -191,7 +191,7 @@ VIEW_GROUPS = {
         ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
         ("Energy", "Mean energy above the hull; more in the Energy tab.", ["ehull"]),
         ("Distribution", "Distance to the reference on space groups, crystal systems and compositions; more in the Distribution tab.", ["js"]),
-        ("Diversity", "Share of the reference's space groups that the set covers; more in the Diversity tab.", ["space_group"]),
+        ("Diversity", "Space groups the set covers, out of 230 at a 0.1 Å tolerance; more in the Diversity tab.", ["space_group"]),
     ],
     "discovery": [
         ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
