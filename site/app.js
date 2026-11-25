@@ -2048,7 +2048,7 @@ const svGrid = () =>
     ? "grid grid-cols-[minmax(0,1fr)_3.75rem_8.25rem] items-center gap-x-2 px-3 sm:grid-cols-[2.5rem_minmax(0,1fr)_2.75rem_5rem_5.75rem_8.25rem]"
     : "grid grid-cols-[minmax(0,1fr)_3.75rem_6.25rem] items-center gap-x-2 px-3 sm:grid-cols-[2.5rem_minmax(0,1fr)_2.75rem_5rem_5.75rem_6.25rem]";
 const ROW_H = 36;
-const SV = { id: null, data: null, C: null, relaxed: false, geo: null, order: [], pos: null, sel: null, view: null, bonds: true, repeat: 1, geom: "raw", active: false };
+const SV = { id: null, pick: new Set(), data: null, C: null, relaxed: false, geo: null, order: [], pos: null, sel: null, view: null, bonds: true, repeat: 1, geom: "raw", active: false };
 const svToggle = (on) => `rounded-md border px-2 py-0.5 text-[12px] font-semibold backdrop-blur ${on ? "border-brand bg-brand-soft/90 text-brand-ink" : "border-line-2 bg-surface/80 text-ink-2 hover:border-brand"}`;
 
 // Protocol v2 runs carry each energy model's verdict on its own relaxed cell (r_<flag>_<model>). With
@@ -2193,7 +2193,7 @@ function svRow(i, top) {
   const std = C.ehull_std[i];
   return `<div data-i="${i}" role="option" aria-selected="${sel}" class="${svGrid()} absolute inset-x-0 h-9 cursor-pointer border-b border-line text-[14px] ${sel ? "bg-brand-soft" : "hover:bg-track/70"}" style="top:${top}px">
     <span class="num hidden text-muted sm:block">${i}</span>
-    <span class="truncate font-semibold">${C.formula[i] ? formulaHtml(esc(C.formula[i])) : '<span class="font-normal text-muted">—</span>'}</span>
+    <span class="flex min-w-0 items-center gap-2"><button type="button" data-pick="${i}" aria-pressed="${SV.pick.has(i)}" aria-label="Select attempt ${i}" class="${svBox(SV.pick.has(i))}">${SV.pick.has(i) ? "✓" : ""}</button><span class="truncate font-semibold">${C.formula[i] ? formulaHtml(esc(C.formula[i])) : '<span class="font-normal text-muted">—</span>'}</span></span>
     <span class="num hidden text-right text-ink-2 sm:block">${C.n_sites[i] ?? "—"}</span>
     <span class="hidden truncate text-ink-2 sm:block">${C.space_group[i] ? sgHtml(C.space_group[i]) : "—"}</span>
     <span class="num whitespace-nowrap text-right ${ehullCls(C.ehull[i])}">${svEhull(C.ehull[i])}${std != null ? `<span class="hidden text-[12px] font-normal text-muted sm:inline"> ±${nf(std, 3)}</span>` : ""}</span>
@@ -2222,7 +2222,8 @@ function svUpdate({ keepScroll = false } = {}) {
   svApply();
   const total = SV.data.n;
   const credited = SV.relaxed && SV.f.o.some((k) => k[0] !== "!" && k !== "failed");
-  $("#sv-count").innerHTML = `<strong class="num font-semibold text-ink">${int(SV.order.length)}</strong> of ${int(total)} shown${credited ? '<span class="text-muted"> · credited by at least one model</span>' : ""}`;
+  $("#sv-count").innerHTML = `<span${credited ? ` class="cursor-help underline decoration-dotted"${tipAttr("Credited by at least one model.")}` : ""}><strong class="num font-semibold text-ink">${int(SV.order.length)}</strong> of ${int(total)} shown</span>`;
+  svPickBar();
   for (const b of $$("[data-o]")) {
     const k = b.dataset.o;
     const on = k === "*" ? !SV.f.o.length : SV.f.o.includes(k);
@@ -2276,6 +2277,38 @@ async function svCif(i) {
   const s = (await svCells(g))(i);
   const name = `${SV.id}_${i}${g === "raw" ? "" : `_relaxed_${g}`}`;
   if (s) saveFile(`${name}.cif`, cifBlock(name, s.lattice, s.species, s.frac), "chemical/x-cif");
+}
+// The selection box of a row and of "Select all".
+const svBox = (on) => `grid size-4 shrink-0 place-items-center self-center rounded border text-[10px] leading-none ${on ? "border-brand bg-brand text-white" : "border-line-2 bg-surface hover:border-brand"}`;
+// The selection and its downloads, above the list.
+function svPickBar() {
+  const n = SV.pick.size;
+  const all = SV.order.length > 0 && SV.order.every((i) => SV.pick.has(i));
+  const some = !all && SV.order.some((i) => SV.pick.has(i));
+  const link = "font-semibold text-brand-ink hover:underline disabled:opacity-40";
+  $("#sv-all").innerHTML = `<button type="button" data-act="pick-all" class="inline-flex items-baseline gap-2 font-semibold text-ink"><span class="${svBox(all || some)}">${all ? "✓" : some ? "−" : ""}</span>Select all</button>`;
+  $("#sv-pick").innerHTML = `${n ? `<span class="num text-muted">${int(n)} selected</span>` : ""}
+    <button type="button" data-act="csv" class="${link}"${n ? "" : " disabled"}${tipAttr("Values and outcome flags of the selected attempts. No structures.")}>↓ Data (CSV)</button>
+    <button type="button" data-act="zip" class="${link}"${n ? "" : " disabled"}${tipAttr("One CIF file per selected structure, in a zip, as the cell shown: submitted, or relaxed by the selected energy model.")}>↓ CIFs (zip)</button>`;
+}
+// One CIF per selected attempt, in a zip, as the cell shown.
+async function svZip() {
+  const g = svGeom();
+  const tag = g === "raw" ? "" : `_relaxed_${g}`;
+  const [cell, JSZip] = await Promise.all([svCells(g), lib("zip")]);
+  const zip = new JSZip();
+  for (const i of SV.pick) if (cell(i)) zip.file(`${SV.id}_${i}${tag}.cif`, cifBlock(`${SV.id}_${i}${tag}`, cell(i).lattice, cell(i).species, cell(i).frac));
+  saveFile(`${SV.id}${tag}_${SV.pick.size}.zip`, await zip.generateAsync({ type: "blob" }), "application/zip");
+}
+// The selected attempts, in attempt order; with relaxed scores a flag is the share of the energy models that give it.
+function svCsv() {
+  const C = SV.C;
+  const ks = ["valid", "unique", "novel", "stable", "metastable", "sun", "msun"];
+  const r3 = (v) => (v == null ? null : +v.toFixed(3));
+  saveCsv(`lemat-genbench_${SV.id}_${SV.relaxed ? "relaxed" : "raw"}_attempts.csv`, [
+    ["attempt", "formula", "sites", "space_group", "e_above_hull (eV/atom)", "e_above_hull_spread (eV/atom)", ...ks],
+    ...[...SV.pick].sort((a, b) => a - b).map((i) => [i, C.formula[i], C.n_sites[i], C.space_group[i], C.ehull[i], C.ehull_std[i], ...ks.map((k) => r3(C[k][i]))]),
+  ]);
 }
 
 function svGeomBar() {
@@ -2499,6 +2532,7 @@ async function renderStructures(id, query) {
   setProto(r.protocol);
   svParse(query);
   SV.data = null;
+  if (SV.id !== id) SV.pick = new Set();
   SV.id = id;
   const head = (mode = null) => `
   <nav class="pt-6 text-[14px]"><a href="#/m/${id}" class="no-underline hover:underline">← ${esc(fullName(r))}</a></nav>
@@ -2549,7 +2583,7 @@ async function renderStructures(id, query) {
   <!-- On wide screens the row is tall enough for the fullest detail panel, so the panel never scrolls or changes size; the table stretches to match. -->
   <div class="mt-4 grid items-start gap-5 xl:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] xl:grid-rows-[70rem] xl:items-stretch">
     <section class="flex min-w-0 max-w-[44rem] flex-col overflow-hidden rounded-2xl border border-line bg-surface">
-      <div class="flex items-center justify-between gap-3 px-4 py-2 text-[13px] text-ink-2"><span id="sv-count"></span><span class="hidden text-muted md:inline">↑ ↓ move · Esc closes</span></div>
+      <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-3 py-2 text-[13px] text-ink-2"><span id="sv-all"></span><span id="sv-count"></span><span id="sv-pick" class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1"></span></div>
       <div class="${svGrid()} h-9 border-y border-line bg-bg text-[12px] font-semibold text-ink-2">
         ${SV_COLS.map(
           ([k, label, tip]) =>
@@ -2619,6 +2653,13 @@ app.addEventListener("click", (e) => {
     SV.sort = SV.sort.key === key ? { key, dir: -SV.sort.dir } : { key, dir };
     return svUpdate();
   }
+  const pick = t.closest("[data-pick]");
+  if (pick) {
+    const i = +pick.dataset.pick;
+    SV.pick.has(i) ? SV.pick.delete(i) : SV.pick.add(i);
+    svDraw();
+    return svPickBar();
+  }
   const row = t.closest("#sv-rows [data-i]");
   if (row) return svSelect(SV.sel === +row.dataset.i && innerWidth < 1280 ? null : +row.dataset.i);
   const act = t.closest("[data-act]")?.dataset.act;
@@ -2627,7 +2668,14 @@ app.addEventListener("click", (e) => {
     for (const el of $$("#app input")) el.value = "";
     $("#sv-el-note").classList.add("hidden");
     svUpdate();
-  } else if (act === "close") svSelect(null);
+  } else if (act === "pick-all") {
+    const all = SV.order.every((i) => SV.pick.has(i));
+    for (const i of SV.order) all ? SV.pick.delete(i) : SV.pick.add(i);
+    svDraw();
+    svPickBar();
+  } else if (act === "csv") svCsv();
+  else if (act === "zip") svZip();
+  else if (act === "close") svSelect(null);
   else if (act === "cif") svCif(SV.sel);
   else if (act === "bonds" || act === "repeat") {
     if (act === "bonds") SV.view?.bonds((SV.bonds = !SV.bonds));
@@ -3246,23 +3294,26 @@ function attemptsCard() {
 
 // ---- sections
 
-function stRelaxed(d) {
+// Each relaxed metric: its raw value, the relaxed mean and each energy model's, rates in percent of all attempts.
+function stRelaxedRows(d) {
   const S = d.summary;
-  const cols = ST.F.relaxed;
-  if (!cols.some((c) => S[c.key] != null)) return `<p class="text-[14px] text-muted">This run has no values of relaxed structures.</p>`;
   const rate = (keys, den) => (keys.some((k) => S[k] == null) || !S[den] ? null : (100 * keys.reduce((s, k) => s + S[k], 0)) / S[den]);
-  const text = (c, v) => (v == null ? '<span class="text-muted">—</span>' : c.kind === "rate" ? `${nf(v, 2)}%` : minus(nf(v, 3)));
   const val = (c, key) => (S[key] == null ? null : c.kind === "rate" ? 100 * S[key] : S[key]);
+  return ST.F.relaxed.map((c) => [c, c.kind === "rate" ? rate(c.keys, c.denominator) : S[c.keys[0]], val(c, c.key), ...ST.F.energy_models.map((m) => val(c, c.models[m]))]);
+}
+function stRelaxed(d) {
+  if (!ST.F.relaxed.some((c) => d.summary[c.key] != null)) return `<p class="text-[14px] text-muted">This run has no values of relaxed structures.</p>`;
+  const text = (c, v) => (v == null ? '<span class="text-muted">—</span>' : c.kind === "rate" ? `${nf(v, 2)}%` : minus(nf(v, 3)));
   const th = "px-3 py-2 text-right font-semibold whitespace-nowrap";
   return `<div class="overflow-x-auto"><table class="w-full min-w-[36rem] text-[14px]">
     <thead class="border-b border-line text-[12px] text-ink-2"><tr><th scope="col" class="py-2 pr-3 text-left font-semibold">Metric</th><th scope="col" class="${th}">Raw</th><th scope="col" class="${th} text-ink">Relaxed, mean</th>${ST.F.energy_models.map((m) => `<th scope="col" class="${th}">${MODEL(m)}</th>`).join("")}</tr></thead>
-    <tbody>${cols
+    <tbody>${stRelaxedRows(d)
       .map(
-        (c) => `<tr class="border-b border-line last:border-0">
+        ([c, raw, mean, ...ms]) => `<tr class="border-b border-line last:border-0">
       <th scope="row" class="py-2 pr-3 text-left font-normal">${esc(c.label)}${c.provisional ? `<sup class="cursor-help pl-0.5 text-brand-ink"${tipAttr(PROVISIONAL)}>†</sup>` : ""}${c.kind === "rate" ? "" : ` <span class="text-[12px] text-muted">${esc(c.unit)}</span>`}</th>
-      <td class="num px-3 text-right text-ink-2">${text(c, c.kind === "rate" ? rate(c.keys, c.denominator) : S[c.keys[0]])}</td>
-      <td class="num px-3 text-right font-semibold">${text(c, val(c, c.key))}</td>
-      ${ST.F.energy_models.map((m) => `<td class="num px-3 text-right text-ink-2">${text(c, val(c, c.models[m]))}</td>`).join("")}</tr>`,
+      <td class="num px-3 text-right text-ink-2">${text(c, raw)}</td>
+      <td class="num px-3 text-right font-semibold">${text(c, mean)}</td>
+      ${ms.map((v) => `<td class="num px-3 text-right text-ink-2">${text(c, v)}</td>`).join("")}</tr>`,
       )
       .join("")}</tbody></table></div>
     <p class="mt-3 text-[12.5px] text-muted">Rates are shares of all attempts. <span class="text-brand-ink">†</span> ${PROVISIONAL}</p>`;
@@ -3370,7 +3421,7 @@ function stSummary(d) {
   return fold(
     "Every summary value",
     `${fields.length} values by benchmark family`,
-    `<p class="text-[13px] text-muted">As the evaluator reports them; rates here use the evaluator's own denominators, not always all attempts.</p>
+    `<p class="text-[13px] text-muted">As the evaluator reports them; rates here use the evaluator's own denominators, not always all attempts. <button type="button" data-csv="summary" class="ml-2 font-semibold text-brand-ink hover:underline">↓ Every value (CSV)</button></p>
     ${[...groups]
       .map(
         ([group, fs]) => `<h3 class="mt-5 font-display text-[15px] font-semibold">${esc(group)} <span class="text-[13px] font-normal text-muted">· ${fs.length} values</span></h3>
@@ -3446,7 +3497,7 @@ async function renderStats(r, query) {
   const others = D.runs.filter((o) => o.id !== r.id && o.protocol === r.protocol && o.structures?.url);
   const groups = Map.groupBy(others, (o) => (o.baseline ? "Baselines" : `${o.group} models`));
   $("#m-stats").innerHTML = `
-  ${card(`${h2("Relaxed structures by energy model", "Each energy model relaxes every valid structure and scores its own endpoint; the mean over the models is what the board shows for relaxed structures.")}<div class="mt-4">${stRelaxed(ST.A)}</div>`, "mt-5")}
+  ${card(`<div class="flex flex-wrap items-start justify-between gap-2"><div>${h2("Relaxed structures by energy model", "Each energy model relaxes every valid structure and scores its own endpoint; the mean over the models is what the board shows for relaxed structures.")}</div>${ST.F.relaxed.some((c) => ST.A.summary[c.key] != null) ? `<button type="button" data-csv="relaxed" class="text-[13px] font-semibold text-brand-ink hover:underline">↓ Table (CSV)</button>` : ""}</div><div class="mt-4">${stRelaxed(ST.A)}</div>`, "mt-5")}
   ${ST.A.curves ? '<div id="st-curves"></div>' : ""}
   <section class="mt-8" aria-labelledby="st-dist-title">
     <h2 id="st-dist-title" class="font-display text-xl font-semibold">Distributions</h2>
@@ -3483,6 +3534,15 @@ app.addEventListener("click", (e) => {
   stDraw();
   if (key === "f") stHash();
   $(`[data-st="${key}"][data-v="${v}"]`)?.focus({ preventScroll: true });
+});
+
+// The statistics tables as CSV.
+app.addEventListener("click", (e) => {
+  const b = ST.active && e.target.closest("[data-csv]");
+  if (!b) return;
+  const S = ST.A.summary;
+  if (b.dataset.csv === "relaxed") saveCsv(`lemat-genbench_${ST.id}_relaxed.csv`, [["metric", "unit", "raw", "relaxed_mean", ...ST.F.energy_models], ...stRelaxedRows(ST.A).map(([c, ...vs]) => [c.label, c.unit, ...vs])]);
+  else saveCsv(`lemat-genbench_${ST.id}_summary.csv`, [["group", "key", "value", "unit", "description"], ...ST.F.fields.filter((f) => f.key in S).map((f) => [f.group, f.key, S[f.key], f.unit, f.description])]);
 });
 
 app.addEventListener("change", async (e) => {
