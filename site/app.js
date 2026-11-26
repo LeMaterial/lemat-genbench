@@ -2706,7 +2706,7 @@ const ATTEMPT_CLASSES = [
   ["unknown", "Unknown", "background:var(--track)", "Scored, but a flag needed to classify it is missing."],
   ["failed", "Invalid or failed", "", "Did not parse, failed validity, or was not scored."],
 ];
-const ST_DEFAULTS = { curve: "raw", el: "share", sg: "raw", tol: "0.1", scale: "sqrt", zoom: "all", hits: "0", ehull: "mean", form: "mean", rmsd: "orb" };
+const ST_DEFAULTS = { cell: "prim", curve: "raw", el: "share", sg: "raw", tol: "0.1", scale: "sqrt", zoom: "all", hits: "0", ehull: "mean", form: "mean", rmsd: "orb" };
 const ST = { id: null, vs: "", f: "scored", A: null, B: null, F: null, hide: new Set(), o: { ...ST_DEFAULTS }, active: false, token: 0, charts: [] };
 
 async function stLoad(id) {
@@ -3176,20 +3176,23 @@ function energyCard(kind, rowsA, rowsB) {
 
 function countCard(kind, rowsA, rowsB) {
   const sites = kind === "sites";
-  const of = (d) => (i) => (sites ? d.C.n_sites[i] ?? null : d.C.formula[i] ? d.els[i].length : null);
+  if (!ST.A.C.n_sites_primitive) ST.o.cell = "sub";
+  const prim = sites && ST.o.cell === "prim";
+  const of = (d) => (i) => (sites ? d.C[prim ? "n_sites_primitive" : "n_sites"]?.[i] ?? null : d.C.formula[i] ? d.els[i].length : null);
   const a = rowsA.map(of(ST.A));
   const b = ST.B ? rowsB.map(of(ST.B)) : null;
   const present = [...a, ...(b ?? [])].filter((v) => v != null).sort((x, y) => x - y);
   const last = sites ? Math.min(80, Math.max(4, present.length ? quantile(present, 0.995) : 4)) : Math.min(12, Math.max(5, present.at(-1) ?? 5));
   const T = stTrain();
-  const series = stSeries(binInts(a, last), null, b && binInts(b, last), T && binCounts(T[sites ? "sites" : "n_elements"], last));
+  const series = stSeries(binInts(a, last), null, b && binInts(b, last), T && binCounts(T[sites ? (prim ? "sites_primitive" : "sites") : "n_elements"] ?? T.sites, last));
   for (const s of series) s.bar = true;
   const step = sites ? [1, 2, 5, 10, 20].find((s) => last / s <= 10) : 1;
   const own = a.filter((v) => v != null);
   const NAMES = ["unary", "binary", "ternary", "quaternary", "quinary", "senary", "septenary", "octonary"];
   return stCard({
     title: sites ? "Sites per cell" : "Elements per structure",
-    explain: sites ? "Atoms in the unit cell of the raw structure." : "Distinct elements in the formula.",
+    explain: sites ? `Atoms in the ${prim ? "primitive" : "unit"} cell of the raw structure.` : "Distinct elements in the formula.",
+    controls: sites ? stSeg("cell", [["prim", "Primitive cell", !ST.A.C.n_sites_primitive], ["sub", "As submitted"]], "Cell") : "",
     body: chart((w) =>
       histogram(w, {
         title: `Histogram of ${sites ? "sites per cell" : "elements per structure"}`,
