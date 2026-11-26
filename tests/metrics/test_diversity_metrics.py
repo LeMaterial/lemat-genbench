@@ -3,9 +3,11 @@ Unit Test File for Diversity Metrics. File path at src/lemat_genbench/metrics/di
 Note: Diversity Assumes stable Materials, and ignores unstable or invalid materials
 """
 
+from collections import defaultdict
+
 import pandas as pd
 import pytest
-from pymatgen.core import Structure
+from pymatgen.core import Lattice, Structure
 
 from lemat_genbench.metrics.base import MetricResult
 from lemat_genbench.metrics.diversity_metric import (
@@ -254,3 +256,17 @@ class TestAtomNumberDiversityMetric:
         # Check Uncertainty Sanity
         assert isinstance(metric_score.uncertainties["shannon_entropy_std"], float)
         assert isinstance(metric_score.uncertainties["shannon_entropy_variance"], float)
+
+    def test_site_count_ignores_cell_setting(self):
+        """Copper counts one site whether written in its conventional or primitive cell"""
+
+        conventional = Structure.from_spacegroup(
+            "Fm-3m", Lattice.cubic(3.6), ["Cu"], [[0, 0, 0]]
+        )
+        primitive = conventional.get_primitive_structure()
+        assert (len(conventional), len(primitive)) == (4, 1)
+        for structure in (conventional, primitive):
+            assert (
+                SiteNumberComponentMetric.compute_structure(structure, defaultdict(int))
+                == 1
+            )
