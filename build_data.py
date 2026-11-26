@@ -549,7 +549,7 @@ def build_v2_run(sub, models, v1_papers, fields):
     sampling = re.sub(r"^ours; ", "", sub.get("sampling_note") or "") or None
     seconds = number(sub.get("gpu_seconds_per_1000"))
     timing = {} if seconds is None else {"gpu": sub.get("timing_gpu"), "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": sub.get("timing_precision")}
-    extra = json.loads(COMPUTE.read_text()).get(sub["run_name"], {})
+    extra = json.loads(COMPUTE.read_text()).get(sub["run_name"], {}) | {k: number(sub[k]) for k in ("batch_size", "peak_vram_gb") if number(sub.get(k)) is not None}  # the run's own values win over the measured ones
     cost = {"gpu_hours": None if seconds is None else round(seconds / 360, 4), "batch": extra.get("batch_size"), "peak_vram": extra.get("peak_vram_gb")}
     cost["gb_hours"] = None if None in (cost["gpu_hours"], cost["peak_vram"]) else round(cost["gpu_hours"] * cost["peak_vram"], 4)
     for m in modes.values():  # compute does not change with relaxation
