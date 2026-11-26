@@ -168,6 +168,7 @@ DERIVED = {
     **{f"points_{fid}": (f"{label} points", "pts", 1, "score", 2, f"Points earned by the {label.lower()} grade: Y λ w G.") for fid, label, _, _ in SCORE_FAMILIES},
     "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
+    "sun_covered": ("SUN + mSUN in covered systems", "%", 1, "discovery", 2, "SUN + mSUN rate counting only structures whose exact chemical system has at least one LeMat-Bulk reference phase, as a share of all structures. Elsewhere the hull has only lower-order phases, so stability and novelty come easier there. Relaxed scores take the mean over the three energy models. Computed by the board, not part of the score."),
 }
 
 # The ranking metric is prepended to every view by the board.
@@ -176,7 +177,7 @@ VIEWS = [
     ("overview", "Overview", "",
      ["score", "sun_msun", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group"]),
     ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
-     ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
+     ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun", "sun_covered"]),
     ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
      ["ehull", "ehull_ensemble_std", "rmsd", "grade_energy"]),
     ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
@@ -446,11 +447,18 @@ def export_structures(folder, run, counts, relaxed=None):
     run["structures"]["url"] = f"#/s/{run['id']}"
     # The same reasons for the statistics page, as an index into relaxed_reasons.
     relaxed_reasons = [None, *sorted({x for c in why for x in df[c].dropna()})]
+    refs = hull_references(df.reduced_formula)
+    # SUN + mSUN where the exact chemical system has a reference phase: each energy model's flags against its own hull,
+    # the raw flags against ORB's.
+    covered = lambda sun, msun, m: 100 * sum(1 for s, ms, k in zip(sun, msun, refs[f"hull_refs_{m}"]) if (s == 1 or ms == 1) and k) / n
+    run["modes"]["raw"]["values"]["sun_covered"] = covered(cols["sun"], cols["msun"], "orb")
+    if "r_sun_orb" in cols:
+        run["modes"]["relaxed"]["values"]["sun_covered"] = sum(covered(cols[f"r_sun_{m}"], cols[f"r_msun_{m}"], m) for m in ENERGY_MODELS) / len(ENERGY_MODELS)
     export_stats(folder, run, relaxed_reasons, {
         **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in STATS_FLOATS.items() if c in df},
         **{k: [value(x, int) for x in df[c]] for k, c in STATS_INTS.items() if c in df},
         **{c: [relaxed_reasons.index(value(x, str)) for x in df[c]] for c in why},
-        **hull_references(df.reduced_formula),
+        **refs,
     })
 
 
@@ -625,6 +633,7 @@ PLAIN = {
     "element": "How much of the periodic table the structures use.",
     "space_group": "How many different crystal symmetries the structures cover.",
     "site": "How varied the structures are in the number of atoms per cell.",
+    "sun_covered": "How many structures are discovered where LeMat-Bulk already has competing phases.",
     "size": "How varied the structures are in density and cell size.",
     "hhi_production": "How much the production of the elements used is concentrated in a few countries.",
     "hhi_reserve": "How much the known reserves of the elements used are concentrated in a few countries.",
