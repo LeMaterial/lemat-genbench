@@ -88,10 +88,10 @@ VALUES = {
     "size": ("physical_size_diversity", "Physical size", "", 1, "diversity", 3, "Mean normalised entropy of density, lattice parameters and packing fraction."),
     "hhi_production": ("hhi_production_mean", "HHI production", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries producing the elements, mean over the set."),
     "hhi_reserve": ("hhi_reserve_mean", "HHI reserves", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries holding the reserves, mean over the set."),
-    "gpu_hours": (None, "GPU-hours per 10k", "h", -1, "compute", 2, "GPU-hours to sample 10,000 structures, on the GPU named in the run details."),
+    "gpu_hours": (None, "GPU-hours per 10k", "h", -1, "compute", 3, "GPU-hours to sample 10,000 structures, on the GPU named in the run details."),
     "batch": (None, "Batch size", "", 0, "compute", 0, "Structures generated per batch while sampling."),
     "peak_vram": (None, "Peak memory", "GB", -1, "compute", 1, "Peak torch.cuda.max_memory_allocated per GPU while sampling, re-measured over a few batches at each run's own settings, so an estimate. A run marked ≥ in its details likely peaked higher."),
-    "gb_hours": (None, "GB-hours per 10k", "GB·h", -1, "compute", 2, "GPU-hours per 10k times peak memory, the cost of sampling if only the memory needed were paid for. An estimate, as peak memory is."),
+    "gb_hours": (None, "GB-hours per 10k", "GB·h", -1, "compute", 3, "GPU-hours per 10k times peak memory, the cost of sampling if only the memory needed were paid for. An estimate, as peak memory is."),
     "hhi_combined": ("hhi_combined_mean", "HHI combined", "0–10", -1, "hhi", 2, "Production and reserve HHI combined. Shown, not scored."),
 }
 

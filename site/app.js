@@ -475,7 +475,7 @@ function headerCell(key, ctx, rowspan = 1) {
   const active = S.sort.key === key;
   const aria = active ? ` aria-sort="${S.sort.dir < 0 ? "descending" : "ascending"}"` : "";
   // Rates are percentages (said in the caption) and scores have no unit; only physical units show.
-  const unit = ["eV/atom", "Å"].includes(c.unit) ? c.unit : "";
+  const unit = ["eV/atom", "Å", "GB"].includes(c.unit) ? c.unit : "";
   // The caret shows the sort, or on hover the order a first click gives (best first).
   const caret = active ? (S.sort.dir < 0 ? "▾" : "▴") : c.dir < 0 ? "▴" : "▾";
   return `<th scope="col"${rowspan > 1 ? ` rowspan="${rowspan}"` : ""} class="border-b border-line-2 px-2 py-2.5 text-right align-bottom${sortedCls(key)}${ctx.groupStart.has(key) ? " border-l border-l-line" : ""}"${aria}${f ? ` style="box-shadow:inset 0 3px 0 ${famColor(f)}"` : ""}>
