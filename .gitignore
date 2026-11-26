@@ -4,3 +4,4 @@ __pycache__/
 site/data/
 v2_runs/
 .ruff_cache/
+structure_types.json.gz

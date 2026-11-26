@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15", "spglib>=2.5"]
+# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15", "pymatgen>=2024.1", "spglib>=2.5"]
 # ///
 """Build site/data/board.json from the LeMat-GenBench results.
 
@@ -24,6 +24,7 @@ import gzip
 import json
 import math
 import re
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -33,6 +34,7 @@ OUT = Path(__file__).with_name("site") / "data" / "board.json"
 MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
 TRAINING_SETS = Path(__file__).with_name("training_sets.json")  # MP-20 and Alex-MP-20 train splits, from build_training_sets.py
 PRIMITIVE_SITES = Path(__file__).with_name("primitive_sites.json.gz")  # primitive site counts per run_name, filled by the build
+TYPES = Path(__file__).with_name("structure_types.json.gz")  # anonymous formulas and prototypes per run_name, filled by the build, not committed
 STRUCTURES = OUT.parent / "structures"
 STATS = OUT.parent / "stats"
 BUNDLES = Path(__file__).with_name("v2_runs")
@@ -84,7 +86,7 @@ VALUES = {
     "fid": ("FrechetDistance", "Fréchet distance", "", -1, "distribution", 2, "Fréchet distance between energy-model embeddings of the set and of the reference."),
     "element": ("element_diversity", "Elements", "", 1, "diversity", 3, "Element coverage: distinct elements used, as a share of the reference's elements."),
     "space_group": ("space_group_diversity", "Space groups", "", 1, "diversity", 3, "Space-group coverage: distinct space groups, as a share of those in the reference."),
-    "site": ("site_diversity", "Site numbers", "", 1, "diversity", 1, "Vendi score of the number of sites per cell: the effective number of distinct cell sizes."),
+    "site": ("site_diversity", "Site number diversity", "", 1, "diversity", 1, "How varied the cell sizes of the valid structures are, as a Vendi score, the number of equally common sizes that would be just as varied. It equals the number of distinct sizes when all are equally common and is lower when a few dominate. Higher is more varied."),
     "size": ("physical_size_diversity", "Physical size", "", 1, "diversity", 3, "Mean normalised entropy of density, lattice parameters and packing fraction."),
     "hhi_production": ("hhi_production_mean", "HHI production", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries producing the elements, mean over the set."),
     "hhi_reserve": ("hhi_reserve_mean", "HHI reserves", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries holding the reserves, mean over the set."),
@@ -166,6 +168,8 @@ DERIVED = {
     **{f"points_{fid}": (f"{label} points", "pts", 1, "score", 2, f"Points earned by the {label.lower()} grade: Y λ w G.") for fid, label, _, _ in SCORE_FAMILIES},
     "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
+    "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board, not part of the score."),
+    "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board, not part of the score."),
 }
 
 # The ranking metric is prepended to every view by the board.
@@ -180,7 +184,7 @@ VIEWS = [
     ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
      ["js", "mmd", "fid", "grade_distribution"]),
     ("diversity", "Diversity", "Coverage of elements and space groups and the spread of cell sizes.",
-     ["element", "space_group", "site", "size", "grade_diversity"]),
+     ["element", "space_group", "site", "size", "formula_types", "prototypes", "grade_diversity"]),
     ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
      ["hhi_production", "hhi_reserve", "grade_hhi"]),
     ("points", "Points", "Where each row's score comes from: the yield base plus the points each quality family earns.",
@@ -424,6 +428,11 @@ def export_structures(folder, run, counts, relaxed=None):
     geometry = {"lattice", "species", "frac_coords"} <= set(df.columns)
     if geometry:
         cols["n_sites_primitive"] = primitive_sites(df, run["run_name"])
+        types = structure_types(df, run["run_name"])
+        valid = [x == 1 for x in cols["valid"]]
+        for mode, cells in {"raw": ["raw"], "relaxed": [m for m in ENERGY_MODELS if m in types]}.items():
+            v = [vendi(types[k], [ok and not x.startswith("1:") for x, ok in zip(types[k], valid)]) for k in cells]  # P1 left out, see the definition
+            run["modes"][mode]["values"].update({"formula_types": vendi(types["anon"], valid), "prototypes": sum(v) / len(v) if v and None not in v else None})
     relaxed = [m for m in ENERGY_MODELS if geometry and {f"relaxed_lattice_{m}", f"relaxed_frac_coords_{m}"} <= set(df.columns)]
     STRUCTURES.mkdir(parents=True, exist_ok=True)
     write(STRUCTURES / f"{run['id']}.json.gz", {"run": run["id"], "n": n, "geometry": geometry, "relaxed_geometry": relaxed, "statuses": statuses, "reasons": reasons, "columns": cols})
@@ -450,7 +459,58 @@ def export_structures(folder, run, counts, relaxed=None):
         **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in STATS_FLOATS.items() if c in df},
         **{k: [value(x, int) for x in df[c]] for k, c in STATS_INTS.items() if c in df},
         **{c: [relaxed_reasons.index(value(x, str)) for x in df[c]] for c in why},
+        **({f"type_{k}": v for k, v in types.items()} if geometry else {}),
     })
+
+
+def prototype(cell):
+    """Wyckoff prototype of one cell (lattice rows flat, fractional coordinates flat, species) at 0.1 Å, "" without a structure
+    or a symmetry: the space group, then the Wyckoff letters of each element's orbits. Ali's ``symmetry_labels`` in
+    ``sun_variants.py``, so the board and the SUN v2 study label structures the same way."""
+    import spglib
+
+    lattice, frac, species = cell
+    if lattice is None:
+        return ""
+    kinds = {x: i for i, x in enumerate(dict.fromkeys(species))}
+    numbers = [kinds[x] for x in species]
+    ds = spglib.get_symmetry_dataset(([lattice[0:3], lattice[3:6], lattice[6:9]], [frac[3 * k : 3 * k + 3] for k in range(len(species))], numbers), symprec=0.1)
+    if ds is None:
+        return ""
+    orbits = {}
+    for i, rep in enumerate(ds.equivalent_atoms):
+        orbits.setdefault(rep, (numbers[i], ds.wyckoffs[i]))
+    by_element = {}
+    for z, letter in orbits.values():
+        by_element.setdefault(z, []).append(letter)
+    return f"{ds.number}:" + ".".join(sorted("".join(sorted(v)) for v in by_element.values()))
+
+
+def structure_types(df, run_name):
+    """Anonymous formula (pymatgen's) and Wyckoff prototype of every attempt, the prototype for the raw cell and each energy
+    model's relaxed cell, "" where there is none. Kept in TYPES by run_name, so a run is labelled once, on its first build."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    from pymatgen.core import Composition
+
+    cache = json.loads(gzip.decompress(TYPES.read_bytes())) if TYPES.exists() else {}
+    if run_name not in cache:
+        out = {"anon": [Composition(f).anonymized_formula if isinstance(f, str) else "" for f in df.reduced_formula]}
+        cells = {"raw": (df.lattice, df.frac_coords), **{m: (df[f"relaxed_lattice_{m}"], df[f"relaxed_frac_coords_{m}"]) for m in ENERGY_MODELS if f"relaxed_lattice_{m}" in df}}
+        with ProcessPoolExecutor() as pool:
+            for k, (lattice, frac) in cells.items():
+                out[k] = list(pool.map(prototype, zip(lattice, frac, df.species), chunksize=256))
+        cache[run_name] = out
+        TYPES.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
+    return cache[run_name]
+
+
+def vendi(labels, keep):
+    """Vendi score of the labels kept, the exponential of their Shannon entropy, as the evaluator's
+    ``compute_vendi_score_with_uncertainty``; None when nothing is kept."""
+    k = Counter(x for x, ok in zip(labels, keep) if ok and x)
+    n = sum(k.values())
+    return round(math.exp(-sum(c / n * math.log(c / n) for c in k.values())), 4) if n else None
 
 
 def primitive_sites(df, run_name):
@@ -631,6 +691,8 @@ PLAIN = {
     "element": "How much of the periodic table the structures use.",
     "space_group": "How many different crystal symmetries the structures cover.",
     "site": "How varied the structures are in the number of atoms per cell.",
+    "formula_types": "How varied the structures are in their formula type.",
+    "prototypes": "How varied the structures are in their crystal prototype.",
     "size": "How varied the structures are in density and cell size.",
     "hhi_production": "How much the production of the elements used is concentrated in a few countries.",
     "hhi_reserve": "How much the known reserves of the elements used are concentrated in a few countries.",
