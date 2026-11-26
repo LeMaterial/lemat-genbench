@@ -20,14 +20,18 @@ has no atoms, so they come from materialite's geometry package (PACKAGE) when it
 """
 
 import ast
+import functools
 import gzip
 import json
 import math
 import re
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
 RESULTS_REPO = "LeMaterial/lemat-genbench-results"
+HULL_REPO = "LeMaterial/LeMat-Bulk-MLIP-Hull"  # the reference phases the evaluator builds each energy model's hull from
+HULLS = {"orb": "orb_conserv_inf", "mace": "mace_mp", "uma": "uma"}  # hull_type of each energy model, as in the run records
 V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results under data/
 OUT = Path(__file__).with_name("site") / "data" / "board.json"
 MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
@@ -446,7 +450,26 @@ def export_structures(folder, run, counts, relaxed=None):
         **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in STATS_FLOATS.items() if c in df},
         **{k: [value(x, int) for x in df[c]] for k, c in STATS_INTS.items() if c in df},
         **{c: [relaxed_reasons.index(value(x, str)) for x in df[c]] for c in why},
+        **hull_references(df.reduced_formula),
     })
+
+
+@functools.cache
+def hull_systems(m):
+    """How many reference phases each chemical system holds in energy model m's hull, from the dataset the evaluator's
+    ``_retrieve_df`` loads; downloaded once and kept in the Hugging Face cache."""
+    import pandas as pd
+    from huggingface_hub import hf_hub_download
+
+    path = hf_hub_download(HULL_REPO, f"data/{HULLS[m]}-00000-of-00001.parquet", repo_type="dataset")
+    return Counter(frozenset(x) for x in pd.read_parquet(path, columns=["species_at_sites"]).species_at_sites)
+
+
+def hull_references(formulas):
+    """For each attempt and energy model, the reference phases in its exact chemical system (Li-Fe-P-O for LiFePO4, not
+    its subsystems); with none, its hull comes from lower-order phases only. None without a formula."""
+    systems = [frozenset(re.findall(r"[A-Z][a-z]?", f)) if isinstance(f, str) else None for f in formulas]
+    return {f"hull_refs_{m}": [None if e is None else hull_systems(m).get(e, 0) for e in systems] for m in ENERGY_MODELS}
 
 
 def package_geometry(df, sid):
