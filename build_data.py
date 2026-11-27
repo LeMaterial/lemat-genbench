@@ -20,14 +20,18 @@ has no atoms, so they come from materialite's geometry package (PACKAGE) when it
 """
 
 import ast
+import functools
 import gzip
 import json
 import math
 import re
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
 RESULTS_REPO = "LeMaterial/lemat-genbench-results"
+HULL_REPO = "LeMaterial/LeMat-Bulk-MLIP-Hull"  # the reference phases the evaluator builds each energy model's hull from
+HULLS = {"orb": "orb_conserv_inf", "mace": "mace_mp", "uma": "uma"}  # hull_type of each energy model, as in the run records
 V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results under data/
 OUT = Path(__file__).with_name("site") / "data" / "board.json"
 MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
@@ -166,6 +170,7 @@ DERIVED = {
     **{f"points_{fid}": (f"{label} points", "pts", 1, "score", 2, f"Points earned by the {label.lower()} grade: Y λ w G.") for fid, label, _, _ in SCORE_FAMILIES},
     "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
+    "sun_covered": ("SUN + mSUN in covered systems", "%", 1, "discovery", 2, "SUN + mSUN rate counting only structures whose exact chemical system has at least one LeMat-Bulk reference phase, as a share of all structures. Elsewhere the hull has only lower-order phases, so stability and novelty come easier there. Each energy model's hull decides which systems are covered, averaged over the three models; relaxed scores use each model's own SUN and mSUN. Computed by the board, not part of the score."),
 }
 
 # The ranking metric is prepended to every view by the board.
@@ -174,7 +179,7 @@ VIEWS = [
     ("overview", "Overview", "",
      ["score", "sun_msun", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group"]),
     ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
-     ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
+     ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun", "sun_covered"]),
     ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
      ["ehull", "ehull_ensemble_std", "rmsd", "grade_energy"]),
     ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
@@ -446,10 +451,20 @@ def export_structures(folder, run, counts, relaxed=None):
     run["structures"]["url"] = f"#/s/{run['id']}"
     # The same reasons for the statistics page, as an index into relaxed_reasons.
     relaxed_reasons = [None, *sorted({x for c in why for x in df[c].dropna()})]
+    refs = hull_references(df.reduced_formula)
+    # SUN + mSUN where the exact chemical system has a reference phase in energy model m's hull, averaged over the
+    # models as the relaxed counts are: the raw flags, or each model's relaxed flags, against each model's hull.
+    covered = lambda flags: sum(
+        100 * sum(1 for s, ms, k in zip(*flags(m), refs[f"hull_refs_{m}"]) if (s == 1 or ms == 1) and k) / n for m in ENERGY_MODELS
+    ) / len(ENERGY_MODELS)
+    run["modes"]["raw"]["values"]["sun_covered"] = covered(lambda m: (cols["sun"], cols["msun"]))
+    if "r_sun_orb" in cols:
+        run["modes"]["relaxed"]["values"]["sun_covered"] = covered(lambda m: (cols[f"r_sun_{m}"], cols[f"r_msun_{m}"]))
     export_stats(folder, run, relaxed_reasons, {
         **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in STATS_FLOATS.items() if c in df},
         **{k: [value(x, int) for x in df[c]] for k, c in STATS_INTS.items() if c in df},
         **{c: [relaxed_reasons.index(value(x, str)) for x in df[c]] for c in why},
+        **refs,
     })
 
 
@@ -476,6 +491,24 @@ def primitive_sites(df, run_name):
     out = cache[run_name]
     assert all(p is None or number(n) is None or number(n) % p == 0 for p, n in zip(out, df.n_sites)), f"{run_name}: a primitive cell does not divide its cell"
     return out
+
+
+@functools.cache
+def hull_systems(m):
+    """How many reference phases each chemical system holds in energy model m's hull, from the dataset the evaluator's
+    ``_retrieve_df`` loads; downloaded once and kept in the Hugging Face cache."""
+    import pandas as pd
+    from huggingface_hub import hf_hub_download
+
+    path = hf_hub_download(HULL_REPO, f"data/{HULLS[m]}-00000-of-00001.parquet", repo_type="dataset")
+    return Counter(frozenset(x) for x in pd.read_parquet(path, columns=["species_at_sites"]).species_at_sites)
+
+
+def hull_references(formulas):
+    """For each attempt and energy model, the reference phases in its exact chemical system (Li-Fe-P-O for LiFePO4, not
+    its subsystems); with none, its hull comes from lower-order phases only. None without a formula."""
+    systems = [frozenset(re.findall(r"[A-Z][a-z]?", f)) if isinstance(f, str) else None for f in formulas]
+    return {f"hull_refs_{m}": [None if e is None else hull_systems(m).get(e, 0) for e in systems] for m in ENERGY_MODELS}
 
 
 def package_geometry(df, sid):
@@ -608,6 +641,7 @@ PLAIN = {
     "sun_msun": "How many of the generated structures are new materials that could plausibly exist. The main ranking.",
     "sun": "New, distinct materials predicted to be stable: no mix of known materials with the same elements has lower energy.",
     "msun": "New, distinct materials just short of stable (within 0.1 eV/atom), close enough that many could still be made.",
+    "sun_covered": "How many structures are discovered where LeMat-Bulk already has competing phases.",
     "valid": "Structures that pass basic physical sanity checks.",
     "charge_neutral": "The charges of the ions balance, as in real compounds.",
     "distance_valid": "No two atoms are unrealistically close.",

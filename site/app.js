@@ -2762,7 +2762,7 @@ const ATTEMPT_CLASSES = [
   ["unknown", "Unknown", "background:var(--track)", "Scored, but a flag needed to classify it is missing."],
   ["failed", "Invalid or failed", "", "Did not parse, failed validity, or was not scored."],
 ];
-const ST_DEFAULTS = { cell: "prim", curve: "raw", el: "share", sg: "raw", tol: "0.1", scale: "sqrt", zoom: "all", hits: "0", ehull: "mean", form: "mean", rmsd: "orb" };
+const ST_DEFAULTS = { cell: "prim", hm: "orb", hh: "1", curve: "raw", el: "share", sg: "raw", tol: "0.1", scale: "sqrt", zoom: "all", hits: "0", ehull: "mean", form: "mean", rmsd: "orb" };
 const ST = { id: null, vs: "", f: "scored", A: null, B: null, F: null, hide: new Set(), o: { ...ST_DEFAULTS }, active: false, token: 0, charts: [] };
 
 async function stLoad(id) {
@@ -3290,6 +3290,45 @@ function countCard(kind, rowsA, rowsB) {
   });
 }
 
+// LeMat-Bulk reference phases in each structure's own chemical system, in one energy model's hull (build_data.py).
+const HULL_BINS = ["0", "1", "2–3", "4–7", "8–15", "16–31", "32+"];
+function hullCard() {
+  const m = ST.o.hm;
+  const key = `hull_refs_${m}`;
+  if (!ST.A.C[key]) return "";
+  const bin = (v) => (v == null ? null : v === 0 ? 1 : Math.min(7, Math.floor(Math.log2(v)) + 2));
+  // Weighted as the page filter judges energy model m's structures, relaxed or raw, as in the displacement card.
+  const filter = ST_FILTERS.find(([k]) => k === ST.f);
+  const of = (d, ks) => {
+    const rows = stRows(d, m);
+    return binInts(rows.map((i) => bin(d.C[key][i])), 7, rows.map((i) => stWeight(d, i, ks, m)));
+  };
+  const raw = of(ST.A, filter[3]);
+  const series = stSeries(raw, null, ST.B?.C[key] && of(ST.B, filter[3]));
+  const found = ST.f !== "hits" && of(ST.A, ["sun", "msun"]);
+  if (ST.o.hh === "1" && found?.n) series.splice(1, 0, { key: "found", label: `${stName(ST.A.r, ST.B?.r)}: SUN and mSUN`, color: "var(--c5)", ...found });
+  const judged = S.relax === false || !ST.A.C.r_sun_orb ? "raw" : `by ${MODEL(m)}`;
+  for (const s of series) s.bar = true;
+  return stCard({
+    title: "Reference phases",
+    explain: `LeMat-Bulk phases in each structure's own chemical system in the ${MODEL(m)} hull. With 0, its hull is built from lower-order phases only, so its stability rests on how complete LeMat-Bulk is there.`,
+    controls: `${modelSeg("hm", "Energy model", false)}${ST.f === "hits" ? "" : stSeg("hh", [["0", "All"], ["1", "+ SUN, mSUN"]], "Discovered structures")}`,
+    body: chart((w) =>
+      histogram(w, {
+        title: `Histogram of the reference phases in each chemical system, ${MODEL(m)}`,
+        nb: 7,
+        bars: true,
+        series,
+        h: 210,
+        binLabel: (k) => `${HULL_BINS[k]} reference phase${k === 1 ? "" : "s"}`,
+        ticks: HULL_BINS.map((label, k) => ({ pos: k + 0.5, label })),
+        xTitle: "reference phases in the chemical system",
+      }),
+    ),
+    note: `${pc(raw.shares[0])}% of the ${filter[1].replace("All ", "").toLowerCase()} structures${found?.n ? ` and ${pc(found.shares[0])}% of the SUN and mSUN ones (${judged})` : ""} are in a chemical system with no reference phase.`,
+  });
+}
+
 function displacementCard(rowsA, rowsB) {
   const m = ST.o.rmsd;
   const ra = stRows(ST.A, m);
@@ -3532,6 +3571,7 @@ function stDraw() {
     spaceGroupCard(rowsA, rowsB),
     energyCard("ehull", rowsA, rowsB),
     energyCard("formation", rowsA, rowsB),
+    hullCard(),
     countCard("sites", rowsA, rowsB),
     countCard("elements", rowsA, rowsB),
     displacementCard(rowsA, rowsB),
