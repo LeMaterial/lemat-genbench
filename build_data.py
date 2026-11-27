@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15"]
+# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15", "spglib>=2.5"]
 # ///
 """Build site/data/board.json from the LeMat-GenBench results.
 
@@ -32,6 +32,7 @@ V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results und
 OUT = Path(__file__).with_name("site") / "data" / "board.json"
 MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
 TRAINING_SETS = Path(__file__).with_name("training_sets.json")  # MP-20 and Alex-MP-20 train splits, from build_training_sets.py
+PRIMITIVE_SITES = Path(__file__).with_name("primitive_sites.json.gz")  # primitive site counts per run_name, filled by the build
 STRUCTURES = OUT.parent / "structures"
 STATS = OUT.parent / "stats"
 BUNDLES = Path(__file__).with_name("v2_runs")
@@ -421,6 +422,8 @@ def export_structures(folder, run, counts, relaxed=None):
                 mean = sum(sum(cols[f"r_{k}_{m}"]) for m in ENERGY_MODELS) / len(ENERGY_MODELS)
                 assert abs(mean - relaxed["counts"][k]) < 1e-6 * n, f"{run['id']}: relaxed {k} sums to {mean}, the board says {relaxed['counts'][k]}"
     geometry = {"lattice", "species", "frac_coords"} <= set(df.columns)
+    if geometry:
+        cols["n_sites_primitive"] = primitive_sites(df, run["run_name"])
     relaxed = [m for m in ENERGY_MODELS if geometry and {f"relaxed_lattice_{m}", f"relaxed_frac_coords_{m}"} <= set(df.columns)]
     STRUCTURES.mkdir(parents=True, exist_ok=True)
     write(STRUCTURES / f"{run['id']}.json.gz", {"run": run["id"], "n": n, "geometry": geometry, "relaxed_geometry": relaxed, "statuses": statuses, "reasons": reasons, "columns": cols})
@@ -448,6 +451,31 @@ def export_structures(folder, run, counts, relaxed=None):
         **{k: [value(x, int) for x in df[c]] for k, c in STATS_INTS.items() if c in df},
         **{c: [relaxed_reasons.index(value(x, str)) for x in df[c]] for c in why},
     })
+
+
+def primitive_sites(df, run_name):
+    """Sites in each attempt's primitive cell at 0.1 Å (spglib, the call behind pymatgen's ``find_primitive``), None without a
+    structure. Taken from the run's own ``n_sites_primitive`` when the results have it, else from PRIMITIVE_SITES, which keeps
+    what earlier builds computed so a new run costs about a minute once."""
+    import spglib
+
+    if "n_sites_primitive" in df:
+        return [None if x is None or math.isnan(x) else int(x) for x in df.n_sites_primitive]
+    cache = json.loads(gzip.decompress(PRIMITIVE_SITES.read_bytes())) if PRIMITIVE_SITES.exists() else {}
+    if run_name not in cache:
+        def count(lattice, frac, species):
+            if lattice is None:
+                return None
+            kinds = {x: i for i, x in enumerate(dict.fromkeys(species))}
+            cell = ([lattice[0:3], lattice[3:6], lattice[6:9]], [frac[3 * k : 3 * k + 3] for k in range(len(species))], [kinds[x] for x in species])
+            p = spglib.standardize_cell(cell, to_primitive=True, symprec=0.1, angle_tolerance=5)
+            return None if p is None else len(p[2])
+
+        cache[run_name] = [count(*x) for x in zip(df.lattice, df.frac_coords, df.species)]
+        PRIMITIVE_SITES.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
+    out = cache[run_name]
+    assert all(p is None or number(n) is None or number(n) % p == 0 for p, n in zip(out, df.n_sites)), f"{run_name}: a primitive cell does not divide its cell"
+    return out
 
 
 def package_geometry(df, sid):

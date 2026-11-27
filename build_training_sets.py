@@ -4,7 +4,7 @@
 # ///
 """Build training_sets.json: the MP-20 and Alex-MP-20 train splits, binned as the statistics page bins a run.
 
-Per structure: the elements it contains, its sites, its distinct elements, and its space group at 0.1 and 0.01 Å with
+Per structure: the elements it contains, its sites in the cell and in the primitive cell, its distinct elements, and its space group at 0.1 and 0.01 Å with
 ``Structure.get_space_group_info``, the call the evaluator labels submitted structures with. Inputs are the public
 train splits, MP-20 from CDVAE (``data/mp_20/train.csv``) and Alex-MP-20 from MatterGen (``datasets/alex_mp_20.zip``).
 
@@ -22,8 +22,9 @@ SETS = ["MP-20", "Alex-MP-20"]  # the board's group names, in the order of the p
 
 
 def labels(cif):
-    """Elements, sites and space groups at 0.1 and 0.01 Å of one structure; a space group is None where spglib fails."""
+    """Elements, sites in the cell and in the primitive cell, and space groups at 0.1 and 0.01 Å of one structure; a space group is None where spglib fails."""
     from pymatgen.core import Structure
+    from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
     s = Structure.from_str(cif, fmt="cif")
     sg = []
@@ -32,7 +33,11 @@ def labels(cif):
             sg.append(s.get_space_group_info(symprec=tol)[1])
         except ValueError:
             sg.append(None)
-    return sorted({e.symbol for e in s.composition}), len(s), *sg
+    try:
+        primitive = len(SpacegroupAnalyzer(s, symprec=0.1).find_primitive() or s)
+    except ValueError:
+        primitive = None
+    return sorted({e.symbol for e in s.composition}), len(s), primitive, *sg
 
 
 def binned(rows):
@@ -41,8 +46,8 @@ def binned(rows):
         k = Counter(x for x in xs if x is not None)
         return [k.get(v, 0) for v in range(1, (size or max(k)) + 1)]
 
-    els, sites, sg, sg001 = zip(*rows)
-    return {"n": len(rows), "elements": dict(Counter(e for x in els for e in x).most_common()), "sites": hist(sites), "n_elements": hist(map(len, els)), "space_group": hist(sg, 230), "space_group_001": hist(sg001, 230)}
+    els, sites, primitive, sg, sg001 = zip(*rows)
+    return {"n": len(rows), "elements": dict(Counter(e for x in els for e in x).most_common()), "sites": hist(sites), "sites_primitive": hist(primitive), "n_elements": hist(map(len, els)), "space_group": hist(sg, 230), "space_group_001": hist(sg001, 230)}
 
 
 def main():
