@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15", "spglib>=2.5"]
+# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15", "pymatgen>=2024.6", "spglib>=2.5"]
 # ///
 """Build site/data/board.json from the LeMat-GenBench results.
 
@@ -13,7 +13,8 @@ Public v2 runs also get site/data/structures/<id>.json.gz, the outcome of every 
 for the structure viewer, <id>.geo.json.gz with the atoms when the run has them, and
 <id>.geo-<model>.json.gz with each energy model's relaxed cell when it has those. Their
 statistics page reads site/data/stats/<id>.json.gz and the shared stats/fields.json. The
-per-run files are gzipped (about 4x smaller) and the page inflates them.
+per-run files are gzipped (about 4x smaller) and the page inflates them. The viewer's hull plot
+reads the reference phases on each energy model's convex hull from site/data/hull/<element>.json.gz.
 Local bundles in v2_runs/<submission_id>/ (summary.json and structures.parquet) join
 the v2 board; one with a submission_id from the snapshot replaces that run. The snapshot
 has no atoms, so they come from materialite's geometry package (PACKAGE) when it is there.
@@ -22,16 +23,20 @@ has no atoms, so they come from materialite's geometry package (PACKAGE) when it
 import ast
 import functools
 import gzip
+import itertools
 import json
 import math
 import re
-from collections import Counter
+import warnings
+from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 
 RESULTS_REPO = "LeMaterial/lemat-genbench-results"
 HULL_REPO = "LeMaterial/LeMat-Bulk-MLIP-Hull"  # the reference phases the evaluator builds each energy model's hull from
 HULLS = {"orb": "orb_conserv_inf", "mace": "mace_mp", "uma": "uma"}  # hull_type of each energy model, as in the run records
+# The evaluator's elemental energies (lemat_genbench/preprocess/element_chem_pot.json); formation energies use "pbe".
+ELEMENT_ENERGIES = Path(__file__).with_name("element_chem_pot.json")
 V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results under data/
 OUT = Path(__file__).with_name("site") / "data" / "board.json"
 MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
@@ -39,6 +44,9 @@ TRAINING_SETS = Path(__file__).with_name("training_sets.json")  # MP-20 and Alex
 PRIMITIVE_SITES = Path(__file__).with_name("primitive_sites.json.gz")  # primitive site counts per run_name, filled by the build
 STRUCTURES = OUT.parent / "structures"
 STATS = OUT.parent / "stats"
+HULL = OUT.parent / "hull"
+# pymatgen warns about noble gases with no electronegativity whenever it writes their formulas.
+warnings.filterwarnings("ignore", "No Pauling electronegativity", UserWarning)
 BUNDLES = Path(__file__).with_name("v2_runs")
 # materialite's raw and relaxed atoms per snapshot run: raw/<id>.csv.gz and relaxed/<id>.relaxed_structures.parquet
 PACKAGE = Path(__file__).parent.parent / "materialite_samples_v1"
@@ -572,6 +580,111 @@ def write(path, obj):
     path.write_bytes(gzip.compress(json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(), mtime=0))
 
 
+def subsystems(system):
+    """Every chemical system made of some of the elements of system, itself included."""
+    s = sorted(system)
+    return [frozenset(c) for k in range(1, len(s) + 1) for c in itertools.combinations(s, k)]
+
+
+def stable_ids(entries):
+    """The immutable_id of the entries [(id, composition, energy)] on their convex hull."""
+    from pymatgen.analysis.phase_diagram import PDEntry, PhaseDiagram
+    from pymatgen.core import Composition
+
+    return [e.name for e in PhaseDiagram([PDEntry(Composition(c), energy, name=i) for i, c, energy in entries]).stable_entries]
+
+
+def hull_offsets(task):
+    """Each structure's E above hull from the phases of one chemical system, minus the run's: (energy model,
+    [(raw or relaxed, difference)]). The hull at a composition is its lowest-energy mix of phases, a linear
+    program as on the page; pymatgen's PhaseDiagram stalls on the systems of ten and more elements some runs have."""
+    from pymatgen.core import Composition
+    from scipy.optimize import linprog
+
+    m, phases, structures = task
+    els = sorted({el for f, _ in phases for el in re.findall(r"[A-Z][a-z]?", f)})
+    fractions = lambda f: [Composition(f).get_atomic_fraction(el) for el in els]
+    mix = [list(x) for x in zip(*map(fractions, (f for f, _ in phases)))]
+    hull = functools.cache(lambda f: linprog([ef for _, ef in phases], A_eq=mix, b_eq=fractions(f), bounds=(0, None), method="highs").fun)
+    return m, [(mode, ef - hull(f) - e) for mode, f, ef, e in structures]
+
+
+def export_hulls(parquets):
+    """Write the LeMat-Bulk phases on each energy model's convex hull that the structure viewer needs, then
+    check that they give back every structure's E above hull.
+
+    A phase on the hull of its own chemical system is on the hull of every system containing it, so each is
+    written once, as [id, formula, E_f ORB, E_f MACE, E_f UMA] in eV/atom (null where it is not on that
+    model's hull), to HULL/<El>.json.gz for the element of it the viewer's structures use least. A system's
+    hull is then the phases in its elements' files made only of its elements. E_f is against the evaluator's
+    PBE elemental energies, as the structures' formation energies are; any shared reference leaves the hull
+    distances unchanged."""
+    from multiprocessing import Pool
+
+    import pandas as pd
+    import pyarrow.parquet as pq
+    from huggingface_hub import hf_hub_download
+    from pymatgen.core import Composition
+
+    mu = {el: v["pbe"] for el, v in json.loads(ELEMENT_ENERGIES.read_text()).items()}
+    keys = [f"{a}_{m}" for m in ENERGY_MODELS for a in ("formation_energy", "e_above_hull", "relaxed_formation_energy", "relaxed_e_above_hull")]
+    df = pd.concat([pd.read_parquet(p, columns=[c for c in ["reduced_formula", *keys] if c in pq.read_schema(p).names]) for p in parquets], ignore_index=True)
+    df = df[df.reduced_formula.notna()].reset_index(drop=True)
+    df["system"] = [frozenset(re.findall(r"[A-Z][a-z]?", f)) for f in df.reduced_formula]
+    use = Counter(el for s in df.system for el in s)
+    systems = set(df.system)
+    phases = defaultdict(lambda: [None] * (1 + len(ENERGY_MODELS)))  # immutable_id -> [formula, E_f per energy model]
+    with Pool(8) as pool:
+        for k, m in enumerate(ENERGY_MODELS, 1):
+            split = pd.read_parquet(hf_hub_download(HULL_REPO, f"data/{HULLS[m]}-00000-of-00001.parquet", repo_type="dataset"), columns=["immutable_id", "energy", "species_at_sites"])
+            entries = {i: (dict(Counter(sp)), float(e)) for i, e, sp in zip(split.immutable_id, split.energy, split.species_at_sites)}
+            by_system = defaultdict(list)
+            for i, (c, e) in entries.items():
+                by_system[frozenset(c)].append((i, c, e))
+            need = {s for v in systems for s in subsystems(v) if s in by_system}
+            for ids in pool.imap_unordered(stable_ids, ([x for s in subsystems(p) for x in by_system.get(s, ())] for p in need), chunksize=64):
+                for i in ids:
+                    c, e = entries[i]
+                    row = phases[i]
+                    formula = Composition(c).reduced_formula
+                    assert row[0] in (None, formula), f"{i} is {row[0]} in one hull and {formula} in another"
+                    row[0] = formula
+                    row[k] = round((e - sum(n * mu[el] for el, n in c.items())) / sum(c.values()), 5) + 0.0
+        files = {el: [] for el in use}
+        for i, row in sorted(phases.items(), key=lambda x: (x[1][0], x[0])):
+            files[min(set(re.findall(r"[A-Z][a-z]?", row[0])), key=lambda el: (use[el], el))].append([i, *row])
+        HULL.mkdir(parents=True, exist_ok=True)
+        for el, rows in files.items():
+            write(HULL / f"{el}.json.gz", rows)
+        # The check reads the files back and picks each system's phases the way the page does.
+        shipped = {el: [(frozenset(re.findall(r"[A-Z][a-z]?", r[1])), r) for r in json.loads(gzip.decompress((HULL / f"{el}.json.gz").read_bytes()))] for el in files}
+
+        def tasks():
+            for v, g in df.groupby("system", sort=False):
+                rows = [r for el in v for s, r in shipped[el] if s <= v]
+                for k, m in enumerate(ENERGY_MODELS, 2):
+                    structures = [
+                        (mode, f, ef, e)
+                        for mode, a in (("raw", ""), ("relaxed", "relaxed_"))
+                        if f"{a}e_above_hull_{m}" in g
+                        for f, ef, e in zip(g.reduced_formula, g[f"{a}formation_energy_{m}"], g[f"{a}e_above_hull_{m}"])
+                        if pd.notna(ef) and pd.notna(e)
+                    ]
+                    if structures:
+                        yield m, [(r[1], r[k]) for r in rows if r[k] is not None], structures
+
+        offsets = defaultdict(list)
+        for m, out in pool.imap_unordered(hull_offsets, tasks(), chunksize=64):
+            for mode, x in out:
+                offsets[m, mode].append(abs(x))
+    for (m, mode), xs in sorted(offsets.items()):
+        xs.sort()
+        print(f"hull check {m} {mode}: {len(xs)} structures, |E above hull - run's| median {xs[len(xs) // 2]:.1e}, max {xs[-1]:.1e} eV/atom, {sum(x > 1e-4 for x in xs)} above 1e-4")
+    assert all(xs[-1] < 1e-4 for xs in offsets.values()), "the hull files do not give back the runs' E above hull"
+    size = sum(p.stat().st_size for p in HULL.glob("*.json.gz"))
+    print(f"{len(phases)} hull phases in {len(files)} files -> {HULL} ({size / 1e6:.1f} MB, largest {max(p.stat().st_size for p in HULL.glob('*.json.gz')) / 1e3:.0f} kB)")
+
+
 def stats_fields(v2):
     """What every statistics page shares: the meaning of each summary field, the metrics with relaxed
     values and the attempt statuses."""
@@ -768,7 +881,7 @@ def main():
     for sub in v2["submissions"]:
         sub["timing_gpu"] = gpus.get(sub.get("timing_gpu"), sub.get("timing_gpu"))
     snapshot_download(V2_REPO, repo_type="space", allow_patterns=[f"data/{sub['path']}/structures.parquet" for sub in v2["submissions"] if "path" in sub and visibility(sub) == "public"])
-    for old in [*STRUCTURES.glob("*.json*"), *STATS.glob("*.json*")]:
+    for old in [*STRUCTURES.glob("*.json*"), *STATS.glob("*.json*"), *HULL.glob("*.json*")]:
         old.unlink()
     models = {k: v for k, v in json.loads(MODELS.read_text()).items() if not k.startswith("_")}
     data = board(rows, v2, date.today().isoformat(), models)
@@ -779,6 +892,7 @@ def main():
     print(f"{len(data['runs'])} runs from {len(names)} files -> {OUT} ({OUT.stat().st_size / 1024:.0f} kB)")
     files = sorted(STRUCTURES.glob("*.json.gz"))
     print(f"{len(files)} structure files ({len(local)} local bundles) -> {STRUCTURES} ({sum(f.stat().st_size for f in files) / 1e6:.1f} MB)")
+    export_hulls([sub["folder"] / "structures.parquet" for sub in v2["submissions"] if visibility(sub) == "public"])
 
 
 if __name__ == "__main__":

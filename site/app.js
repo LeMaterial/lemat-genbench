@@ -2048,7 +2048,7 @@ const svGrid = () =>
     ? "grid grid-cols-[minmax(0,1fr)_3.75rem_8.25rem] items-center gap-x-2 px-3 sm:grid-cols-[2.5rem_minmax(0,1fr)_2.75rem_5rem_5.75rem_8.25rem]"
     : "grid grid-cols-[minmax(0,1fr)_3.75rem_6.25rem] items-center gap-x-2 px-3 sm:grid-cols-[2.5rem_minmax(0,1fr)_2.75rem_5rem_5.75rem_6.25rem]";
 const ROW_H = 36;
-const SV = { id: null, pick: new Set(), data: null, C: null, relaxed: false, geo: null, order: [], pos: null, sel: null, view: null, bonds: true, repeat: 1, geom: "raw", active: false };
+const SV = { id: null, pick: new Set(), data: null, C: null, relaxed: false, geo: null, order: [], pos: null, sel: null, view: null, bonds: true, repeat: 1, geom: "raw", hull: "orb", active: false };
 const svToggle = (on) => `rounded-md border px-2 py-0.5 text-[12px] font-semibold backdrop-blur ${on ? "border-brand bg-brand-soft/90 text-brand-ink" : "border-line-2 bg-surface/80 text-ink-2 hover:border-brand"}`;
 
 // Protocol v2 runs carry each energy model's verdict on its own relaxed cell (r_<flag>_<model>). With
@@ -2470,8 +2470,15 @@ function svDetail() {
     <ul class="mt-1.5 space-y-1 text-[14px]">${checks}</ul>
     <h3 class="mt-4 text-[12px] font-semibold uppercase tracking-wide text-muted">Energy models${R ? ", after relaxing" : ""}</h3>
     ${energies}
+    ${
+      C.formula[i]
+        ? `<div class="mt-4 flex flex-wrap items-center justify-between gap-2"><h3 class="text-[12px] font-semibold uppercase tracking-wide text-muted">Convex hull${R ? ", after relaxing" : ""}</h3>${svHullModels()}</div>
+    <div id="sv-hull" class="mt-2"></div>`
+        : ""
+    }
     ${d.geometry ? `<button type="button" data-act="cif" class="mt-4 rounded-lg bg-brand px-3 py-1.5 text-[13px] font-semibold text-white hover:opacity-90">${svCifLabel()}</button>` : `<p class="mt-4 rounded-xl bg-raised p-3 text-[13px] text-ink-2">The atoms of this run are not available yet, so there is no 3D view or CIF download.</p>`}`;
   if (d.geometry) svAtoms(i);
+  if (C.formula[i]) svHull(i);
 }
 
 async function svAtoms(i) {
@@ -2524,6 +2531,265 @@ async function svAtoms(i) {
   }
   if (SV.sel !== i || svGeom() !== g || !box.isConnected) return view.destroy();
   SV.view = view;
+}
+
+// ---------- convex hull of the selected attempt ----------
+
+// The phases on each energy model's LeMat-Bulk convex hull (build_data.py), in data/hull/<element>.json.gz as
+// [immutable_id, reduced formula, E_f ORB, E_f MACE, E_f UMA] in eV/atom, null where the phase is not on that
+// model's hull. A phase is in the file of one of its elements, so a chemical system needs the file of each of
+// its elements. Formation energies use the evaluator's PBE elemental energies, as in the energy table.
+const formulaPlain = (f) => String(f).replace(/\d/g, (k) => "₀₁₂₃₄₅₆₇₈₉"[k]);
+const formulaSvg = (f) => esc(f).replace(/(\d+(?:\.\d+)?)/g, '<tspan baseline-shift="sub" font-size="80%">$1</tspan>');
+// Atom counts of a formula, with groups as in Sr(CuO2)2.
+function svComp(formula) {
+  const stack = [{}];
+  const add = (c, el, n) => (c[el] = (c[el] ?? 0) + n);
+  for (const [, open, close, k, el, n] of formula.matchAll(/(\()|(\))(\d*(?:\.\d+)?)|([A-Z][a-z]?)(\d*(?:\.\d+)?)/g))
+    if (open) stack.push({});
+    else if (close) for (const [e, v] of Object.entries(stack.length > 1 ? stack.pop() : {})) add(stack.at(-1), e, v * (k ? +k : 1));
+    else add(stack.at(-1), el, n ? +n : 1);
+  return stack[0];
+}
+// Atom fractions of a formula over the elements els.
+const svFractions = (formula, els) => {
+  const c = svComp(formula);
+  const n = Object.values(c).reduce((a, b) => a + b, 0);
+  return els.map((el) => (c[el] ?? 0) / n);
+};
+async function svHullPhases(els, m) {
+  const k = SV_MODELS.indexOf(m);
+  const files = await Promise.all(els.map((el) => getJson(`data/hull/${el}.json.gz`)));
+  return files.flat().flatMap(([id, f, ...efs]) => (efs[k] != null && elementsOf(f).every((el) => els.includes(el)) ? [{ id, f, ef: efs[k], x: svFractions(f, els) }] : []));
+}
+// Solves A z = b by Gauss-Jordan elimination with partial pivoting.
+function svSolve(A, b) {
+  const k = b.length;
+  const M = A.map((row, r) => [...row, b[r]]);
+  for (let col = 0; col < k; col++) {
+    let p = col;
+    for (let r = col + 1; r < k; r++) if (Math.abs(M[r][col]) > Math.abs(M[p][col])) p = r;
+    [M[col], M[p]] = [M[p], M[col]];
+    for (let r = 0; r < k; r++) {
+      const f = r === col ? 0 : M[r][col] / M[col][col];
+      if (f) for (let s = col; s <= k; s++) M[r][s] -= f * M[col][s];
+    }
+  }
+  return M.map((row, r) => row[k] / row[r]);
+}
+// The hull at composition c (atom fractions): the lowest energy of a mix of the phases, min Σ λe subject to
+// Σ λx = c and λ ≥ 0, by the simplex method from the elemental phases with Bland's rule. Returns the energy
+// and the phases of the mix with their atom fractions, or null when an element has no phase.
+function svHullAt(phases, c) {
+  const basis = c.map((_, r) => phases.reduce((best, p, j) => (p.x[r] === 1 && (best < 0 || p.ef < phases[best].ef) ? j : best), -1));
+  if (basis.includes(-1)) return null;
+  let lam = [...c];
+  for (let it = 0; it < 1000; it++) {
+    const y = svSolve(basis.map((j) => phases[j].x), basis.map((j) => phases[j].ef));
+    const q = phases.findIndex((p, j) => !basis.includes(j) && p.ef - p.x.reduce((s, v, r) => s + v * y[r], 0) < -1e-9);
+    if (q < 0) break;
+    const M = c.map((_, r) => basis.map((j) => phases[j].x[r]));
+    const dir = svSolve(M, phases[q].x);
+    let out = -1;
+    for (let s = 0; s < basis.length; s++)
+      if (dir[s] > 1e-12 && (out < 0 || lam[s] / dir[s] < lam[out] / dir[out] - 1e-15 || (Math.abs(lam[s] / dir[s] - lam[out] / dir[out]) <= 1e-15 && basis[s] < basis[out]))) out = s;
+    const t = lam[out] / dir[out];
+    lam = lam.map((v, s) => (s === out ? t : Math.max(0, v - t * dir[s])));
+    basis[out] = q;
+  }
+  const parts = basis.map((j, s) => ({ ...phases[j], w: lam[s] })).filter((p) => p.w > 1e-9);
+  return { e: parts.reduce((s, p) => s + p.w * p.ef, 0), parts: parts.sort((a, b) => b.w - a.w) };
+}
+// A step of about n ticks over [lo, hi].
+const svStep = (lo, hi, n = 5) => [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5].find((s) => (hi - lo) / s <= n) ?? 10;
+const svTicks = (lo, hi, step) => Array.from({ length: Math.floor(hi / step) - Math.ceil(lo / step) + 1 }, (_, k) => (Math.ceil(lo / step) + k) * step || 0);
+const svTick = (t, step) => minus(nf(t, step < 0.1 ? 2 : 1));
+const meV = (e) => `${minus(nf(1000 * e, 0))} meV/atom`;
+const svShare = (w) => `${pc(w, w < 0.01 ? 1 : 0)}%`;
+const svPhaseTip = (p, w) => [formulaPlain(p.f), w != null && `${svShare(w)} of the atoms in the mix`, `Formation energy ${minus(nf(p.ef, 3))} eV/atom`, p.id].filter(Boolean).join("\n");
+// A phase: a hollow dot with a wider hover target.
+const svPhaseDot = (px, py, p, w) =>
+  `<g${tipAttr(svPhaseTip(p, w))}><circle cx="${px}" cy="${py}" r="9" class="fill-transparent hover:fill-ink/[.06]"/><circle cx="${px}" cy="${py}" r="3.5" fill="var(--surface)" stroke="var(--ink-2)" stroke-width="1.5" class="pointer-events-none"/></g>`;
+// The attempt: a brand dot edged in the surface color, so it stays apart from a phase under it.
+const svMeDot = (px, py, tip) =>
+  `<g${tipAttr(tip)}><circle cx="${px}" cy="${py}" r="10" class="fill-transparent"/><circle cx="${px}" cy="${py}" r="5" fill="var(--brand)" stroke="var(--surface)" stroke-width="2" class="pointer-events-none"/></g>`;
+const svSvg = (w, h, label, body) => `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="block select-none" role="img" aria-label="${esc(label)}">${body}</svg>`;
+
+// Two elements: formation energy against composition, the hull through the phases, and the attempt's drop to it.
+function svHullBinary(w, els, phases, me) {
+  const h = 240;
+  const m = { l: 44, r: 14, t: 34, b: 38 };
+  const pw = w - m.l - m.r;
+  const ph = h - m.t - m.b;
+  const vs = [...phases.map((p) => p.ef), ...(me.ef == null ? [] : [me.ef, me.at.e])];
+  let lo = Math.min(...vs);
+  let hi = Math.max(...vs);
+  const pad = Math.max(0.02, 0.08 * (hi - lo));
+  lo -= 2.2 * pad; // room for the labels under the hull
+  hi += pad;
+  const x = (t) => m.l + t * pw;
+  const y = (v) => m.t + ((hi - v) / (hi - lo)) * ph;
+  const step = svStep(lo, hi);
+  const out = [`<text x="${m.l}" y="11" class="fill-muted text-[11px]">Formation energy, eV/atom</text>`];
+  for (const t of svTicks(lo, hi, step))
+    out.push(`<line x1="${m.l}" x2="${w - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(${t ? "--line" : "--line-2"})"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${svTick(t, step)}</text>`);
+  out.push(`<line x1="${m.l}" x2="${w - m.r}" y1="${m.t + ph}" y2="${m.t + ph}" stroke="var(--line-2)"/>`);
+  for (const t of [0, 0.25, 0.5, 0.75, 1])
+    out.push(`<text x="${x(t)}" y="${m.t + ph + 14}" text-anchor="middle" class="${t % 1 ? "fill-muted" : "fill-ink-2 font-semibold"} text-[11px]">${t % 1 ? t : esc(els[t])}</text>`);
+  out.push(`<text x="${x(0.5)}" y="${h - 4}" text-anchor="middle" class="fill-muted text-[11px]">x in ${esc(els[0])}₁₋ₓ${esc(els[1])}ₓ</text>`);
+  const hull = [...phases].sort((a, b) => a.x[1] - b.x[1]);
+  out.push(`<polyline points="${hull.map((p) => `${x(p.x[1])},${y(p.ef)}`).join(" ")}" fill="none" stroke="var(--ink-2)" stroke-width="1.5" stroke-linejoin="round"/>`);
+  if (me.ef != null) out.push(`<line x1="${x(me.x[1])}" x2="${x(me.x[1])}" y1="${y(me.ef)}" y2="${y(me.at.e)}" stroke="var(--brand)" stroke-width="1.5" stroke-dasharray="3 2"/>`);
+  const w0 = new Map(me.at.parts.map((p) => [p.id, p.w]));
+  for (const p of hull) {
+    out.push(svPhaseDot(x(p.x[1]), y(p.ef), p, w0.get(p.id)));
+    if (w0.has(p.id) && p.x[1] % 1) out.push(`<text x="${x(p.x[1])}" y="${y(p.ef) + 16}" text-anchor="middle" class="pointer-events-none fill-ink-2 text-[11px]">${formulaSvg(p.f)}</text>`);
+  }
+  if (me.ef != null) {
+    // Above the attempt when it is above the hull, where no phase is, else below it.
+    const t = me.x[1];
+    const up = me.ef >= me.at.e;
+    if (me.e != null) out.push(`<text x="${x(t)}" y="${y(me.ef) + (up ? -10 : 18)}" text-anchor="${t < 0.12 ? "start" : t > 0.88 ? "end" : "middle"}" paint-order="stroke" stroke="var(--surface)" stroke-width="3" stroke-linejoin="round" class="pointer-events-none fill-ink text-[11px] font-semibold">${meV(me.e)}</text>`);
+    out.push(svMeDot(x(t), y(me.ef), me.tip));
+  }
+  return svSvg(w, h, `Convex hull of ${els.join("–")}`, out.join(""));
+}
+
+// Three elements: the composition triangle with the tie-lines of the hull, the facet the attempt falls in,
+// shaded, and the attempt.
+function svHullTernary(w, els, phases, me) {
+  const r3 = Math.sqrt(3) / 2;
+  const side = Math.min(w - 64, 220 / r3);
+  const h = side * r3 + 44;
+  const V = [
+    [w / 2, 20],
+    [w / 2 - side / 2, 20 + side * r3],
+    [w / 2 + side / 2, 20 + side * r3],
+  ];
+  const P = (x) => [0, 1].map((a) => x[0] * V[0][a] + x[1] * V[1][a] + x[2] * V[2][a]);
+  // A pair of phases is a tie-line when the hull at their midpoint is the mean of their energies.
+  const edges = [];
+  for (let a = 0; a < phases.length; a++)
+    for (let b = a + 1; b < phases.length; b++) {
+      const at = svHullAt(phases, phases[a].x.map((v, r) => (v + phases[b].x[r]) / 2));
+      if (at && at.e >= (phases[a].ef + phases[b].ef) / 2 - 1e-7) edges.push([a, b]);
+    }
+  const pt = (q) => q.map((v) => v.toFixed(1)).join(",");
+  const out = [`<polygon points="${V.map(pt).join(" ")}" fill="none" stroke="var(--line-2)"/>`];
+  const facet = me.at.parts.map((p) => P(p.x));
+  if (facet.length > 1) out.push(`<polygon points="${facet.map(pt).join(" ")}" fill="var(--brand)" fill-opacity=".12" stroke="var(--brand)" stroke-width="1.5" stroke-linejoin="round"/>`);
+  out.push(`<g stroke="var(--ink-2)" stroke-opacity=".55">${edges.map(([a, b]) => `<line x1="${P(phases[a].x)[0]}" y1="${P(phases[a].x)[1]}" x2="${P(phases[b].x)[0]}" y2="${P(phases[b].x)[1]}"/>`).join("")}</g>`);
+  const corner = [
+    [0, -7, "middle"],
+    [-8, 12, "end"],
+    [8, 12, "start"],
+  ];
+  V.forEach(([vx, vy], r) => out.push(`<text x="${vx + corner[r][0]}" y="${vy + corner[r][1]}" text-anchor="${corner[r][2]}" class="fill-ink-2 text-[12px] font-semibold">${esc(els[r])}</text>`));
+  const w0 = new Map(me.at.parts.map((p) => [p.id, p.w]));
+  const [mx, my] = P(me.x);
+  for (const p of phases) {
+    const [px, py] = P(p.x);
+    out.push(svPhaseDot(px, py, p, w0.get(p.id)));
+  }
+  // Labels of the phases of the mix, pushed away from the attempt.
+  for (const p of me.at.parts.filter((p) => !p.x.includes(1))) {
+    const [px, py] = P(p.x);
+    const d = Math.hypot(px - mx, py - my);
+    const [ux, uy] = d > 1 ? [(px - mx) / d, (py - my) / d] : [0, -1];
+    out.push(`<text x="${px + 11 * ux}" y="${py + 11 * uy}" text-anchor="${ux > 0.35 ? "start" : ux < -0.35 ? "end" : "middle"}" dominant-baseline="central" paint-order="stroke" stroke="var(--surface)" stroke-width="3" stroke-linejoin="round" class="pointer-events-none fill-ink text-[11px] font-semibold">${formulaSvg(p.f)}</text>`);
+  }
+  out.push(svMeDot(mx, my, me.tip));
+  return svSvg(w, h, `Convex hull of ${els.join("–")}`, out.join(""));
+}
+
+// One element, or four and more: no plot of the composition space, but the attempt's formation energy
+// against the hull's at its composition, on one axis.
+function svHullLine(w, me) {
+  const h = 66;
+  const m = { l: 14, r: 14 };
+  const base = 26;
+  const vs = [me.at.e, ...(me.ef == null ? [] : [me.ef])];
+  let lo = Math.min(...vs);
+  let hi = Math.max(...vs);
+  const pad = Math.max(0.05, 0.25 * (hi - lo));
+  lo -= pad;
+  hi += pad;
+  const x = (v) => m.l + ((v - lo) / (hi - lo)) * (w - m.l - m.r);
+  const step = svStep(lo, hi, 5);
+  const out = [`<text x="${w / 2}" y="${base + 33}" text-anchor="middle" class="fill-muted text-[11px]">Formation energy, eV/atom</text><line x1="${m.l}" x2="${w - m.r}" y1="${base}" y2="${base}" stroke="var(--line-2)"/>`];
+  for (const t of svTicks(lo, hi, step))
+    out.push(`<line x1="${x(t)}" x2="${x(t)}" y1="${base}" y2="${base + 4}" stroke="var(--line-2)"/><text x="${x(t)}" y="${base + 17}" text-anchor="middle" class="fill-muted text-[11px]">${svTick(t, step)}</text>`);
+  out.push(`<g${tipAttr(`Hull at this composition\n${minus(nf(me.at.e, 3))} eV/atom`)}><rect x="${x(me.at.e) - 6}" y="${base - 14}" width="12" height="20" class="fill-transparent"/><line x1="${x(me.at.e)}" x2="${x(me.at.e)}" y1="${base - 11}" y2="${base + 4}" stroke="var(--ink-2)" stroke-width="2"/></g>`);
+  const hullLeft = me.ef == null || me.at.e <= me.ef;
+  out.push(`<text x="${x(me.at.e) + (hullLeft ? -6 : 6)}" y="${base - 15}" text-anchor="${hullLeft ? "end" : "start"}" class="fill-ink-2 text-[11px]">Hull</text>`);
+  if (me.ef != null) {
+    out.push(`<line x1="${x(me.at.e)}" x2="${x(me.ef)}" y1="${base}" y2="${base}" stroke="var(--brand)" stroke-width="1.5" stroke-dasharray="3 2"/>`);
+    if (me.e != null) out.push(`<text x="${x(me.ef) + (hullLeft ? 6 : -6)}" y="${base - 15}" text-anchor="${hullLeft ? "start" : "end"}" class="pointer-events-none fill-ink text-[11px] font-semibold">${meV(me.e)}</text>`);
+    out.push(svMeDot(x(me.ef), base, me.tip));
+  }
+  return svSvg(w, h, "Formation energy of the attempt and of the hull at its composition", out.join(""));
+}
+
+function svHullModels() {
+  const seg = (m) =>
+    `<button type="button" data-act="hull" data-hull="${m}" aria-pressed="${SV.hull === m}" class="rounded-md px-2.5 py-1 font-semibold ${SV.hull === m ? "bg-brand-soft text-brand-ink" : "text-muted hover:text-ink"}"${tipAttr(`The hull of ${MODEL(m)}'s energies`)}>${MODEL(m)}</button>`;
+  return `<div id="sv-hull-model" role="group" aria-label="Energy model of the hull" class="inline-flex rounded-lg border border-line-2 bg-raised p-0.5 text-[12px]">${SV_MODELS.map(seg).join("")}</div>`;
+}
+
+// The hull of attempt i's chemical system for the selected energy model, and where the attempt falls: its
+// formation energy with relaxed scores is the model's relaxed cell's, as in the energy table.
+async function svHull(i) {
+  const box = $("#sv-hull");
+  const m = SV.hull;
+  const d = SV.data;
+  const C = d.columns;
+  const R = SV.relaxed && !d.failed[i];
+  const els = [...new Set(elementsOf(C.formula[i]))];
+  const note = (cls, text) => (box.innerHTML = `<p class="rounded-xl bg-raised p-3 text-[13px] ${cls}">${text}</p>`);
+  if (!box.firstElementChild) note("text-muted", "Loading the hull…");
+  let phases;
+  try {
+    phases = await svHullPhases(els, m);
+  } catch (e) {
+    if (box.isConnected) note("text-bad", `Could not load the hull: ${esc(e.message)}`);
+    return;
+  }
+  if (SV.sel !== i || SV.hull !== m || !box.isConnected) return;
+  const x = svFractions(C.formula[i], els);
+  const at = svHullAt(phases, x);
+  if (!at) return note("text-ink-2", `${MODEL(m)}'s hull has no phase of ${listText(els.filter((_, r) => !phases.some((p) => p.x[r] === 1)))}.`);
+  const ef = C[`${R ? "r_" : ""}formation_${m}`][i];
+  const e = C[`${R ? "r_" : ""}ehull_${m}`][i];
+  const cell = R ? `${MODEL(m)}'s relaxed cell` : "the submitted cell";
+  const me = { x, ef, e, at, tip: [`This attempt, ${cell}`, `Formation energy ${minus(nf(ef, 3))} eV/atom`, e != null && `${meV(Math.abs(e))} ${e < 0 ? "below" : "above"} the hull`].filter(Boolean).join("\n") };
+  const k = els.length;
+  const w = box.clientWidth;
+  const plot = k === 2 ? svHullBinary(w, els, phases, me) : k === 3 ? svHullTernary(w, els, phases, me) : svHullLine(w, me);
+  const key = (svg, text) => `<span class="inline-flex items-center gap-1.5"><svg viewBox="0 0 14 14" class="size-3.5 shrink-0" aria-hidden="true">${svg}</svg>${text}</span>`;
+  const legend = [
+    k < 4 && k > 1 && key('<circle cx="7" cy="7" r="3.5" fill="var(--surface)" stroke="var(--ink-2)" stroke-width="1.5"/>', `Phase on the hull (${phases.length})`),
+    k === 2 && key('<line x1="0" y1="7" x2="14" y2="7" stroke="var(--ink-2)" stroke-width="1.5"/>', "Hull"),
+    k === 3 && key('<line x1="0" y1="7" x2="14" y2="7" stroke="var(--ink-2)" stroke-opacity=".55"/>', "Tie-line"),
+    k === 3 && at.parts.length > 1 && key('<polygon points="1,12 7,2 13,12" fill="var(--brand)" fill-opacity=".12" stroke="var(--brand)" stroke-width="1.5"/>', "Where it falls"),
+    ef != null && key('<circle cx="7" cy="7" r="5" fill="var(--brand)"/>', `This attempt, ${cell}`),
+    k > 3 && `<span class="text-muted">${k} elements: the energies only, no composition plot</span>`,
+  ].filter(Boolean);
+  // The phases of the hull at the attempt's composition, by share of the atoms, each with its tooltip.
+  const mix = listText(at.parts.map((p) => `<span class="cursor-help whitespace-nowrap"${tipAttr(svPhaseTip(p, p.w))}>${at.parts.length > 1 ? `${svShare(p.w)} ` : ""}<b class="text-ink">${formulaHtml(esc(p.f))}</b></span>`));
+  const hullText = `At its composition the hull is ${minus(nf(at.e, 3))} eV/atom, ${at.parts.length > 1 ? `a mix of ${mix} by share of the atoms` : `the energy of ${mix}`}.`;
+  const where =
+    ef == null
+      ? `${MODEL(m)} gave no energy for this attempt${R ? " after relaxing" : ""}, so it is not placed.`
+      : e == null
+        ? ""
+        : e
+          ? `<b class="text-ink">${meV(Math.abs(e))} ${e < 0 ? "below" : "above"}</b> ${MODEL(m)}'s hull.`
+          : `<b class="text-ink">On ${MODEL(m)}'s hull.</b>`;
+  box.innerHTML = `<div data-hull-model="${m}" data-hull-e="${at.e}" data-hull-parts="${esc(at.parts.map((p) => `${p.id}:${p.w}`).join(" "))}">
+      <div class="mb-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-ink-2">${legend.join("")}</div>
+      ${plot}
+      <p class="mt-2 text-[13px] text-ink-2">${where} ${hullText}</p>
+    </div>`;
 }
 
 async function renderStructures(id, query) {
@@ -2581,7 +2847,7 @@ async function renderStructures(id, query) {
     <button type="button" data-act="clear-filters" class="col-span-2 justify-self-start text-[13px] font-semibold text-brand-ink hover:underline">Clear filters</button>
   </div>
   <!-- On wide screens the row is tall enough for the fullest detail panel, so the panel never scrolls or changes size; the table stretches to match. -->
-  <div class="mt-4 grid items-start gap-5 xl:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] xl:grid-rows-[70rem] xl:items-stretch">
+  <div class="mt-4 grid items-start gap-5 xl:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] xl:grid-rows-[94rem] xl:items-stretch">
     <section class="flex min-w-0 max-w-[44rem] flex-col overflow-hidden rounded-2xl border border-line bg-surface">
       <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-3 py-2 text-[13px] text-ink-2"><span id="sv-all"></span><span id="sv-count"></span><span id="sv-pick" class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1"></span></div>
       <div class="${svGrid()} h-9 border-y border-line bg-bg text-[12px] font-semibold text-ink-2">
@@ -2690,6 +2956,10 @@ app.addEventListener("click", (e) => {
     const cif = $('#sv-detail [data-act="cif"]');
     if (cif) cif.textContent = svCifLabel();
     svAtoms(SV.sel);
+  } else if (act === "hull") {
+    SV.hull = t.closest("[data-hull]").dataset.hull;
+    $("#sv-hull-model").outerHTML = svHullModels();
+    svHull(SV.sel);
   } else if (act === "reset") SV.view?.reset();
   else if (act === "full") {
     const viewer = t.closest("[data-viewer]");
