@@ -2832,13 +2832,22 @@ function niceRange(values, qlo, qhi, step) {
 
 // The series of a distribution: this run's raw structures, its relaxed ones (where the card has them)
 // and the other run's raw structures. Color follows the run, line style the structures.
-function stSeries(raw, relaxed, other) {
+function stSeries(raw, relaxed, other, train) {
   const a = stName(ST.A.r, ST.B?.r);
   return [
     raw && { key: "raw", label: relaxed ? `${a}, raw` : a, color: "var(--c1)", fill: true, ...raw },
     relaxed && { key: "relaxed", label: `${a}, relaxed`, color: "var(--c1)", dash: true, ...relaxed },
     other && ST.B && { key: "vs", label: relaxed ? `${stName(ST.B.r, ST.A.r)}, raw` : stName(ST.B.r, ST.A.r), color: "var(--c2)", ...other },
+    train && { key: "train", label: `${ST.A.r.group} training set`, color: "var(--ink)", dash: true, outline: true, ...train },
   ].filter(Boolean);
+}
+// The training set of the run's group (build_training_sets.py), or null.
+const stTrain = () => D.training_sets?.[ST.A.r.group] ?? null;
+// Stored counts, index k for value k + 1, in the shape binInts gives, cut at last.
+function binCounts(xs, last) {
+  const counts = Array.from({ length: last }, (_, k) => xs[k] ?? 0);
+  const n = xs.reduce((a, b) => a + b, 0);
+  return { counts, n, below: 0, above: n - counts.reduce((a, b) => a + b, 0), shares: counts.map((c) => c / n) };
 }
 const swatch = (s) =>
   `<svg viewBox="0 0 22 10" class="inline-block h-2.5 w-[22px] shrink-0 align-[-1px]" aria-hidden="true">${s.fill && !s.bar ? `<rect x="1" y="1" width="20" height="8" rx="1.5" fill="${s.color}" fill-opacity=".16"/>` : ""}${s.bar ? `<rect x="5" y="0" width="12" height="10" rx="1.5" fill="${s.color}"/>` : `<line x1="1" y1="5" x2="21" y2="5" stroke="${s.color}" stroke-width="2.5"${s.dash ? ' stroke-dasharray="4.5 3"' : ""}/>`}</svg>`;
@@ -2891,23 +2900,29 @@ function histogram(w, o) {
     out.push(`<line x1="${m.l}" x2="${w - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${nf(100 * t, t && t < 0.01 ? 1 : 0)}%</text>`);
   if (o.zone) out.push(`<rect x="${x(o.zone[0])}" y="${m.t}" width="${x(o.zone[1]) - x(o.zone[0])}" height="${ph}" fill="var(--good-ink)" fill-opacity=".07"/>`);
   const bw = x(from + 1) - x(from);
+  const stepPath = (s) => {
+    const pts = [];
+    for (let b = from; b < to; b++) pts.push(`${x(b)},${y(s.shares[b])} ${x(b + 1)},${y(s.shares[b])}`);
+    return `M${x(from)},${y(0)} L${pts.join(" ")} L${x(to)},${y(0)}`;
+  };
   if (o.bars) {
+    const bars = series.filter((s) => !s.outline);
     const gap = bw > 5 ? Math.min(3, bw * 0.2) : 0;
-    const sw = (bw - gap) / Math.max(1, series.length);
-    series.forEach((s, j) => {
+    const sw = (bw - gap) / Math.max(1, bars.length);
+    bars.forEach((s, j) => {
       const rects = [];
       for (let b = from; b < to; b++)
-        if (s.shares[b] > 0) rects.push(`<rect x="${x(b) + gap / 2 + j * sw}" y="${y(s.shares[b])}" width="${Math.max(0.8, sw - (series.length > 1 && sw > 4 ? 1 : 0))}" height="${y(0) - y(s.shares[b])}" rx="${sw > 8 ? 2 : 0}"/>`);
+        if (s.shares[b] > 0) rects.push(`<rect x="${x(b) + gap / 2 + j * sw}" y="${y(s.shares[b])}" width="${Math.max(0.8, sw - (bars.length > 1 && sw > 4 ? 1 : 0))}" height="${y(0) - y(s.shares[b])}" rx="${sw > 8 ? 2 : 0}"/>`);
       out.push(`<g fill="${s.color}"${s.fill === false ? ' fill-opacity=".85"' : ""}>${rects.join("")}</g>`);
     });
   } else
     for (const s of series) {
-      const pts = [];
-      for (let b = from; b < to; b++) pts.push(`${x(b)},${y(s.shares[b])} ${x(b + 1)},${y(s.shares[b])}`);
-      const d = `M${x(from)},${y(0)} L${pts.join(" ")} L${x(to)},${y(0)}`;
+      const d = stepPath(s);
       if (s.fill) out.push(`<path d="${d} Z" fill="${s.color}" fill-opacity=".14"/>`);
       out.push(`<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"${s.dash ? ' stroke-dasharray="5 3"' : ""}/>`);
     }
+  // A reference (the training set) is a dashed outline over the bars, drawn like a relaxed line.
+  if (o.bars) for (const s of series.filter((x) => x.outline)) out.push(`<path d="${stepPath(s)}" fill="none" stroke="${s.color}" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round"/>`);
   for (const mk of marks)
     out.push(`<line x1="${x(mk.pos)}" x2="${x(mk.pos)}" y1="${m.t}" y2="${y(0)}" stroke="var(--ink-2)" stroke-dasharray="3 3"/><text x="${x(mk.pos) + (mk.left ? -5 : 5)}" y="${m.t + 9}" text-anchor="${mk.left ? "end" : "start"}" class="fill-ink-2 text-[11px]">${mk.label}</text>`);
   for (const l of labels) {
@@ -3030,7 +3045,9 @@ function elementsCard(rowsA, rowsB) {
   const A = ST.A;
   const main = elementShares(A, rowsA, stW(A, rowsA));
   const other = ST.B ? elementShares(ST.B, rowsB, stW(ST.B, rowsB)) : null;
-  if (ST.o.el === "vs" && !other) ST.o.el = "share";
+  const T = stTrain();
+  const train = T && { n: T.n, counts: T.elements, share: (el) => (T.elements[el] ?? 0) / T.n };
+  if ((ST.o.el === "vs" && !other) || (ST.o.el === "train" && !train)) ST.o.el = "share";
   const nameA = stName(A.r, ST.B?.r);
   const pts = (v) => `${v >= 0 ? "+" : "−"}${pc(Math.abs(v))} points`;
   const extremes = (diff, present) => {
@@ -3046,25 +3063,27 @@ function elementsCard(rowsA, rowsB) {
     explain = "How often each element appears: the share of the structures that contain it.";
     table = periodic(
       (el) => (main.share(el) ? main.share(el) : null),
-      (el) => `${el}\n${nameA}: ${pc(main.share(el))}% (${int(main.counts[el] ?? 0)})${other ? `\n${stName(ST.B.r, A.r)}: ${pc(other.share(el))}%` : ""}`,
+      (el) => `${el}\n${nameA}: ${pc(main.share(el))}% (${int(main.counts[el] ?? 0)})${other ? `\n${stName(ST.B.r, A.r)}: ${pc(other.share(el))}%` : ""}${train ? `\n${A.r.group} training set: ${pc(train.share(el))}%` : ""}`,
       ["var(--c1)"],
       (v) => pc(v, v < 0.1 ? 1 : 0),
     );
     ends = ["rare", `${pc(table.max)}%`];
     const top = Object.entries(main.counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([el, k]) => `${el} ${pc(k / main.n, 0)}%`);
     note = main.n ? `${int(main.n)} structures with a formula; ${Object.keys(main.counts).length} distinct elements. Most common: ${top.join(", ")}.` : "No structure in this selection has a formula.";
-  } else if (ST.o.el === "vs") {
-    const nameB = stName(ST.B.r, A.r);
-    const diff = (el) => main.share(el) - other.share(el);
-    explain = `Frequency in ${esc(nameA)} minus frequency in ${esc(nameB)}, in percentage points: which elements each run uses more often.`;
+  } else if (ST.o.el === "vs" || ST.o.el === "train") {
+    const vsTrain = ST.o.el === "train";
+    const ref = vsTrain ? train : other;
+    const nameB = vsTrain ? `the ${A.r.group} training set` : stName(ST.B.r, A.r);
+    const diff = (el) => main.share(el) - ref.share(el);
+    explain = `Frequency in ${esc(nameA)} minus frequency in ${esc(nameB)}, in percentage points: which elements ${vsTrain ? "the run uses more or less often than the data it learned from" : "each run uses more often"}.`;
     table = periodic(
-      (el) => (main.share(el) || other.share(el) ? diff(el) : null),
-      (el) => `${el}\n${nameA}: ${pc(main.share(el))}%\n${nameB}: ${pc(other.share(el))}%\nDifference: ${pts(diff(el))}`,
-      ["var(--c1)", "var(--c2)"],
+      (el) => (main.share(el) || ref.share(el) ? diff(el) : null),
+      (el) => `${el}\n${nameA}: ${pc(main.share(el))}%\n${nameB}: ${pc(ref.share(el))}%\nDifference: ${pts(diff(el))}`,
+      ["var(--c1)", vsTrain ? "var(--ink-2)" : "var(--c2)"],
       (v) => `${v >= 0 ? "+" : "−"}${pc(Math.abs(v), 0)}`,
     );
     ends = [`more in ${esc(nameB)}`, `more in ${esc(nameA)}`];
-    const [over, under] = extremes(diff, (el) => main.share(el) || other.share(el));
+    const [over, under] = extremes(diff, (el) => main.share(el) || ref.share(el));
     note = `<div><strong>More in ${esc(nameA)}:</strong> ${over}</div><div><strong>More in ${esc(nameB)}:</strong> ${under.replaceAll("−", "")}</div>`;
   } else {
     const scored = [];
@@ -3089,7 +3108,7 @@ function elementsCard(rowsA, rowsB) {
   return stCard({
     title: "Elements",
     explain,
-    controls: stSeg("el", [["share", "Frequency"], ["hits", "In discovered"], ["vs", "Versus the other run", !other]], "Element map"),
+    controls: stSeg("el", [["share", "Frequency"], ["hits", "In discovered"], ["vs", "Versus the other run", !other], ["train", "Versus the training set", !train]], "Element map"),
     body: `${table.html}<div class="mt-3 flex items-center justify-center gap-2 text-[12px] text-muted"><span>${ends[0]}</span><span class="h-2 w-36 rounded-full" style="background:${table.scale}"></span><span>${ends[1]}</span></div>`,
     note,
     wide: true,
@@ -3105,7 +3124,8 @@ function spaceGroupCard(rowsA, rowsB) {
     return of(d, rows, stW(d, rows, sg));
   };
   const raw = pick(ST.A);
-  const series = stSeries(raw, null, ST.B && pick(ST.B));
+  const T = stTrain();
+  const series = stSeries(raw, null, ST.B && pick(ST.B), T && binCounts(T[tol === "0.1" ? "space_group" : "space_group_001"], 230));
   if (ST.o.hits === "1") {
     const hits = [];
     for (let i = 0; i < ST.A.n; i++) if (stWeight(ST.A, i, ["sun", "msun"], sg) > 0) hits.push(i);
@@ -3238,7 +3258,8 @@ function countCard(kind, rowsA, rowsB) {
   const present = [...a, ...(b ?? [])].filter((v) => v != null).sort((x, y) => x - y);
   const last = sites ? Math.min(80, Math.max(4, present.length ? quantile(present, 0.995) : 4)) : Math.min(12, Math.max(5, present.at(-1) ?? 5));
   const wa = stW(ST.A, rowsA);
-  const series = stSeries(binInts(a, last, wa), null, b && binInts(b, last, stW(ST.B, rowsB)));
+  const T = stTrain();
+  const series = stSeries(binInts(a, last, wa), null, b && binInts(b, last, stW(ST.B, rowsB)), T && binCounts(T[sites ? "sites" : "n_elements"], last));
   for (const s of series) s.bar = true;
   const step = sites ? [1, 2, 5, 10, 20].find((s) => last / s <= 10) : 1;
   let n = 0;
@@ -3496,7 +3517,7 @@ function stDraw() {
     b.setAttribute("aria-pressed", on);
     b.className = pillClass(on);
   }
-  const legend = stSeries({ fill: true }, ST.A.C.relaxed_ehull_orb ? {} : null, ST.B ? {} : null);
+  const legend = stSeries({ fill: true }, ST.A.C.relaxed_ehull_orb ? {} : null, ST.B ? {} : null, stTrain() ? {} : null);
   $("#st-legend").innerHTML = legend
     .map((s) => {
       const off = ST.hide.has(s.key);

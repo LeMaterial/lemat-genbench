@@ -31,6 +31,7 @@ RESULTS_REPO = "LeMaterial/lemat-genbench-results"
 V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results under data/
 OUT = Path(__file__).with_name("site") / "data" / "board.json"
 MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
+TRAINING_SETS = Path(__file__).with_name("training_sets.json")  # MP-20 and Alex-MP-20 train splits, from build_training_sets.py
 STRUCTURES = OUT.parent / "structures"
 STATS = OUT.parent / "stats"
 BUNDLES = Path(__file__).with_name("v2_runs")
@@ -663,6 +664,7 @@ def board(rows, v2, snapshot, models):
         "protocols": PROTOCOLS,
         "protocol_caveats": {"v2": v2["provisional_note"]},
         "training_groups": TRAINING_GROUPS + ["Other"],
+        "training_sets": {k: v for k, v in json.loads(TRAINING_SETS.read_text()).items() if k != "_comment"},
         "groups": [dict(id=g, label=label, description=d) for g, label, d in GROUPS],
         "columns": cols,
         "views": [dict(id=v, label=label, description=d, columns=c, experimental=v == "points", groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
