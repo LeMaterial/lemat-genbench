@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15"]
+# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15", "spglib>=2.5"]
 # ///
 """Build site/data/board.json from the LeMat-GenBench results.
 
@@ -35,6 +35,8 @@ HULLS = {"orb": "orb_conserv_inf", "mace": "mace_mp", "uma": "uma"}  # hull_type
 V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results under data/
 OUT = Path(__file__).with_name("site") / "data" / "board.json"
 MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
+TRAINING_SETS = Path(__file__).with_name("training_sets.json")  # MP-20 and Alex-MP-20 train splits, from build_training_sets.py
+PRIMITIVE_SITES = Path(__file__).with_name("primitive_sites.json.gz")  # primitive site counts per run_name, filled by the build
 STRUCTURES = OUT.parent / "structures"
 STATS = OUT.parent / "stats"
 BUNDLES = Path(__file__).with_name("v2_runs")
@@ -84,8 +86,8 @@ VALUES = {
     "js": ("JSDistance", "JS distance", "", -1, "distribution", 3, "Jensen–Shannon distance to the reference on categorical properties: space groups, crystal systems and compositions."),
     "mmd": ("MMD", "MMD", "", -1, "distribution", 4, "Maximum mean discrepancy to a 15,000-structure reference sample on volume and density."),
     "fid": ("FrechetDistance", "Fréchet distance", "", -1, "distribution", 2, "Fréchet distance between energy-model embeddings of the set and of the reference."),
-    "element": ("element_diversity", "Elements", "", 1, "diversity", 3, "Element coverage: distinct elements used, as a share of the reference's elements."),
-    "space_group": ("space_group_diversity", "Space groups", "", 1, "diversity", 3, "Space-group coverage: distinct space groups, as a share of those in the reference."),
+    "element": ("element_diversity", "Elements", "", 1, "diversity", 3, "Element coverage: distinct elements used, out of 118 (the full periodic table)."),
+    "space_group": ("space_group_diversity", "Space groups", "", 1, "diversity", 3, "Space-group coverage: distinct space groups at a 0.1 Å tolerance, out of 230 (all crystallographic space groups). Relaxed scores take the mean over the three energy models' relaxed structures."),
     "site": ("site_diversity", "Site numbers", "", 1, "diversity", 1, "Vendi score of the number of sites per cell: the effective number of distinct cell sizes."),
     "size": ("physical_size_diversity", "Physical size", "", 1, "diversity", 3, "Mean normalised entropy of density, lattice parameters and packing fraction."),
     "hhi_production": ("hhi_production_mean", "HHI production", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries producing the elements, mean over the set."),
@@ -196,7 +198,7 @@ VIEW_GROUPS = {
         ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
         ("Energy", "Mean energy above the hull; more in the Energy tab.", ["ehull"]),
         ("Distribution", "Distance to the reference on space groups, crystal systems and compositions; more in the Distribution tab.", ["js"]),
-        ("Diversity", "Share of the reference's space groups that the set covers; more in the Diversity tab.", ["space_group"]),
+        ("Diversity", "Space groups the set covers, out of 230 at a 0.1 Å tolerance; more in the Diversity tab.", ["space_group"]),
     ],
     "discovery": [
         ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
@@ -425,6 +427,8 @@ def export_structures(folder, run, counts, relaxed=None):
                 mean = sum(sum(cols[f"r_{k}_{m}"]) for m in ENERGY_MODELS) / len(ENERGY_MODELS)
                 assert abs(mean - relaxed["counts"][k]) < 1e-6 * n, f"{run['id']}: relaxed {k} sums to {mean}, the board says {relaxed['counts'][k]}"
     geometry = {"lattice", "species", "frac_coords"} <= set(df.columns)
+    if geometry:
+        cols["n_sites_primitive"] = primitive_sites(df, run["run_name"])
     relaxed = [m for m in ENERGY_MODELS if geometry and {f"relaxed_lattice_{m}", f"relaxed_frac_coords_{m}"} <= set(df.columns)]
     STRUCTURES.mkdir(parents=True, exist_ok=True)
     write(STRUCTURES / f"{run['id']}.json.gz", {"run": run["id"], "n": n, "geometry": geometry, "relaxed_geometry": relaxed, "statuses": statuses, "reasons": reasons, "columns": cols})
@@ -460,6 +464,31 @@ def export_structures(folder, run, counts, relaxed=None):
         **{c: [relaxed_reasons.index(value(x, str)) for x in df[c]] for c in why},
         **refs,
     })
+
+
+def primitive_sites(df, run_name):
+    """Sites in each attempt's primitive cell at 0.1 Å (spglib, the call behind pymatgen's ``find_primitive``), None without a
+    structure. Taken from the run's own ``n_sites_primitive`` when the results have it, else from PRIMITIVE_SITES, which keeps
+    what earlier builds computed so a new run costs about a minute once."""
+    import spglib
+
+    if "n_sites_primitive" in df:
+        return [None if x is None or math.isnan(x) else int(x) for x in df.n_sites_primitive]
+    cache = json.loads(gzip.decompress(PRIMITIVE_SITES.read_bytes())) if PRIMITIVE_SITES.exists() else {}
+    if run_name not in cache:
+        def count(lattice, frac, species):
+            if lattice is None:
+                return None
+            kinds = {x: i for i, x in enumerate(dict.fromkeys(species))}
+            cell = ([lattice[0:3], lattice[3:6], lattice[6:9]], [frac[3 * k : 3 * k + 3] for k in range(len(species))], [kinds[x] for x in species])
+            p = spglib.standardize_cell(cell, to_primitive=True, symprec=0.1, angle_tolerance=5)
+            return None if p is None else len(p[2])
+
+        cache[run_name] = [count(*x) for x in zip(df.lattice, df.frac_coords, df.species)]
+        PRIMITIVE_SITES.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
+    out = cache[run_name]
+    assert all(p is None or number(n) is None or number(n) % p == 0 for p, n in zip(out, df.n_sites)), f"{run_name}: a primitive cell does not divide its cell"
+    return out
 
 
 @functools.cache
@@ -695,6 +724,7 @@ def board(rows, v2, snapshot, models):
         "protocols": PROTOCOLS,
         "protocol_caveats": {"v2": v2["provisional_note"]},
         "training_groups": TRAINING_GROUPS + ["Other"],
+        "training_sets": {k: v for k, v in json.loads(TRAINING_SETS.read_text()).items() if k != "_comment"},
         "groups": [dict(id=g, label=label, description=d) for g, label, d in GROUPS],
         "columns": cols,
         "views": [dict(id=v, label=label, description=d, columns=c, experimental=v == "points", groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
