@@ -3292,22 +3292,27 @@ function countCard(kind, rowsA, rowsB) {
 
 // LeMat-Bulk reference phases in each structure's own chemical system, in one energy model's hull (build_data.py).
 const HULL_BINS = ["0", "1", "2–3", "4–7", "8–15", "16–31", "32+"];
-function hullCard(rowsA, rowsB) {
+function hullCard() {
   const m = ST.o.hm;
   const key = `hull_refs_${m}`;
   if (!ST.A.C[key]) return "";
   const bin = (v) => (v == null ? null : v === 0 ? 1 : Math.min(7, Math.floor(Math.log2(v)) + 2));
-  const of = (d, rows) => binInts(rows.map((i) => bin(d.C[key]?.[i])), 7);
-  const raw = of(ST.A, rowsA);
-  const series = stSeries(raw, null, ST.B && of(ST.B, rowsB));
-  const flag = (k, i) => (ST.A.C[`r_${k}_${m}`] ?? ST.A.C[k])?.[i] === 1;
-  const found = of(ST.A, rowsA.filter((i) => flag("sun", i) || flag("msun", i)));
-  if (ST.o.hh === "1" && found.n) series.splice(1, 0, { key: "found", label: `${stName(ST.A.r, ST.B?.r)}: SUN and mSUN`, color: "var(--c5)", ...found });
+  // Weighted as the page filter judges energy model m's structures, relaxed or raw, as in the displacement card.
+  const filter = ST_FILTERS.find(([k]) => k === ST.f);
+  const of = (d, ks) => {
+    const rows = stRows(d, m);
+    return binInts(rows.map((i) => bin(d.C[key][i])), 7, rows.map((i) => stWeight(d, i, ks, m)));
+  };
+  const raw = of(ST.A, filter[3]);
+  const series = stSeries(raw, null, ST.B?.C[key] && of(ST.B, filter[3]));
+  const found = ST.f !== "hits" && of(ST.A, ["sun", "msun"]);
+  if (ST.o.hh === "1" && found?.n) series.splice(1, 0, { key: "found", label: `${stName(ST.A.r, ST.B?.r)}: SUN and mSUN`, color: "var(--c5)", ...found });
+  const judged = S.relax === false || !ST.A.C.r_sun_orb ? "raw" : `by ${MODEL(m)}`;
   for (const s of series) s.bar = true;
   return stCard({
     title: "Reference phases",
     explain: `LeMat-Bulk phases in each structure's own chemical system in the ${MODEL(m)} hull. With 0, its hull is built from lower-order phases only, so its stability rests on how complete LeMat-Bulk is there.`,
-    controls: `${modelSeg("hm", "Energy model", false)}${stSeg("hh", [["0", "All"], ["1", "+ SUN, mSUN"]], "Discovered structures")}`,
+    controls: `${modelSeg("hm", "Energy model", false)}${ST.f === "hits" ? "" : stSeg("hh", [["0", "All"], ["1", "+ SUN, mSUN"]], "Discovered structures")}`,
     body: chart((w) =>
       histogram(w, {
         title: `Histogram of the reference phases in each chemical system, ${MODEL(m)}`,
@@ -3320,7 +3325,7 @@ function hullCard(rowsA, rowsB) {
         xTitle: "reference phases in the chemical system",
       }),
     ),
-    note: `${pc(raw.shares[0])}% of the structures${found.n ? ` and ${pc(found.shares[0])}% of the SUN and mSUN ones by ${MODEL(m)}` : ""} are in a chemical system with no reference phase.`,
+    note: `${pc(raw.shares[0])}% of the ${filter[1].replace("All ", "").toLowerCase()} structures${found?.n ? ` and ${pc(found.shares[0])}% of the SUN and mSUN ones (${judged})` : ""} are in a chemical system with no reference phase.`,
   });
 }
 
@@ -3566,7 +3571,7 @@ function stDraw() {
     spaceGroupCard(rowsA, rowsB),
     energyCard("ehull", rowsA, rowsB),
     energyCard("formation", rowsA, rowsB),
-    hullCard(rowsA, rowsB),
+    hullCard(),
     countCard("sites", rowsA, rowsB),
     countCard("elements", rowsA, rowsB),
     displacementCard(rowsA, rowsB),

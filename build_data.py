@@ -170,7 +170,7 @@ DERIVED = {
     **{f"points_{fid}": (f"{label} points", "pts", 1, "score", 2, f"Points earned by the {label.lower()} grade: Y λ w G.") for fid, label, _, _ in SCORE_FAMILIES},
     "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
-    "sun_covered": ("SUN + mSUN in covered systems", "%", 1, "discovery", 2, "SUN + mSUN rate counting only structures whose exact chemical system has at least one LeMat-Bulk reference phase, as a share of all structures. Elsewhere the hull has only lower-order phases, so stability and novelty come easier there. Relaxed scores take the mean over the three energy models. Computed by the board, not part of the score."),
+    "sun_covered": ("SUN + mSUN in covered systems", "%", 1, "discovery", 2, "SUN + mSUN rate counting only structures whose exact chemical system has at least one LeMat-Bulk reference phase, as a share of all structures. Elsewhere the hull has only lower-order phases, so stability and novelty come easier there. Each energy model's hull decides which systems are covered, averaged over the three models; relaxed scores use each model's own SUN and mSUN. Computed by the board, not part of the score."),
 }
 
 # The ranking metric is prepended to every view by the board.
@@ -452,12 +452,14 @@ def export_structures(folder, run, counts, relaxed=None):
     # The same reasons for the statistics page, as an index into relaxed_reasons.
     relaxed_reasons = [None, *sorted({x for c in why for x in df[c].dropna()})]
     refs = hull_references(df.reduced_formula)
-    # SUN + mSUN where the exact chemical system has a reference phase: each energy model's flags against its own hull,
-    # the raw flags against ORB's.
-    covered = lambda sun, msun, m: 100 * sum(1 for s, ms, k in zip(sun, msun, refs[f"hull_refs_{m}"]) if (s == 1 or ms == 1) and k) / n
-    run["modes"]["raw"]["values"]["sun_covered"] = covered(cols["sun"], cols["msun"], "orb")
+    # SUN + mSUN where the exact chemical system has a reference phase in energy model m's hull, averaged over the
+    # models as the relaxed counts are: the raw flags, or each model's relaxed flags, against each model's hull.
+    covered = lambda flags: sum(
+        100 * sum(1 for s, ms, k in zip(*flags(m), refs[f"hull_refs_{m}"]) if (s == 1 or ms == 1) and k) / n for m in ENERGY_MODELS
+    ) / len(ENERGY_MODELS)
+    run["modes"]["raw"]["values"]["sun_covered"] = covered(lambda m: (cols["sun"], cols["msun"]))
     if "r_sun_orb" in cols:
-        run["modes"]["relaxed"]["values"]["sun_covered"] = sum(covered(cols[f"r_sun_{m}"], cols[f"r_msun_{m}"], m) for m in ENERGY_MODELS) / len(ENERGY_MODELS)
+        run["modes"]["relaxed"]["values"]["sun_covered"] = covered(lambda m: (cols[f"r_sun_{m}"], cols[f"r_msun_{m}"]))
     export_stats(folder, run, relaxed_reasons, {
         **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in STATS_FLOATS.items() if c in df},
         **{k: [value(x, int) for x in df[c]] for k, c in STATS_INTS.items() if c in df},
@@ -639,6 +641,7 @@ PLAIN = {
     "sun_msun": "How many of the generated structures are new materials that could plausibly exist. The main ranking.",
     "sun": "New, distinct materials predicted to be stable: no mix of known materials with the same elements has lower energy.",
     "msun": "New, distinct materials just short of stable (within 0.1 eV/atom), close enough that many could still be made.",
+    "sun_covered": "How many structures are discovered where LeMat-Bulk already has competing phases.",
     "valid": "Structures that pass basic physical sanity checks.",
     "charge_neutral": "The charges of the ions balance, as in real compounds.",
     "distance_valid": "No two atoms are unrealistically close.",
@@ -662,7 +665,6 @@ PLAIN = {
     "element": "How much of the periodic table the structures use.",
     "space_group": "How many different crystal symmetries the structures cover.",
     "site": "How varied the structures are in the number of atoms per cell.",
-    "sun_covered": "How many structures are discovered where LeMat-Bulk already has competing phases.",
     "size": "How varied the structures are in density and cell size.",
     "hhi_production": "How much the production of the elements used is concentrated in a few countries.",
     "hhi_reserve": "How much the known reserves of the elements used are concentrated in a few countries.",
