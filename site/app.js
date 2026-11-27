@@ -2038,7 +2038,7 @@ const SV_COLS = [
   ["i", "#", "Attempt number in the submission, from 0.", 1],
   ["formula", "Formula", "Reduced formula.", 1],
   ["n_sites", "Sites", "Atoms in the cell.", 1],
-  ["space_group", "Space group", "Space group at a 0.1 Å tolerance, as in the distribution metrics.", 1],
+  ["space_group", "Space group", "Space group of the submitted structure at a 0.1 Å tolerance, as in the distribution metrics.", 1],
   ["ehull", "E above hull", "Energy above the LeMat-Bulk convex hull in eV/atom, the mean of three energy models (ORB, MACE, UMA). ± is their spread.", 1],
   ["outcome", "Outcome", "V valid, U unique, N novel, then S stable or mS metastable. Filled in the SUN color when the attempt counts towards SUN or mSUN.", -1],
 ];
