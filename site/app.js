@@ -2038,7 +2038,7 @@ const SV_COLS = [
   ["i", "#", "Attempt number in the submission, from 0.", 1],
   ["formula", "Formula", "Reduced formula.", 1],
   ["n_sites", "Sites", "Atoms in the cell.", 1],
-  ["space_group", "Space group", "Space group at a 0.1 Å tolerance, as in the distribution metrics.", 1],
+  ["space_group", "Space group", "Space group of the submitted structure at a 0.1 Å tolerance, as in the distribution metrics.", 1],
   ["ehull", "E above hull", "Energy above the LeMat-Bulk convex hull in eV/atom, the mean of three energy models (ORB, MACE, UMA). ± is their spread.", 1],
   ["outcome", "Outcome", "V valid, U unique, N novel, then S stable or mS metastable. Filled in the SUN color when the attempt counts towards SUN or mSUN.", -1],
 ];
@@ -2048,7 +2048,7 @@ const svGrid = () =>
     ? "grid grid-cols-[minmax(0,1fr)_3.75rem_8.25rem] items-center gap-x-2 px-3 sm:grid-cols-[2.5rem_minmax(0,1fr)_2.75rem_5rem_5.75rem_8.25rem]"
     : "grid grid-cols-[minmax(0,1fr)_3.75rem_6.25rem] items-center gap-x-2 px-3 sm:grid-cols-[2.5rem_minmax(0,1fr)_2.75rem_5rem_5.75rem_6.25rem]";
 const ROW_H = 36;
-const SV = { id: null, data: null, C: null, relaxed: false, geo: null, order: [], pos: null, sel: null, view: null, bonds: true, repeat: 1, geom: "raw", active: false };
+const SV = { id: null, pick: new Set(), data: null, C: null, relaxed: false, geo: null, order: [], pos: null, sel: null, view: null, bonds: true, repeat: 1, geom: "raw", active: false };
 const svToggle = (on) => `rounded-md border px-2 py-0.5 text-[12px] font-semibold backdrop-blur ${on ? "border-brand bg-brand-soft/90 text-brand-ink" : "border-line-2 bg-surface/80 text-ink-2 hover:border-brand"}`;
 
 // Protocol v2 runs carry each energy model's verdict on its own relaxed cell (r_<flag>_<model>). With
@@ -2193,7 +2193,7 @@ function svRow(i, top) {
   const std = C.ehull_std[i];
   return `<div data-i="${i}" role="option" aria-selected="${sel}" class="${svGrid()} absolute inset-x-0 h-9 cursor-pointer border-b border-line text-[14px] ${sel ? "bg-brand-soft" : "hover:bg-track/70"}" style="top:${top}px">
     <span class="num hidden text-muted sm:block">${i}</span>
-    <span class="truncate font-semibold">${C.formula[i] ? formulaHtml(esc(C.formula[i])) : '<span class="font-normal text-muted">—</span>'}</span>
+    <span class="flex min-w-0 items-center gap-2"><button type="button" data-pick="${i}" aria-pressed="${SV.pick.has(i)}" aria-label="Select attempt ${i}" class="${svBox(SV.pick.has(i))}">${SV.pick.has(i) ? "✓" : ""}</button><span class="truncate font-semibold">${C.formula[i] ? formulaHtml(esc(C.formula[i])) : '<span class="font-normal text-muted">—</span>'}</span></span>
     <span class="num hidden text-right text-ink-2 sm:block">${C.n_sites[i] ?? "—"}</span>
     <span class="hidden truncate text-ink-2 sm:block">${C.space_group[i] ? sgHtml(C.space_group[i]) : "—"}</span>
     <span class="num whitespace-nowrap text-right ${ehullCls(C.ehull[i])}">${svEhull(C.ehull[i])}${std != null ? `<span class="hidden text-[12px] font-normal text-muted sm:inline"> ±${nf(std, 3)}</span>` : ""}</span>
@@ -2222,7 +2222,8 @@ function svUpdate({ keepScroll = false } = {}) {
   svApply();
   const total = SV.data.n;
   const credited = SV.relaxed && SV.f.o.some((k) => k[0] !== "!" && k !== "failed");
-  $("#sv-count").innerHTML = `<strong class="num font-semibold text-ink">${int(SV.order.length)}</strong> of ${int(total)} shown${credited ? '<span class="text-muted"> · credited by at least one model</span>' : ""}`;
+  $("#sv-count").innerHTML = `<span${credited ? ` class="cursor-help underline decoration-dotted"${tipAttr("Credited by at least one model.")}` : ""}><strong class="num font-semibold text-ink">${int(SV.order.length)}</strong> of ${int(total)} shown</span>`;
+  svPickBar();
   for (const b of $$("[data-o]")) {
     const k = b.dataset.o;
     const on = k === "*" ? !SV.f.o.length : SV.f.o.includes(k);
@@ -2276,6 +2277,38 @@ async function svCif(i) {
   const s = (await svCells(g))(i);
   const name = `${SV.id}_${i}${g === "raw" ? "" : `_relaxed_${g}`}`;
   if (s) saveFile(`${name}.cif`, cifBlock(name, s.lattice, s.species, s.frac), "chemical/x-cif");
+}
+// The selection box of a row and of "Select all".
+const svBox = (on) => `grid size-4 shrink-0 place-items-center self-center rounded border text-[10px] leading-none ${on ? "border-brand bg-brand text-white" : "border-line-2 bg-surface hover:border-brand"}`;
+// The selection and its downloads, above the list.
+function svPickBar() {
+  const n = SV.pick.size;
+  const all = SV.order.length > 0 && SV.order.every((i) => SV.pick.has(i));
+  const some = !all && SV.order.some((i) => SV.pick.has(i));
+  const link = "font-semibold text-brand-ink hover:underline disabled:opacity-40";
+  $("#sv-all").innerHTML = `<button type="button" data-act="pick-all" class="inline-flex items-baseline gap-2 font-semibold text-ink"><span class="${svBox(all || some)}">${all ? "✓" : some ? "−" : ""}</span>Select all</button>`;
+  $("#sv-pick").innerHTML = `${n ? `<span class="num text-muted">${int(n)} selected</span>` : ""}
+    <button type="button" data-act="csv" class="${link}"${n ? "" : " disabled"}${tipAttr("Values and outcome flags of the selected attempts. No structures.")}>↓ Data (CSV)</button>
+    <button type="button" data-act="zip" class="${link}"${n ? "" : " disabled"}${tipAttr("One CIF file per selected structure, in a zip, as the cell shown: submitted, or relaxed by the selected energy model.")}>↓ CIFs (zip)</button>`;
+}
+// One CIF per selected attempt, in a zip, as the cell shown.
+async function svZip() {
+  const g = svGeom();
+  const tag = g === "raw" ? "" : `_relaxed_${g}`;
+  const [cell, JSZip] = await Promise.all([svCells(g), lib("zip")]);
+  const zip = new JSZip();
+  for (const i of SV.pick) if (cell(i)) zip.file(`${SV.id}_${i}${tag}.cif`, cifBlock(`${SV.id}_${i}${tag}`, cell(i).lattice, cell(i).species, cell(i).frac));
+  saveFile(`${SV.id}${tag}_${SV.pick.size}.zip`, await zip.generateAsync({ type: "blob" }), "application/zip");
+}
+// The selected attempts, in attempt order; with relaxed scores a flag is the share of the energy models that give it.
+function svCsv() {
+  const C = SV.C;
+  const ks = ["valid", "unique", "novel", "stable", "metastable", "sun", "msun"];
+  const r3 = (v) => (v == null ? null : +v.toFixed(3));
+  saveCsv(`lemat-genbench_${SV.id}_${SV.relaxed ? "relaxed" : "raw"}_attempts.csv`, [
+    ["attempt", "formula", "sites", "space_group", "e_above_hull (eV/atom)", "e_above_hull_spread (eV/atom)", ...ks],
+    ...[...SV.pick].sort((a, b) => a - b).map((i) => [i, C.formula[i], C.n_sites[i], C.space_group[i], C.ehull[i], C.ehull_std[i], ...ks.map((k) => r3(C[k][i]))]),
+  ]);
 }
 
 function svGeomBar() {
@@ -2499,6 +2532,7 @@ async function renderStructures(id, query) {
   setProto(r.protocol);
   svParse(query);
   SV.data = null;
+  if (SV.id !== id) SV.pick = new Set();
   SV.id = id;
   const head = (mode = null) => `
   <nav class="pt-6 text-[14px]"><a href="#/m/${id}" class="no-underline hover:underline">← ${esc(fullName(r))}</a></nav>
@@ -2549,7 +2583,7 @@ async function renderStructures(id, query) {
   <!-- On wide screens the row is tall enough for the fullest detail panel, so the panel never scrolls or changes size; the table stretches to match. -->
   <div class="mt-4 grid items-start gap-5 xl:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] xl:grid-rows-[70rem] xl:items-stretch">
     <section class="flex min-w-0 max-w-[44rem] flex-col overflow-hidden rounded-2xl border border-line bg-surface">
-      <div class="flex items-center justify-between gap-3 px-4 py-2 text-[13px] text-ink-2"><span id="sv-count"></span><span class="hidden text-muted md:inline">↑ ↓ move · Esc closes</span></div>
+      <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-3 py-2 text-[13px] text-ink-2"><span id="sv-all"></span><span id="sv-count"></span><span id="sv-pick" class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1"></span></div>
       <div class="${svGrid()} h-9 border-y border-line bg-bg text-[12px] font-semibold text-ink-2">
         ${SV_COLS.map(
           ([k, label, tip]) =>
@@ -2619,6 +2653,13 @@ app.addEventListener("click", (e) => {
     SV.sort = SV.sort.key === key ? { key, dir: -SV.sort.dir } : { key, dir };
     return svUpdate();
   }
+  const pick = t.closest("[data-pick]");
+  if (pick) {
+    const i = +pick.dataset.pick;
+    SV.pick.has(i) ? SV.pick.delete(i) : SV.pick.add(i);
+    svDraw();
+    return svPickBar();
+  }
   const row = t.closest("#sv-rows [data-i]");
   if (row) return svSelect(SV.sel === +row.dataset.i && innerWidth < 1280 ? null : +row.dataset.i);
   const act = t.closest("[data-act]")?.dataset.act;
@@ -2627,7 +2668,14 @@ app.addEventListener("click", (e) => {
     for (const el of $$("#app input")) el.value = "";
     $("#sv-el-note").classList.add("hidden");
     svUpdate();
-  } else if (act === "close") svSelect(null);
+  } else if (act === "pick-all") {
+    const all = SV.order.every((i) => SV.pick.has(i));
+    for (const i of SV.order) all ? SV.pick.delete(i) : SV.pick.add(i);
+    svDraw();
+    svPickBar();
+  } else if (act === "csv") svCsv();
+  else if (act === "zip") svZip();
+  else if (act === "close") svSelect(null);
   else if (act === "cif") svCif(SV.sel);
   else if (act === "bonds" || act === "repeat") {
     if (act === "bonds") SV.view?.bonds((SV.bonds = !SV.bonds));
@@ -2668,12 +2716,20 @@ let lastPage = null;
 // #/m/<id>?f=<filter>&vs=<id>: one run's statistics from its per-attempt columns and summary: values
 // of the relaxed structures by energy model, sample-size curves, distributions (optionally against a
 // second run), where the attempts went, attempts by status, the run record and every summary value.
+// The last entry is the flags a filter keeps; null keeps every scored attempt.
 const ST_FILTERS = [
-  ["scored", "All scored", "Valid, preprocessed and with an ensemble energy.", (d, i) => d.statuses[d.C.status[i]] === "scored"],
-  ["valid", "Valid", "Passed every validity check.", (d, i) => d.C.valid[i] === 1],
-  ["novel", "Novel", "Matches no known material.", (d, i) => d.C.novel[i] === 1],
-  ["hits", "Discovered", "SUN or mSUN: stable or metastable, unique and novel.", (d, i) => d.C.sun[i] === 1 || d.C.msun[i] === 1],
+  ["scored", "All scored", "Valid, preprocessed and with an ensemble energy.", null],
+  ["valid", "Valid", "Passed every validity check.", ["valid"]],
+  ["novel", "Novel", "Matches no known material.", ["novel"]],
+  ["hits", "Discovered", "SUN or mSUN: stable or metastable, unique and novel.", ["sun", "msun"]],
 ];
+// Weight of attempt i for flags ks, judged on structures g: 0 or 1 for "raw" or one energy model, the models' share for "mean", as on the board.
+function stWeight(d, i, ks, g = "mean") {
+  if (!ks) return +(d.statuses[d.C.status[i]] === "scored");
+  if (S.relax === false || !d.C.r_sun_orb) g = "raw";
+  const one = (m) => ks.reduce((s, k) => s + (d.C[m === "raw" ? k : `r_${k}_${m}`][i] ?? 0), 0);
+  return g === "mean" ? SV_MODELS.reduce((s, m) => s + one(m), 0) / 3 : one(g);
+}
 const SYSTEMS = [["triclinic", 2, "tri"], ["monoclinic", 15, "mono"], ["orthorhombic", 74, "ortho"], ["tetragonal", 142, "tetra"], ["trigonal", 167, "trig"], ["hexagonal", 194, "hex"], ["cubic", 230, "cub"]];
 const systemOf = (g) => SYSTEMS.findIndex(([, last]) => g <= last);
 const firstOf = (k) => (k ? SYSTEMS[k - 1][1] + 1 : 1);
@@ -2716,12 +2772,13 @@ async function stLoad(id) {
 }
 
 const stName = (r, other) => (other?.model === r.model ? fullName(r) : r.model);
-function stRows(d) {
-  const test = ST_FILTERS.find(([k]) => k === ST.f)[3];
+function stRows(d, g) {
+  const ks = ST_FILTERS.find(([k]) => k === ST.f)[3];
   const out = [];
-  for (let i = 0; i < d.n; i++) if (test(d, i)) out.push(i);
+  for (let i = 0; i < d.n; i++) if (stWeight(d, i, ks, g) > 0) out.push(i);
   return out;
 }
+const stW = (d, rows, g) => rows.map((i) => stWeight(d, i, ST_FILTERS.find(([k]) => k === ST.f)[3], g));
 // Mean over the energy models that have a value, when at least two do.
 function stEnsemble(C, prefix, i) {
   let s = 0;
@@ -2736,30 +2793,32 @@ function stEnsemble(C, prefix, i) {
 const stEnergy = (d, kind, model, relaxed) => (i) =>
   relaxed ? (model === "mean" ? stEnsemble(d.C, `relaxed_${kind}_`, i) : d.C[`relaxed_${kind}_${model}`]?.[i] ?? null) : d.C[model === "mean" ? kind : `${kind}_${model}`]?.[i] ?? null;
 
-function binFloats(values, lo, hi, nb) {
+function binFloats(values, lo, hi, nb, ws) {
   const counts = new Array(nb).fill(0);
   let n = 0;
   let below = 0;
   let above = 0;
-  for (const v of values) {
-    if (v == null) continue;
-    n++;
-    if (v < lo) below++;
-    else if (v >= hi) above++;
-    else counts[Math.min(nb - 1, Math.floor(((v - lo) / (hi - lo)) * nb))]++;
-  }
+  values.forEach((v, j) => {
+    if (v == null) return;
+    const w = ws ? ws[j] : 1;
+    n += w;
+    if (v < lo) below += w;
+    else if (v >= hi) above += w;
+    else counts[Math.min(nb - 1, Math.floor(((v - lo) / (hi - lo)) * nb))] += w;
+  });
   return { counts, n, below, above, shares: counts.map((c) => (n ? c / n : 0)) };
 }
-function binInts(values, last) {
+function binInts(values, last, ws) {
   const counts = new Array(last).fill(0);
   let n = 0;
   let above = 0;
-  for (const v of values) {
-    if (v == null) continue;
-    n++;
-    if (v > last) above++;
-    else if (v >= 1) counts[v - 1]++;
-  }
+  values.forEach((v, j) => {
+    if (v == null) return;
+    const w = ws ? ws[j] : 1;
+    n += w;
+    if (v > last) above += w;
+    else if (v >= 1) counts[v - 1] += w;
+  });
   return { counts, n, below: 0, above, shares: counts.map((c) => (n ? c / n : 0)) };
 }
 const quantile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))];
@@ -2970,21 +3029,22 @@ const modelSeg = (key, label, mean = true) => stSeg(key, [...(mean ? [["mean", "
 
 // ---- the cards
 
-function elementShares(d, rows) {
+function elementShares(d, rows, ws) {
   const counts = {};
   let n = 0;
-  for (const i of rows) {
-    if (!d.C.formula[i]) continue;
-    n++;
-    for (const el of d.els[i]) counts[el] = (counts[el] ?? 0) + 1;
-  }
+  rows.forEach((i, j) => {
+    if (!d.C.formula[i]) return;
+    const w = ws ? ws[j] : 1;
+    n += w;
+    for (const el of d.els[i]) counts[el] = (counts[el] ?? 0) + w;
+  });
   return { n, counts, share: (el) => (n ? (counts[el] ?? 0) / n : 0) };
 }
 
 function elementsCard(rowsA, rowsB) {
   const A = ST.A;
-  const main = elementShares(A, rowsA);
-  const other = ST.B ? elementShares(ST.B, rowsB) : null;
+  const main = elementShares(A, rowsA, stW(A, rowsA));
+  const other = ST.B ? elementShares(ST.B, rowsB, stW(ST.B, rowsB)) : null;
   const T = stTrain();
   const train = T && { n: T.n, counts: T.elements, share: (el) => (T.elements[el] ?? 0) / T.n };
   if ((ST.o.el === "vs" && !other) || (ST.o.el === "train" && !train)) ST.o.el = "share";
@@ -3028,7 +3088,7 @@ function elementsCard(rowsA, rowsB) {
   } else {
     const scored = [];
     for (let i = 0; i < A.n; i++) if (A.statuses[A.C.status[i]] === "scored") scored.push(i);
-    const hits = elementShares(A, scored.filter((i) => A.C.sun[i] === 1 || A.C.msun[i] === 1));
+    const hits = elementShares(A, scored, scored.map((i) => stWeight(A, i, ["sun", "msun"])));
     const all = elementShares(A, scored);
     const enrich = (el) => (hits.n ? hits.share(el) - all.share(el) : 0);
     explain = "Frequency among the discovered structures (SUN or mSUN) minus frequency among all scored ones: which elements discovery favours. Ignores the structure filter.";
@@ -3058,13 +3118,17 @@ function elementsCard(rowsA, rowsB) {
 function spaceGroupCard(rowsA, rowsB) {
   const { sg, tol } = ST.o;
   const col = sg === "raw" ? (tol === "0.1" ? "space_group" : "space_group_001") : tol === "0.1" ? `relaxed_space_group_${sg}` : `relaxed_space_group_001_${sg}`;
-  const of = (d, rows) => binInts(rows.map((i) => d.C[col]?.[i] ?? null), 230);
-  const raw = of(ST.A, rowsA);
+  const of = (d, rows, ws) => binInts(rows.map((i) => d.C[col]?.[i] ?? null), 230, ws);
+  const pick = (d) => {
+    const rows = stRows(d, sg);
+    return of(d, rows, stW(d, rows, sg));
+  };
+  const raw = pick(ST.A);
   const T = stTrain();
-  const series = stSeries(raw, null, ST.B && of(ST.B, rowsB), T && binCounts(T[tol === "0.1" ? "space_group" : "space_group_001"], 230));
+  const series = stSeries(raw, null, ST.B && pick(ST.B), T && binCounts(T[tol === "0.1" ? "space_group" : "space_group_001"], 230));
   if (ST.o.hits === "1") {
     const hits = [];
-    for (let i = 0; i < ST.A.n; i++) if (ST.A.C.sun[i] === 1 || ST.A.C.msun[i] === 1) hits.push(i);
+    for (let i = 0; i < ST.A.n; i++) if (stWeight(ST.A, i, ["sun", "msun"], sg) > 0) hits.push(i);
     const found = of(ST.A, hits);
     if (found.n) series.splice(1, 0, { key: "found", label: `${stName(ST.A.r, ST.B?.r)}: SUN and mSUN`, color: "var(--c5)", ...found });
   }
@@ -3132,22 +3196,34 @@ function energyCard(kind, rowsA, rowsB) {
   const isHull = kind === "ehull";
   const model = ST.o[isHull ? "ehull" : "form"];
   const values = (d, rows, relaxed) => rows.map(stEnergy(d, kind, model, relaxed));
-  const raw = values(ST.A, rowsA, false);
-  const rel = values(ST.A, rowsA, true);
+  const ra = stRows(ST.A, model);
+  const rb = ST.B ? stRows(ST.B, model) : [];
+  const wa = stW(ST.A, ra, model);
+  const wb = ST.B ? stW(ST.B, rb, model) : null;
+  const raw = values(ST.A, ra, false);
+  const rel = values(ST.A, ra, true);
   const hasRel = rel.some((v) => v != null);
-  const other = ST.B ? values(ST.B, rowsB, false) : null;
+  const other = ST.B ? values(ST.B, rb, false) : null;
   const [lo, hi] = isHull ? [-0.2, 1.0] : niceRange([...raw, ...(hasRel ? rel : []), ...(other ?? [])], 0.005, 0.995, 0.5);
   const nb = isHull ? 60 : 50;
-  const series = stSeries(binFloats(raw, lo, hi, nb), hasRel && binFloats(rel, lo, hi, nb), other && binFloats(other, lo, hi, nb));
+  const series = stSeries(binFloats(raw, lo, hi, nb, wa), hasRel && binFloats(rel, lo, hi, nb, wa), other && binFloats(other, lo, hi, nb, wb));
   const pos = (v) => ((v - lo) / (hi - lo)) * nb;
-  const lists = { raw, relaxed: rel, vs: other };
-  const summary = (vals) => {
-    const v = vals.filter((x) => x != null);
-    if (!v.length) return "no structure in the selection has a value";
-    if (!isHull) return `mean ${minus(nf(v.reduce((a, b) => a + b, 0) / v.length, 3))} eV/atom over ${int(v.length)} structures`;
-    const st = v.filter((x) => x <= 0).length;
-    const ms = v.filter((x) => x > 0 && x <= 0.1).length;
-    return `${pc(st / v.length)}% stable · ${pc(ms / v.length)}% metastable · ${pc((v.length - st - ms) / v.length)}% above 0.1, of ${int(v.length)} with a value`;
+  const lists = { raw: [raw, wa], relaxed: [rel, wa], vs: [other, wb] };
+  const summary = ([vals, ws]) => {
+    let n = 0;
+    let s = 0;
+    let st = 0;
+    let ms = 0;
+    vals.forEach((x, j) => {
+      if (x == null) return;
+      n += ws[j];
+      s += ws[j] * x;
+      if (x <= 0) st += ws[j];
+      else if (x <= 0.1) ms += ws[j];
+    });
+    if (!n) return "no structure in the selection has a value";
+    if (!isHull) return `mean ${minus(nf(s / n, 3))} eV/atom over ${int(n)} structures`;
+    return `${pc(st / n)}% stable · ${pc(ms / n)}% metastable · ${pc((n - st - ms) / n)}% above 0.1, of ${int(n)} with a value`;
   };
   const step = isHull ? 0.2 : hi - lo > 6 ? 1 : 0.5;
   const ticks = [];
@@ -3181,11 +3257,16 @@ function countCard(kind, rowsA, rowsB) {
   const b = ST.B ? rowsB.map(of(ST.B)) : null;
   const present = [...a, ...(b ?? [])].filter((v) => v != null).sort((x, y) => x - y);
   const last = sites ? Math.min(80, Math.max(4, present.length ? quantile(present, 0.995) : 4)) : Math.min(12, Math.max(5, present.at(-1) ?? 5));
+  const wa = stW(ST.A, rowsA);
   const T = stTrain();
-  const series = stSeries(binInts(a, last), null, b && binInts(b, last), T && binCounts(T[sites ? "sites" : "n_elements"], last));
+  const series = stSeries(binInts(a, last, wa), null, b && binInts(b, last, stW(ST.B, rowsB)), T && binCounts(T[sites ? "sites" : "n_elements"], last));
   for (const s of series) s.bar = true;
   const step = sites ? [1, 2, 5, 10, 20].find((s) => last / s <= 10) : 1;
-  const own = a.filter((v) => v != null);
+  let n = 0;
+  let sum = 0;
+  a.forEach((v, j) => {
+    if (v != null) (n += wa[j]), (sum += wa[j] * v);
+  });
   const NAMES = ["unary", "binary", "ternary", "quaternary", "quinary", "senary", "septenary", "octonary"];
   return stCard({
     title: sites ? "Sites per cell" : "Elements per structure",
@@ -3202,18 +3283,20 @@ function countCard(kind, rowsA, rowsB) {
         xTitle: sites ? "sites in the cell" : "distinct elements",
       }),
     ),
-    note: `<div>${own.length ? (sites ? `Mean ${nf(own.reduce((s, v) => s + v, 0) / own.length, 1)} sites over ${int(own.length)} structures.` : `Mean ${nf(own.reduce((s, v) => s + v, 0) / own.length, 2)} elements over ${int(own.length)} structures with a formula.`) : "Nothing to draw in this selection."}</div>${outside(series, "1", `${last}`)}`,
+    note: `<div>${n ? (sites ? `Mean ${nf(sum / n, 1)} sites over ${int(n)} structures.` : `Mean ${nf(sum / n, 2)} elements over ${int(n)} structures with a formula.`) : "Nothing to draw in this selection."}</div>${outside(series, "1", `${last}`)}`,
   });
 }
 
 function displacementCard(rowsA, rowsB) {
   const m = ST.o.rmsd;
-  const a = rowsA.map((i) => ST.A.C[`rmsd_${m}`]?.[i] ?? null);
-  const b = ST.B ? rowsB.map((i) => ST.B.C[`rmsd_${m}`]?.[i] ?? null) : null;
+  const ra = stRows(ST.A, m);
+  const rb = ST.B ? stRows(ST.B, m) : [];
+  const a = ra.map((i) => ST.A.C[`rmsd_${m}`]?.[i] ?? null);
+  const b = ST.B ? rb.map((i) => ST.B.C[`rmsd_${m}`]?.[i] ?? null) : null;
   const [, hi] = niceRange([...a, ...(b ?? [])], 0, 0.99, 0.1);
   const nb = 40;
-  const series = stSeries(binFloats(a, 0, hi, nb), null, b && binFloats(b, 0, hi, nb));
-  const conv = rowsA.map((i) => ST.A.C[`converged_${m}`]?.[i]).filter((v) => v != null);
+  const series = stSeries(binFloats(a, 0, hi, nb, stW(ST.A, ra, m)), null, b && binFloats(b, 0, hi, nb, stW(ST.B, rb, m)));
+  const conv = ra.map((i) => ST.A.C[`converged_${m}`]?.[i]).filter((v) => v != null);
   const un = conv.filter((v) => v === 0).length;
   const step = hi > 1.2 ? 0.5 : hi > 0.5 ? 0.2 : 0.1;
   const ticks = [];
@@ -3230,20 +3313,22 @@ function displacementCard(rowsA, rowsB) {
   });
 }
 
-function classOf(d, i) {
+function classOf(d, i, m = "raw") {
   const C = d.C;
-  if (d.statuses[C.status[i]] !== "scored") return "failed";
-  if (C.sun[i] === 1) return "sun";
-  if (C.msun[i] === 1) return "msun";
-  if (C.sun[i] == null || C.msun[i] == null || C.unique[i] == null) return "unknown";
-  if (C.unique[i] === 0) return "duplicate";
-  if (C.novel[i] == null) return "unknown";
-  return C.novel[i] === 0 ? "known" : "novel";
+  const f = (k) => C[m === "raw" ? k : `r_${k}_${m}`][i];
+  if (d.statuses[C.status[i]] !== "scored" || f("valid") === 0) return "failed";
+  if (f("sun") === 1) return "sun";
+  if (f("msun") === 1) return "msun";
+  if (f("sun") == null || f("msun") == null || f("unique") == null) return "unknown";
+  if (f("unique") === 0) return "duplicate";
+  if (f("novel") == null) return "unknown";
+  return f("novel") === 0 ? "known" : "novel";
 }
 function attemptsCard() {
   const tally = (d) => {
     const k = Object.fromEntries(ATTEMPT_CLASSES.map(([c]) => [c, 0]));
-    for (let i = 0; i < d.n; i++) k[classOf(d, i)]++;
+    const ms = S.relax === false || !d.C.r_sun_orb ? ["raw"] : SV_MODELS;
+    for (let i = 0; i < d.n; i++) for (const m of ms) k[classOf(d, i, m)] += 1 / ms.length;
     return k;
   };
   const runs = [ST.A, ST.B].filter(Boolean).map((d) => ({ d, k: tally(d) }));
@@ -3253,7 +3338,7 @@ function attemptsCard() {
       .join("")}</div>`;
   return stCard({
     title: "Every attempt, by outcome",
-    explain: "Every attempt in exactly one class, the first that applies: invalid or failed, then SUN, mSUN, duplicate, known, novel but not discovered. Only SUN and mSUN earn points. Shares are of all attempts, whatever the filter.",
+    explain: "Every attempt in exactly one class, the first that applies: invalid or failed, then SUN, mSUN, duplicate, known, novel but not discovered. Only SUN and mSUN earn points. Shares are of all attempts, whatever the filter. With relaxed scores each energy model sorts the attempt by its own relaxed structure, and each verdict counts a third.",
     body: `<div class="space-y-3">${runs.map((x) => `<div>${runs.length > 1 ? `<div class="mb-1 text-[13px] font-semibold">${esc(stName(x.d.r, (x.d === ST.A ? ST.B : ST.A).r))}</div>` : ""}${bar(x)}</div>`).join("")}</div>
       <ul class="mt-3 grid grid-cols-2 gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-4 lg:grid-cols-7">${ATTEMPT_CLASSES.map(
         ([c, label, style, note]) =>
@@ -3267,23 +3352,26 @@ function attemptsCard() {
 
 // ---- sections
 
-function stRelaxed(d) {
+// Each relaxed metric: its raw value, the relaxed mean and each energy model's, rates in percent of all attempts.
+function stRelaxedRows(d) {
   const S = d.summary;
-  const cols = ST.F.relaxed;
-  if (!cols.some((c) => S[c.key] != null)) return `<p class="text-[14px] text-muted">This run has no values of relaxed structures.</p>`;
   const rate = (keys, den) => (keys.some((k) => S[k] == null) || !S[den] ? null : (100 * keys.reduce((s, k) => s + S[k], 0)) / S[den]);
-  const text = (c, v) => (v == null ? '<span class="text-muted">—</span>' : c.kind === "rate" ? `${nf(v, 2)}%` : minus(nf(v, 3)));
   const val = (c, key) => (S[key] == null ? null : c.kind === "rate" ? 100 * S[key] : S[key]);
+  return ST.F.relaxed.map((c) => [c, c.kind === "rate" ? rate(c.keys, c.denominator) : S[c.keys[0]], val(c, c.key), ...ST.F.energy_models.map((m) => val(c, c.models[m]))]);
+}
+function stRelaxed(d) {
+  if (!ST.F.relaxed.some((c) => d.summary[c.key] != null)) return `<p class="text-[14px] text-muted">This run has no values of relaxed structures.</p>`;
+  const text = (c, v) => (v == null ? '<span class="text-muted">—</span>' : c.kind === "rate" ? `${nf(v, 2)}%` : minus(nf(v, 3)));
   const th = "px-3 py-2 text-right font-semibold whitespace-nowrap";
   return `<div class="overflow-x-auto"><table class="w-full min-w-[36rem] text-[14px]">
     <thead class="border-b border-line text-[12px] text-ink-2"><tr><th scope="col" class="py-2 pr-3 text-left font-semibold">Metric</th><th scope="col" class="${th}">Raw</th><th scope="col" class="${th} text-ink">Relaxed, mean</th>${ST.F.energy_models.map((m) => `<th scope="col" class="${th}">${MODEL(m)}</th>`).join("")}</tr></thead>
-    <tbody>${cols
+    <tbody>${stRelaxedRows(d)
       .map(
-        (c) => `<tr class="border-b border-line last:border-0">
+        ([c, raw, mean, ...ms]) => `<tr class="border-b border-line last:border-0">
       <th scope="row" class="py-2 pr-3 text-left font-normal">${esc(c.label)}${c.provisional ? `<sup class="cursor-help pl-0.5 text-brand-ink"${tipAttr(PROVISIONAL)}>†</sup>` : ""}${c.kind === "rate" ? "" : ` <span class="text-[12px] text-muted">${esc(c.unit)}</span>`}</th>
-      <td class="num px-3 text-right text-ink-2">${text(c, c.kind === "rate" ? rate(c.keys, c.denominator) : S[c.keys[0]])}</td>
-      <td class="num px-3 text-right font-semibold">${text(c, val(c, c.key))}</td>
-      ${ST.F.energy_models.map((m) => `<td class="num px-3 text-right text-ink-2">${text(c, val(c, c.models[m]))}</td>`).join("")}</tr>`,
+      <td class="num px-3 text-right text-ink-2">${text(c, raw)}</td>
+      <td class="num px-3 text-right font-semibold">${text(c, mean)}</td>
+      ${ms.map((v) => `<td class="num px-3 text-right text-ink-2">${text(c, v)}</td>`).join("")}</tr>`,
       )
       .join("")}</tbody></table></div>
     <p class="mt-3 text-[12.5px] text-muted">Rates are shares of all attempts. <span class="text-brand-ink">†</span> ${PROVISIONAL}</p>`;
@@ -3391,7 +3479,7 @@ function stSummary(d) {
   return fold(
     "Every summary value",
     `${fields.length} values by benchmark family`,
-    `<p class="text-[13px] text-muted">As the evaluator reports them; rates here use the evaluator's own denominators, not always all attempts.</p>
+    `<p class="text-[13px] text-muted">As the evaluator reports them; rates here use the evaluator's own denominators, not always all attempts. <button type="button" data-csv="summary" class="ml-2 font-semibold text-brand-ink hover:underline">↓ Every value (CSV)</button></p>
     ${[...groups]
       .map(
         ([group, fs]) => `<h3 class="mt-5 font-display text-[15px] font-semibold">${esc(group)} <span class="text-[13px] font-normal text-muted">· ${fs.length} values</span></h3>
@@ -3467,16 +3555,16 @@ async function renderStats(r, query) {
   const others = D.runs.filter((o) => o.id !== r.id && o.protocol === r.protocol && o.structures?.url);
   const groups = Map.groupBy(others, (o) => (o.baseline ? "Baselines" : `${o.group} models`));
   $("#m-stats").innerHTML = `
-  ${card(`${h2("Relaxed structures by energy model", "Each energy model relaxes every valid structure and scores its own endpoint; the mean over the models is what the board shows for relaxed structures.")}<div class="mt-4">${stRelaxed(ST.A)}</div>`, "mt-5")}
+  ${card(`<div class="flex flex-wrap items-start justify-between gap-2"><div>${h2("Relaxed structures by energy model", "Each energy model relaxes every valid structure and scores its own endpoint; the mean over the models is what the board shows for relaxed structures.")}</div>${ST.F.relaxed.some((c) => ST.A.summary[c.key] != null) ? `<button type="button" data-csv="relaxed" class="text-[13px] font-semibold text-brand-ink hover:underline">↓ Table (CSV)</button>` : ""}</div><div class="mt-4">${stRelaxed(ST.A)}</div>`, "mt-5")}
   ${ST.A.curves ? '<div id="st-curves"></div>' : ""}
   <section class="mt-8" aria-labelledby="st-dist-title">
     <h2 id="st-dist-title" class="font-display text-xl font-semibold">Distributions</h2>
-    <p class="mt-1 text-[14px] text-ink-2">Computed in your browser from every attempt of this run. <span class="font-semibold">Discovered</span>: stable or metastable, unique and novel, that is SUN or mSUN.</p>
+    <p class="mt-1 text-[14px] text-ink-2">Computed in your browser from every attempt of this run. <span class="font-semibold">Discovered</span>: stable or metastable, unique and novel, that is SUN or mSUN. With relaxed scores an attempt counts as the share of the three energy models that give it the flag, as on the board, and a card set to one energy model counts that model's verdict.</p>
     <div class="sticky top-14 z-20 -mx-4 mt-3 border-y border-line bg-bg/95 px-4 py-2.5 backdrop-blur sm:mx-0 sm:rounded-xl sm:border sm:px-3">
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div class="flex flex-wrap gap-1.5" role="group" aria-label="Structures shown">${ST_FILTERS.map(([k, label, tip, test]) => {
+        <div class="flex flex-wrap gap-1.5" role="group" aria-label="Structures shown">${ST_FILTERS.map(([k, label, tip, ks]) => {
           let c = 0;
-          for (let i = 0; i < ST.A.n; i++) c += test(ST.A, i);
+          for (let i = 0; i < ST.A.n; i++) c += stWeight(ST.A, i, ks);
           return `<button type="button" data-st="f" data-v="${k}"${tipAttr(`${label}\n${tip}`)}>${label} <span class="num font-normal">${int(c)}</span></button>`;
         }).join("")}</div>
         <label class="flex items-center gap-2 text-[14px]"><span class="text-muted">Overlay</span>
@@ -3504,6 +3592,15 @@ app.addEventListener("click", (e) => {
   stDraw();
   if (key === "f") stHash();
   $(`[data-st="${key}"][data-v="${v}"]`)?.focus({ preventScroll: true });
+});
+
+// The statistics tables as CSV.
+app.addEventListener("click", (e) => {
+  const b = ST.active && e.target.closest("[data-csv]");
+  if (!b) return;
+  const S = ST.A.summary;
+  if (b.dataset.csv === "relaxed") saveCsv(`lemat-genbench_${ST.id}_relaxed.csv`, [["metric", "unit", "raw", "relaxed_mean", ...ST.F.energy_models], ...stRelaxedRows(ST.A).map(([c, ...vs]) => [c.label, c.unit, ...vs])]);
+  else saveCsv(`lemat-genbench_${ST.id}_summary.csv`, [["group", "key", "value", "unit", "description"], ...ST.F.fields.filter((f) => f.key in S).map((f) => [f.group, f.key, S[f.key], f.unit, f.description])]);
 });
 
 app.addEventListener("change", async (e) => {
