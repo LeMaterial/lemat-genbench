@@ -21,6 +21,7 @@ from lemat_genbench.fingerprinting.encode_compositions import (
 from lemat_genbench.utils.logging import logger
 
 _REFERENCE_INDEXES = {}
+_SITE_COUNT_LIMIT = 10_000
 _COLUMNS = [
     "elements",
     "immutable_id",
@@ -84,7 +85,7 @@ def match_key(structure: Structure) -> tuple | None:
     """
     # Large integer compositions can have distinct fractions within pymatgen's
     # 1e-8 composition tolerance; leave them unkeyed to avoid pruning matches.
-    if len(structure) >= 10_000:
+    if len(structure) >= _SITE_COUNT_LIMIT:
         return None
     amounts = {}
     for species, amount in structure.composition.items():
@@ -260,6 +261,7 @@ class ReferenceIndex:
 
     def _build(self):
         hashes = np.zeros(self.row_count, dtype=np.uint64)
+        self._oversized_rows = []
         self.metadata_masks = np.zeros((self.row_count, 2), dtype=np.uint64)
         self.disagreement_count = 0
         dataset = self.dataset.select(range(self.row_count)).select_columns(
@@ -268,6 +270,10 @@ class ReferenceIndex:
         offset = 0
         for batch in dataset.with_format("arrow").iter(batch_size=65_536):
             size = len(batch)
+            site_counts = pc.list_value_length(batch["species_at_sites"]).to_numpy()
+            self._oversized_rows.extend(
+                offset + np.flatnonzero(site_counts >= _SITE_COUNT_LIMIT)
+            )
             rows, codes = _encoded_column(batch["species_at_sites"])
             pairs, counts = np.unique(rows * 128 + codes, return_counts=True)
             pair_rows, pair_codes = pairs // 128, pairs % 128
@@ -308,6 +314,7 @@ class ReferenceIndex:
         numpy.ndarray
             Increasing reference row IDs respecting the metadata subset filter.
             Queries without a safe composition key scan all reference rows.
+            Oversized reference rows participate regardless of their hash.
         """
         codes = np.array([element.Z for element in structure.composition.elements])
         allowed = _element_masks(np.zeros(len(codes), dtype=int), codes, 1)[0]
@@ -319,6 +326,8 @@ class ReferenceIndex:
                 np.searchsorted(self.composition_hashes, hashed, side="right"),
             )
             rows = self.composition_rows[start:end]
+            if self._oversized_rows:
+                rows = np.union1d(rows, self._oversized_rows)
         else:
             rows = np.arange(self.row_count)
         # Preserve upstream's metadata subset filter, including inconsistent rows.

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from conftest import (
     bcc,
+    cscl,
     queries,
     reference_rows,
     rocksalt,
@@ -79,7 +80,7 @@ def test_unsafe_matchers_disable_pruning(unsafe_fingerprinter):
 
 @pytest.mark.parametrize("metric_class", [NoveltyMetric, UniquenessMetric, SUNMetric])
 @pytest.mark.parametrize("use_reference_index", [True, False])
-def test_unsafe_matchers_use_legacy_once(
+def test_unsafe_matchers_use_legacy_on_each_evaluation(
     unsafe_fingerprinter, metric_class, use_reference_index, monkeypatch
 ):
     metric = metric_class(
@@ -122,7 +123,7 @@ def test_unsafe_matchers_use_legacy_once(
     if isinstance(metric, NoveltyMetric):
         assert load_legacy.call_count == 2
         load_indexed.assert_not_called()
-    assert guard.call_count == int(use_reference_index)
+    assert guard.call_count == (2 if use_reference_index else 0)
     assert warning.call_count == int(use_reference_index)
     if use_reference_index:
         message = warning.call_args.args[0]
@@ -221,6 +222,44 @@ def test_matching_paths_agree(reference, metric_class):
     if isinstance(indexed, UniquenessMetric):
         # Standalone structure matching returns counts and an empty value list.
         assert result.individual_values == []
+
+
+@pytest.mark.parametrize("metric_class", [NoveltyMetric, UniquenessMetric, SUNMetric])
+def test_replacing_matcher_rechecks_index_eligibility(reference, metric_class):
+    # Identical site positions with different species. The K-only reference row
+    # also passes the legacy metadata subset filter for the KBr query.
+    structures = [cscl(5.23, "K", "Br"), bcc(5.23, "K")]
+    for structure in structures:
+        structure.properties["e_above_hull"] = 0.0
+    reused = metric_class(fingerprint_method=METHOD, use_reference_index=True)
+    first = reused.compute(structures)
+
+    legacy = metric_class(fingerprint_method=METHOD)
+    components = [reused, legacy]
+    if metric_class is SUNMetric:
+        components = [
+            component
+            for metric in (reused, legacy)
+            for component in (metric.uniqueness_metric, metric.novelty_metric)
+        ]
+    for component in components:
+        component.fingerprinter.matcher = StructureMatcher(
+            primitive_cell=False, comparator=FrameworkComparator()
+        )
+    expected = legacy.compute(structures)
+    second = reused.compute(structures)
+    assert second.failed_indices == expected.failed_indices == []
+    assert second.metrics == expected.metrics
+    assert second.metrics != first.metrics
+    np.testing.assert_array_equal(second.individual_values, expected.individual_values)
+
+    # Switching back must also replace any retained legacy reference data.
+    for component in components:
+        component.fingerprinter = get_fingerprinter(METHOD)
+    assert reused.compute(structures).metrics == first.metrics
+    if metric_class is not UniquenessMetric:
+        novelty = reused.novelty_metric if metric_class is SUNMetric else reused
+        assert "reference_index" in novelty._dataset_information
 
 
 @pytest.mark.parametrize("limit", [0, 1, 5])
@@ -327,6 +366,25 @@ def test_reference_cache_scope(reference, use_reference_index):
     else:
         assert loader.call_count == 8
         index_loader.assert_not_called()
+
+
+def test_clear_shared_answers_with_instance_cache_disabled(reference, fit_calls):
+    _, _, index_loader = reference
+    metric = NoveltyMetric(
+        fingerprint_method=METHOD, use_reference_index=True, cache_reference=False
+    )
+    query = [rocksalt(5.64)]
+    assert metric.compute(query).individual_values == [0.0]
+    assert fit_calls
+    fit_calls.clear()
+    assert metric.compute(query).individual_values == [0.0]
+    assert not fit_calls
+    index_loader.assert_called_once()
+
+    reference_index.clear_reference_caches()
+    assert metric.compute(query).individual_values == [0.0]
+    assert fit_calls
+    assert index_loader.call_count == 2
 
 
 @pytest.mark.parametrize("metric_class", [NoveltyMetric, UniquenessMetric, SUNMetric])
