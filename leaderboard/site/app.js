@@ -475,7 +475,7 @@ function headerCell(key, ctx, rowspan = 1) {
   const active = S.sort.key === key;
   const aria = active ? ` aria-sort="${S.sort.dir < 0 ? "descending" : "ascending"}"` : "";
   // Rates are percentages (said in the caption) and scores have no unit; only physical units show.
-  const unit = ["eV/atom", "Å"].includes(c.unit) ? c.unit : "";
+  const unit = ["eV/atom", "Å", "GB"].includes(c.unit) ? c.unit : "";
   // The caret shows the sort, or on hover the order a first click gives (best first).
   const caret = active ? (S.sort.dir < 0 ? "▾" : "▴") : c.dir < 0 ? "▴" : "▾";
   return `<th scope="col"${rowspan > 1 ? ` rowspan="${rowspan}"` : ""} class="border-b border-line-2 px-2 py-2.5 text-right align-bottom${sortedCls(key)}${ctx.groupStart.has(key) ? " border-l border-l-line" : ""}"${aria}${f ? ` style="box-shadow:inset 0 3px 0 ${famColor(f)}"` : ""}>
@@ -986,7 +986,7 @@ function renderModel(id, query) {
             r.compute?.gpu_hours != null ? gpuTime(r.compute.gpu_hours) : "",
             r.compute?.gpu ? `${r.compute.n_gpus ? `${r.compute.n_gpus} × ` : ""}${esc(r.compute.gpu)}` : "",
             r.compute?.batch_size ? `batch ${int(r.compute.batch_size)}` : "",
-            r.compute?.peak_vram_gb != null ? `${nf(r.compute.peak_vram_gb, 0)} GB peak` : "",
+            r.compute?.peak_vram_gb != null ? `${r.compute.peak_vram_lower_bound ? "≥ " : ""}${nf(r.compute.peak_vram_gb, 1)} GB peak` : "",
             esc(r.compute?.precision || ""),
           ]
             .filter(Boolean)
@@ -1360,7 +1360,7 @@ const FIELDS = {
   n_gpus: { group: "Compute", type: "int", label: "GPUs" },
   gpu_hours: { group: "Compute", type: "number", label: "GPU-hours", hint: "For all generations.", meaning: "Total for all generations, n_drawn or n_attempts; needs gpu." },
   batch_size: { group: "Compute", type: "int", label: "Batch size" },
-  peak_vram_gb: { group: "Compute", type: "number", label: "Peak memory (GB)", meaning: "Per GPU.", hint: "Per GPU." },
+  peak_vram_gb: { group: "Compute", type: "number", label: "Peak memory (GB)", meaning: "Peak torch.cuda.max_memory_allocated per GPU while sampling, in GB.", hint: "Peak torch.cuda.max_memory_allocated per GPU while sampling, in GB." },
   precision: { group: "Compute", type: "enum", values: ["fp32", "tf32", "bf16", "fp16", "mixed"], label: "Precision" },
   structures_visibility: {
     group: "Publication", type: "enum", values: ["anonymous", "public"], required: true, label: "Structures",
