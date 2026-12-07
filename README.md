@@ -140,7 +140,18 @@ uv run scripts/run_benchmarks.py --cifs cif_folder --config comprehensive_multi_
 - **Relaxation Stability**: RMSE between original and relaxed atomic positions
 - **Ensemble Statistics**: Mean and standard deviation across MLIP predictions for uncertainty quantification
 
+The per-structure default is pymatgen's PhaseDiagram, as before. For new evaluations, we recommend setting `hull_method: linprog`
+under `preprocessor_config` (or `LEMAT_HULL_METHOD=linprog`, or `method="linprog"` on `get_energy_above_hull` in Python).
+This solves the same hull as a linear program, giving the same values to about 1e-13 eV/atom in milliseconds and
+avoiding the timeouts that drop all of a model's values for structures with many elements. When present, the YAML
+key sets the environment variable for the run.
+
 > ⚠️ **Note**: Energy above hull calculations may fail for charged species (e.g., Cs+, Br-) as phase diagrams expect neutral compounds.
+
+Loading ORB switches the whole process to TF32 matmuls, so MACE and UMA also run with TF32. `matmul_precision` under
+`preprocessor_config` sets the float32 matmul precision after the models are loaded. The per-structure default, `null`, keeps
+whatever the loaders set, as before. `highest` turns TF32 off and is recommended for new evaluations: with TF32 on,
+the force noise is close to the relaxation convergence threshold, so many relaxations stall until the step limit.
 
 ### 7. HHI (Herfindahl-Hirschman Index)
 - **Production HHI**: Measures supply risk based on concentration of element production sources
@@ -171,6 +182,73 @@ uv run scripts/run_benchmarks.py --csv my_structures.csv --config comprehensive_
 ```
 
 > 💡 **Tip**: Use configuration `comprehensive_multi_mlip_hull` for results comparable to the [leaderboard](https://huggingface.co/spaces/LeMaterial/LeMat-GenBench).
+
+### Batched Multi-MLIP preprocessing
+
+The Multi-MLIP stage evaluates every structure with ORB, MACE and UMA. By default
+(`execution_mode: per_structure`) each worker process handles one structure at a
+time with all three models. The `batched` mode runs one model at a time on the GPU,
+with several worker processes that each evaluate many structures per model call.
+Relaxations follow the same protocol as before (ASE `BFGSLineSearch` with
+`FrechetCellFilter`, fmax 0.02 eV/Å, at most 50 steps): every structure keeps its
+own optimizer, only the model calls are batched, and a finished relaxation's slot is
+given to the next structure. Embeddings are still extracted one structure at a time.
+
+Batched mode divides the GPU's free memory equally between workers after reserving
+memory for CUDA and other processes. It reduces the worker count when needed, and
+`max_atoms_per_worker: auto` sizes each worker's atom budget from its share; a
+positive integer sets a fixed initial budget and `null` starts without one. On CPU,
+`auto` has no atom budget. Batches that run out of memory are split and the worker
+lowers its budget to a size that succeeded. Structures that still fail alone are
+retried by one final worker with the whole GPU, restarting relaxations from the input.
+Every value that is still missing after that, whatever the cause, is logged once as
+a warning.
+
+Batched mode does not use `n_jobs` (`MLIP_PREPROCESSOR_N_JOBS` in the runner) or
+the per-structure `timeout`. Instead of a timeout, each relaxation is limited to
+`max_requests` model calls; reaching it is recorded as a failed relaxation, as a
+line-search failure is. After a worker dies, only the unfinished structures it held
+are rerun one at a time in an isolated worker. A structure that kills its isolated
+worker is set aside for that model, with a warning for each lost phase. Once those
+structures are resolved, the pass resumes its sized worker count, memory shares,
+atom budgets, and configured batch size for the remaining work. Repeated
+worker deaths without an attributable structure still stop the run. `uma_fixes`
+replaces two slow parts of fairchem's UMA code
+for batches (the expert-mixing step and the graph construction) with equivalent
+faster versions, validated against fairchem 2.3.0. If a source differs or required
+attributes are missing, the adapter logs one warning and uses stock fairchem, as
+with `uma_fixes: false`.
+
+Per-structure mode is the reference. Batched mode defaults to TF32 off and the
+linear-program hull; it matched per-structure mode to about 6e-6 eV/atom with no
+label flips on two generators. A startup self-check compares the adapter with the
+model's ASE calculator at the start of every run. Batched mode remains experimental
+until these results are confirmed by others.
+
+Each batched worker sets `matmul_precision` after loading its model: `highest` is
+the default, `high` enables TF32, and `null` is rejected. Batched hull calculations
+use `linprog` unless overridden by `hull_method` or `LEMAT_HULL_METHOD`. Explicit
+`phase_diagram` emits one warning: it has no timeout here and can block the stage
+on structures with many elements.
+
+The self-check runs once per model on up to three structures from the first
+assignment, skipping structures larger than the worker's atom budget or whose
+predictions fail; it logs the number compared or reports that the check was skipped.
+It captures calculator predictions before UMA fixes are applied and stops the run
+on disagreement, naming the library version and suggesting `execution_mode: per_structure`.
+
+To use batched mode, set these keys under `preprocessor_config`:
+
+```yaml
+preprocessor_config:
+  execution_mode: batched
+  batched:
+    workers_per_model: 8
+    structures_per_worker: 16
+    max_atoms_per_worker: auto
+    uma_fixes: true
+    max_requests: 1000
+```
 
 ### Command Line Options
 

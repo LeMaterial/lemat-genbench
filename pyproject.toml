@@ -18,6 +18,7 @@ dependencies = [
     "pandas>=2.2.3",
     "pyarrow>=19.0.1",
     "pymatgen>=2025.4.20",
+    "scipy>=1.9.0",
     "pytest>=8.3.5",
     "rich==13.9.4",
     "mace-torch>=0.3.13",
