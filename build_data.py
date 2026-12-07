@@ -171,7 +171,6 @@ DERIVED = {
     **{f"points_{fid}": (f"{label} points", "pts", 1, "score", 2, f"Points earned by the {label.lower()} grade: Y λ w G.") for fid, label, _, _ in SCORE_FAMILIES},
     "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
-    "sun_covered": ("SUN + mSUN in covered systems", "%", 1, "discovery", 2, "SUN + mSUN rate counting only structures whose exact chemical system has at least one LeMat-Bulk reference phase, as a share of all structures. Elsewhere the hull has only lower-order phases, so stability and novelty come easier there. Each energy model's hull decides which systems are covered, averaged over the three models; relaxed scores use each model's own SUN and mSUN. Computed by the board, not part of the score."),
     "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board, not part of the score."),
     "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board, not part of the score."),
 }
@@ -182,7 +181,7 @@ VIEWS = [
     ("overview", "Overview", "",
      ["score", "sun_msun", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group"]),
     ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
-     ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun", "sun_covered"]),
+     ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
     ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
      ["ehull", "ehull_ensemble_std", "rmsd", "grade_energy"]),
     ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
@@ -460,14 +459,6 @@ def export_structures(folder, run, counts, relaxed=None):
     # The same reasons for the statistics page, as an index into relaxed_reasons.
     relaxed_reasons = [None, *sorted({x for c in why for x in df[c].dropna()})]
     refs = hull_references(df.reduced_formula)
-    # SUN + mSUN where the exact chemical system has a reference phase in energy model m's hull, averaged over the
-    # models as the relaxed counts are: the raw flags, or each model's relaxed flags, against each model's hull.
-    covered = lambda flags: sum(
-        100 * sum(1 for s, ms, k in zip(*flags(m), refs[f"hull_refs_{m}"]) if (s == 1 or ms == 1) and k) / n for m in ENERGY_MODELS
-    ) / len(ENERGY_MODELS)
-    run["modes"]["raw"]["values"]["sun_covered"] = covered(lambda m: (cols["sun"], cols["msun"]))
-    if "r_sun_orb" in cols:
-        run["modes"]["relaxed"]["values"]["sun_covered"] = covered(lambda m: (cols[f"r_sun_{m}"], cols[f"r_msun_{m}"]))
     export_stats(folder, run, relaxed_reasons, {
         **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in STATS_FLOATS.items() if c in df},
         **{k: [value(x, int) for x in df[c]] for k, c in STATS_INTS.items() if c in df},
@@ -700,7 +691,6 @@ PLAIN = {
     "sun_msun": "How many of the generated structures are new materials that could plausibly exist. The main ranking.",
     "sun": "New, distinct materials predicted to be stable: no mix of known materials with the same elements has lower energy.",
     "msun": "New, distinct materials just short of stable (within 0.1 eV/atom), close enough that many could still be made.",
-    "sun_covered": "How many structures are discovered where LeMat-Bulk already has competing phases.",
     "valid": "Structures that pass basic physical sanity checks.",
     "charge_neutral": "The charges of the ions balance, as in real compounds.",
     "distance_valid": "No two atoms are unrealistically close.",

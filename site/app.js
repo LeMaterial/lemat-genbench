@@ -2762,7 +2762,7 @@ const ATTEMPT_CLASSES = [
   ["unknown", "Unknown", "background:var(--track)", "Scored, but a flag needed to classify it is missing."],
   ["failed", "Invalid or failed", "", "Did not parse, failed validity, or was not scored."],
 ];
-const ST_DEFAULTS = { ty: "proto", tys: "orb", th: "0", cell: "prim", hm: "orb", hh: "1", curve: "raw", el: "share", sg: "raw", tol: "0.1", scale: "sqrt", zoom: "all", hits: "0", ehull: "mean", form: "mean", rmsd: "orb" };
+const ST_DEFAULTS = { ty: "proto", tys: "orb", th: "0", cell: "prim", hm: "orb", hh: "all", curve: "raw", el: "share", sg: "raw", tol: "0.1", scale: "sqrt", zoom: "all", hits: "0", ehull: "mean", form: "mean", rmsd: "orb" };
 const ST = { id: null, vs: "", f: "scored", A: null, B: null, F: null, hide: new Set(), o: { ...ST_DEFAULTS }, active: false, token: 0, charts: [] };
 
 async function stLoad(id) {
@@ -3024,6 +3024,33 @@ const stCard = ({ title, explain, controls = "", body, note = "", wide = false }
     <div class="mt-3">${body}</div>
     ${note ? `<div class="mt-3 space-y-1 text-[12.5px] text-ink-2">${note}</div>` : ""}
   </section>`;
+const hitsSeg = () => (ST.f === "hits" ? "" : stSeg("hits", [["0", "All"], ["1", "+ SUN, mSUN"]], "Discovered structures"));
+// Every scored structure of d weighted by its SUN and mSUN flags under energy model g, whatever the filter.
+const hitWeights = (d, g) => {
+  const rows = [];
+  const ws = [];
+  for (let i = 0; i < d.n; i++) {
+    const w = stWeight(d, i, ["sun", "msun"], g);
+    if (w > 0) rows.push(i), ws.push(w);
+  }
+  return [rows, ws];
+};
+const HITS_NOTE = (what = "bars") => ` The SUN and mSUN ${what} are shares of each run's discovered structures, whatever the filter.`;
+// With the SUN and mSUN toggle on, each run keeps its own colour: pale for all its structures, solid for the discovered ones.
+const tint = (c) => `color-mix(in oklab, ${c} 50%, var(--surface))`;
+const withHits = (series, foundOf, suffix = "") =>
+  ST.o.hits !== "1" || ST.f === "hits"
+    ? series
+    : series.flatMap((s) => {
+        const f = ["raw", "vs"].includes(s.key) && !ST.hide.has(s.key) ? foundOf(s.key === "vs" ? ST.B : ST.A) : null;
+        return f?.n ? [{ ...s, color: tint(s.color), label: `${s.label}, all structures` }, { ...f, key: `found-${s.key}`, label: `${s.label}, SUN and mSUN${suffix}`, color: s.color }] : [s];
+      });
+const hasHits = (series) => series.some((s) => s.key.startsWith("found"));
+const cardLegend = (series) =>
+  `<div class="flex flex-wrap gap-x-4 gap-y-1">${series
+    .filter((s) => !ST.hide.has(s.key) && s.n)
+    .map((s) => `<span class="inline-flex items-center gap-1.5">${swatch(s)}<span class="text-ink">${esc(s.label)}</span></span>`)
+    .join("")}</div>`;
 const chart = (fn) => `<div data-chart="${ST.charts.push(fn) - 1}" class="min-w-0 overflow-hidden"></div>`;
 const modelSeg = (key, label, mean = true) => stSeg(key, [...(mean ? [["mean", "Mean"]] : []), ...ST.F.energy_models.map((m) => [m, MODEL(m)])], label);
 
@@ -3125,13 +3152,7 @@ function spaceGroupCard(rowsA, rowsB) {
   };
   const raw = pick(ST.A);
   const T = stTrain();
-  const series = stSeries(raw, null, ST.B && pick(ST.B), T && binCounts(T[tol === "0.1" ? "space_group" : "space_group_001"], 230));
-  if (ST.o.hits === "1") {
-    const hits = [];
-    for (let i = 0; i < ST.A.n; i++) if (stWeight(ST.A, i, ["sun", "msun"], sg) > 0) hits.push(i);
-    const found = of(ST.A, hits);
-    if (found.n) series.splice(1, 0, { key: "found", label: `${stName(ST.A.r, ST.B?.r)}: SUN and mSUN`, color: "var(--c5)", ...found });
-  }
+  const series = withHits(stSeries(raw, null, ST.B && pick(ST.B), T && binCounts(T[tol === "0.1" ? "space_group" : "space_group_001"], 230)), (d) => of(d, ...hitWeights(d, sg)));
   for (const s of series) s.bar = true;
   const zoom = ST.o.zoom === "all" ? null : +ST.o.zoom;
   const from = zoom == null ? 0 : firstOf(zoom) - 1;
@@ -3144,7 +3165,7 @@ function spaceGroupCard(rowsA, rowsB) {
   return stCard({
     title: "Space groups",
     explain: `Share of the ${which} per space group, at ${tol} Å symmetry tolerance, with the crystal systems along the top. Click a crystal system to zoom in.`,
-    controls: `${stSeg("sg", [["raw", "Raw"], ...ST.F.energy_models.map((m) => [m, MODEL(m)])], "Structures")}${stSeg("tol", [["0.1", "0.1 Å"], ["0.01", "0.01 Å"]], "Symmetry tolerance")}${stSeg("scale", [["sqrt", "√"], ["linear", "Linear"]], "Scale")}${stSeg("hits", [["0", "All"], ["1", "+ SUN, mSUN"]], "Discovered structures")}`,
+    controls: `${stSeg("sg", [["raw", "Raw"], ...ST.F.energy_models.map((m) => [m, MODEL(m)])], "Structures")}${stSeg("tol", [["0.1", "0.1 Å"], ["0.01", "0.01 Å"]], "Symmetry tolerance")}${stSeg("scale", [["sqrt", "√"], ["linear", "Linear"]], "Scale")}${hitsSeg()}`,
     body: chart((w) => {
       const bin = (w - 54) / (to - from);
       const labels = [];
@@ -3187,7 +3208,7 @@ function spaceGroupCard(rowsA, rowsB) {
           .map(([s, v]) => `<span class="flex items-center gap-2"${tipAttr(`${label}\n${s.label}: ${pc(v[k])}%`)}><span class="h-2 rounded-full" style="width:${Math.max(0.5, 60 * v[k])}%;background:${s.color}"></span><span class="num text-[12px] text-ink-2">${pc(v[k])}%</span></span>`)
           .join("")}</span>`,
     ).join("")}</div>
-      <div>${raw.n ? `${int(raw.n)} structures in the selection have a space group; most common ${top.map(([g, c]) => `${g} ${esc(sgPlain(g))} (${pc(c / raw.n)}%)`).join(", ")}.` : "No structure in this selection has a space group."}${ST.o.hits === "1" ? " The SUN and mSUN bars are shares of the discovered structures, whatever the filter." : ""}</div>`,
+      <div>${raw.n ? `${int(raw.n)} structures in the selection have a space group; most common ${top.map(([g, c]) => `${g} ${esc(sgPlain(g))} (${pc(c / raw.n)}%)`).join(", ")}.` : "No structure in this selection has a space group."}${hasHits(series) ? HITS_NOTE() : ""}</div>${hasHits(series) ? cardLegend(series) : ""}`,
     wide: true,
   });
 }
@@ -3308,7 +3329,11 @@ function countCard(kind, rowsA, rowsB) {
   const last = sites ? Math.min(80, Math.max(4, present.length ? quantile(present, 0.995) : 4)) : Math.min(12, Math.max(5, present.at(-1) ?? 5));
   const wa = stW(ST.A, rowsA);
   const T = stTrain();
-  const series = stSeries(binInts(a, last, wa), null, b && binInts(b, last, stW(ST.B, rowsB)), T && binCounts(T[sites ? (prim ? "sites_primitive" : "sites") : "n_elements"] ?? T.sites, last));
+  const base = stSeries(binInts(a, last, wa), null, b && binInts(b, last, stW(ST.B, rowsB)), T && binCounts(T[sites ? (prim ? "sites_primitive" : "sites") : "n_elements"] ?? T.sites, last));
+  const series = withHits(base, (d) => {
+    const [rows, ws] = hitWeights(d);
+    return binInts(rows.map(of(d)), last, ws);
+  });
   for (const s of series) s.bar = true;
   const step = sites ? [1, 2, 5, 10, 20].find((s) => last / s <= 10) : 1;
   let n = 0;
@@ -3320,7 +3345,7 @@ function countCard(kind, rowsA, rowsB) {
   return stCard({
     title: sites ? "Sites per cell" : "Elements per structure",
     explain: sites ? `Atoms in the ${prim ? "primitive" : "unit"} cell of the raw structure.` : "Distinct elements in the formula.",
-    controls: sites ? stSeg("cell", [["prim", "Primitive cell", !ST.A.C.n_sites_primitive], ["sub", "As submitted"]], "Cell") : "",
+    controls: `${sites ? stSeg("cell", [["prim", "Primitive cell", !ST.A.C.n_sites_primitive], ["sub", "As submitted"]], "Cell") : ""}${hitsSeg()}`,
     body: chart((w) =>
       histogram(w, {
         title: `Histogram of ${sites ? "sites per cell" : "elements per structure"}`,
@@ -3333,46 +3358,81 @@ function countCard(kind, rowsA, rowsB) {
         xTitle: sites ? "sites in the cell" : "distinct elements",
       }),
     ),
-    note: `<div>${n ? (sites ? `Mean ${nf(sum / n, 1)} sites over ${int(n)} structures.` : `Mean ${nf(sum / n, 2)} elements over ${int(n)} structures with a formula.`) : "Nothing to draw in this selection."}</div>${outside(series, "1", `${last}`)}`,
+    note: `<div>${n ? (sites ? `Mean ${nf(sum / n, 1)} sites over ${int(n)} structures.` : `Mean ${nf(sum / n, 2)} elements over ${int(n)} structures with a formula.`) : "Nothing to draw in this selection."}${hasHits(series) ? HITS_NOTE() : ""}</div>${hasHits(series) ? cardLegend(series) : ""}${outside(series, "1", `${last}`)}`,
   });
 }
 
-// LeMat-Bulk reference phases in each structure's own chemical system, in one energy model's hull (build_data.py).
+// LeMat-Bulk reference phases in each structure's own chemical system, in one energy model's hull (build_data.py),
+// against the number of elements: a grid shaded by the share of the structures, of the SUN and mSUN ones, or by the
+// SUN and mSUN rate inside the cell. Weighted as the page filter judges energy model m's structures, relaxed or raw.
 const HULL_BINS = ["0", "1", "2–3", "4–7", "8–15", "16–31", "32+"];
+const HULL_ROWS = [6, 5, 4, 3, 2, 1];
+const HULL_MIN = 20;
+const HULL_NOTES = {
+  all: "Each cell is the share of all the structures that fall in it.",
+  found: "Each cell is the share of the SUN and mSUN structures that fall in it.",
+  rate: `Each cell is the share of the structures in that cell that are SUN or mSUN, e.g. 90% means 9 in 10 of them were discovered. Cells with fewer than ${HULL_MIN} structures are left blank.`,
+};
 function hullCard() {
   const m = ST.o.hm;
   const key = `hull_refs_${m}`;
   if (!ST.A.C[key]) return "";
-  const bin = (v) => (v == null ? null : v === 0 ? 1 : Math.min(7, Math.floor(Math.log2(v)) + 2));
-  // Weighted as the page filter judges energy model m's structures, relaxed or raw, as in the displacement card.
   const filter = ST_FILTERS.find(([k]) => k === ST.f);
-  const of = (d, ks) => {
-    const rows = stRows(d, m);
-    return binInts(rows.map((i) => bin(d.C[key][i])), 7, rows.map((i) => stWeight(d, i, ks, m)));
+  const mode = ST.f !== "hits" && ["found", "rate"].includes(ST.o.hh) ? ST.o.hh : "all";
+  const tally = (d) => {
+    const t = { all: Array(42).fill(0), found: Array(42).fill(0), n: 0, h: 0 };
+    for (const i of stRows(d, m)) {
+      const v = d.C[key][i];
+      if (v == null || !d.els[i].length) continue;
+      const k = 7 * (Math.min(6, d.els[i].length) - 1) + (v === 0 ? 0 : Math.min(6, Math.floor(Math.log2(v)) + 1));
+      const [w, h] = [stWeight(d, i, filter[3], m), stWeight(d, i, ["sun", "msun"], m)];
+      t.all[k] += w;
+      t.n += w;
+      t.found[k] += h;
+      t.h += h;
+    }
+    return t;
   };
-  const raw = of(ST.A, filter[3]);
-  const series = stSeries(raw, null, ST.B?.C[key] && of(ST.B, filter[3]));
-  const found = ST.f !== "hits" && of(ST.A, ["sun", "msun"]);
-  if (ST.o.hh === "1" && found?.n) series.splice(1, 0, { key: "found", label: `${stName(ST.A.r, ST.B?.r)}: SUN and mSUN`, color: "var(--c5)", ...found });
+  const sum = (xs, ks) => ks.reduce((s, k) => s + xs[k], 0);
+  const value = (t, ks) => {
+    const [all, found] = [sum(t.all, ks), sum(t.found, ks)];
+    return mode === "all" ? (t.n ? all / t.n : null) : mode === "found" ? (t.h ? found / t.h : null) : all >= HULL_MIN ? found / all : null;
+  };
+  const A = tally(ST.A);
+  const B = ST.B?.C[key] ? tally(ST.B) : null;
+  const max = mode === "rate" ? 1 : Math.max(1e-12, ...[A, B].flatMap((t) => (t ? Array.from({ length: 42 }, (_, k) => value(t, [k]) ?? 0) : [])));
+  const grid = (t, name, color) => {
+    const cell = (k) => {
+      const [e, x] = [Math.floor(k / 7) + 1, k % 7];
+      const v = value(t, [k]);
+      const tip = `${e === 6 ? "6 or more" : e} element${e > 1 ? "s" : ""}, ${HULL_BINS[x]} reference phase${x === 1 ? "" : "s"}\n${name}: ${pc(t.n ? t.all[k] / t.n : 0)}% of the structures (${int(t.all[k])})\nSUN and mSUN: ${pc(t.h ? t.found[k] / t.h : 0)}% of them (${int(t.found[k])})${t.all[k] ? `\nSUN and mSUN rate here: ${pc(t.found[k] / t.all[k])}%` : ""}`;
+      if (!v) return `<div class="rounded-md border border-line" style="height:2.6rem"${t.all[k] ? tipAttr(tip) : ""}></div>`;
+      const s = mode === "rate" ? v : Math.sqrt(v / max);
+      return `<div class="grid min-w-0 cursor-default place-content-center rounded-md text-center leading-none hover:outline-2 hover:outline-ink" style="height:2.6rem;background:color-mix(in oklab, ${color} ${Math.round(8 + 92 * s)}%, var(--surface));color:${s > 0.62 ? "#fff" : "var(--ink)"}"${tipAttr(tip)}><span class="num text-[11px] font-semibold sm:text-[12px]">${v >= 0.005 ? `${pc(v, 0)}%` : ""}</span></div>`;
+    };
+    const total = (ks, side) => `<div class="num grid place-content-center text-[11px] text-muted ${side}">${value(t, ks) >= 0.005 ? `${pc(value(t, ks), 0)}%` : ""}</div>`;
+    return `<div class="min-w-0">${B ? `<div class="mb-2 text-center text-[12px] font-semibold text-ink-2">${esc(name)}</div>` : ""}
+      <div class="grid" style="grid-template-columns:auto repeat(7,minmax(0,1fr)) 2.4rem;gap:3px">
+        <div></div>${HULL_BINS.map(() => "<div></div>").join("")}<div class="pl-1 text-center text-[11px] text-muted">all</div>
+        ${HULL_ROWS.map((e) => `<div class="grid place-content-center pr-1 text-[11px] text-muted">${e === 6 ? "6+" : e}</div>${HULL_BINS.map((_, x) => cell(7 * (e - 1) + x)).join("")}${total(HULL_BINS.map((_, x) => 7 * (e - 1) + x), "pl-1")}`).join("")}
+        <div class="grid place-content-center pr-1 pt-1 text-[11px] text-muted">all</div>${HULL_BINS.map((_, x) => total(HULL_ROWS.map((e) => 7 * (e - 1) + x), "pt-1")).join("")}<div></div>
+        <div></div>${HULL_BINS.map((label) => `<div class="text-center text-[11px] text-muted" style="white-space:nowrap">${label}</div>`).join("")}<div></div>
+      </div></div>`;
+  };
+  const zero = HULL_ROWS.map((e) => 7 * (e - 1));
   const judged = S.relax === false || !ST.A.C.r_sun_orb ? "raw" : `by ${MODEL(m)}`;
-  for (const s of series) s.bar = true;
   return stCard({
-    title: "Reference phases",
-    explain: `LeMat-Bulk phases in each structure's own chemical system in the ${MODEL(m)} hull. With 0, its hull is built from lower-order phases only, so its stability rests on how complete LeMat-Bulk is there.`,
-    controls: `${modelSeg("hm", "Energy model", false)}${ST.f === "hits" ? "" : stSeg("hh", [["0", "All"], ["1", "+ SUN, mSUN"]], "Discovered structures")}`,
-    body: chart((w) =>
-      histogram(w, {
-        title: `Histogram of the reference phases in each chemical system, ${MODEL(m)}`,
-        nb: 7,
-        bars: true,
-        series,
-        h: 210,
-        binLabel: (k) => `${HULL_BINS[k]} reference phase${k === 1 ? "" : "s"}`,
-        ticks: HULL_BINS.map((label, k) => ({ pos: k + 0.5, label })),
-        xTitle: "reference phases in the chemical system",
-      }),
-    ),
-    note: `${pc(raw.shares[0])}% of the ${filter[1].replace("All ", "").toLowerCase()} structures${found?.n ? ` and ${pc(found.shares[0])}% of the SUN and mSUN ones (${judged})` : ""} are in a chemical system with no reference phase.`,
+    title: "Elements and reference phases",
+    explain: `Each structure placed by its number of distinct elements and by the LeMat-Bulk phases in its own chemical system in the ${MODEL(m)} hull. With 0 reference phases, its hull is built from lower-order phases only, so its stability rests on how complete LeMat-Bulk is there.`,
+    controls: `${modelSeg("hm", "Energy model", false)}${ST.f === "hits" ? "" : stSeg("hh", [["all", "Structures"], ["found", "Discovered"], ["rate", "Discovery rate"]], "Cell shading")}`,
+    body: `<div class="mx-auto flex items-center gap-1${B ? "" : " max-w-[54rem]"}"><div class="text-[11px] text-muted" style="writing-mode:vertical-rl;transform:rotate(180deg)">distinct elements</div>
+      <div class="grid min-w-0 flex-1 gap-6${B ? " sm:grid-cols-2" : ""}">${grid(A, stName(ST.A.r, ST.B?.r), "var(--c1)")}${B ? grid(B, stName(ST.B.r, ST.A.r), "var(--c2)") : ""}</div></div>
+      <div class="mt-1 text-center text-[11px] text-muted">reference phases in the chemical system</div>
+      <div class="mt-3 flex flex-wrap items-center justify-center gap-x-6 gap-y-1 text-[12px] text-muted">${[["var(--c1)", ST.A], ...(B ? [["var(--c2)", ST.B]] : [])]
+        .map(([c, d]) => `<span class="inline-flex items-center gap-2">${B ? `<span class="text-ink">${esc(stName(d.r, d === ST.A ? ST.B?.r : ST.A.r))}</span>` : ""}<span>0%</span><span class="h-2 w-36 rounded-full" style="background:linear-gradient(90deg, color-mix(in oklab, ${c} 8%, var(--surface)), ${c})"></span><span>${pc(max, 0)}%</span></span>`)
+        .join("")}</div>`,
+    note: `<div>${HULL_NOTES[mode]}</div><div>${pc(A.n ? sum(A.all, zero) / A.n : 0)}% of the ${filter[1].replace("All ", "").toLowerCase()} structures${A.h && ST.f !== "hits" ? ` and ${pc(sum(A.found, zero) / A.h)}% of the SUN and mSUN ones (${judged})` : ""} are in a chemical system with no reference phase.</div>`,
+    wide: true,
   });
 }
 
@@ -3384,7 +3444,14 @@ function displacementCard(rowsA, rowsB) {
   const b = ST.B ? rb.map((i) => ST.B.C[`rmsd_${m}`]?.[i] ?? null) : null;
   const [, hi] = niceRange([...a, ...(b ?? [])], 0, 0.99, 0.1);
   const nb = 40;
-  const series = stSeries(binFloats(a, 0, hi, nb, stW(ST.A, ra, m)), null, b && binFloats(b, 0, hi, nb, stW(ST.B, rb, m)));
+  const series = withHits(
+    stSeries(binFloats(a, 0, hi, nb, stW(ST.A, ra, m)), null, b && binFloats(b, 0, hi, nb, stW(ST.B, rb, m))),
+    (d) => {
+      const [rows, ws] = hitWeights(d, m);
+      return binFloats(rows.map((i) => d.C[`rmsd_${m}`]?.[i] ?? null), 0, hi, nb, ws);
+    },
+    ` by ${MODEL(m)}`,
+  );
   const conv = ra.map((i) => ST.A.C[`converged_${m}`]?.[i]).filter((v) => v != null);
   const un = conv.filter((v) => v === 0).length;
   const step = hi > 1.2 ? 0.5 : hi > 0.5 ? 0.2 : 0.1;
@@ -3393,11 +3460,11 @@ function displacementCard(rowsA, rowsB) {
   return stCard({
     title: "Displacement",
     explain: "How far relaxation by each energy model moved the atoms (RMSD); small means the structure was already near a minimum.",
-    controls: modelSeg("rmsd", "Energy model", false),
+    controls: `${modelSeg("rmsd", "Energy model", false)}${hitsSeg()}`,
     body: chart((w) =>
       histogram(w, { title: `Histogram of the displacement, ${MODEL(m)}`, nb, series, binLabel: (k) => `${nf((k * hi) / nb, 3)} to ${nf(((k + 1) * hi) / nb, 3)} Å`, ticks, xTitle: `displacement on relaxation, ${MODEL(m)} (Å)` }),
     ),
-    note: `<div>${conv.length ? `${pc(un / conv.length)}% of ${int(conv.length)} relaxations by ${MODEL(m)} in the selection did not converge (${int(un)}).` : "No convergence recorded for this selection."}</div>${outside(series, "0", `${nf(hi, 1)} Å`)}`,
+    note: `<div>${conv.length ? `${pc(un / conv.length)}% of ${int(conv.length)} relaxations by ${MODEL(m)} in the selection did not converge (${int(un)}).` : "No convergence recorded for this selection."}${hasHits(series) ? HITS_NOTE("steps") : ""}</div>${hasHits(series) ? cardLegend(series) : ""}${outside(series, "0", `${nf(hi, 1)} Å`)}`,
     wide: true,
   });
 }
@@ -3619,9 +3686,9 @@ function stDraw() {
     typesCard(rowsA, rowsB),
     energyCard("ehull", rowsA, rowsB),
     energyCard("formation", rowsA, rowsB),
-    hullCard(),
     countCard("sites", rowsA, rowsB),
     countCard("elements", rowsA, rowsB),
+    hullCard(),
     displacementCard(rowsA, rowsB),
     attemptsCard(),
   ].join("");
