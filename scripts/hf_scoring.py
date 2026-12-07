@@ -127,6 +127,7 @@ PUBLISH_ROUTE = re.compile(r"/publish/(r[0-9a-f]{10})")
 AUTO_LAUNCH = True  # Score new latest uploads at each check; False to approve each one.
 CHECK_EVERY = timedelta(days=1)
 POLL_SECONDS = 60
+UNKNOWN_GRACE = timedelta(minutes=30)
 PORT = 8791
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -886,18 +887,27 @@ def check_hf():
                 "size": item.size,
                 "oid": getattr(item, "blob_id", None),
             })
-    known = set(load()["submissions"])
+    known = load()["submissions"]
     status = "new" if known else "known"  # The first import is the backlog.
     for folder, files in sorted(listing.items()):
         names = [f["name"] for f in files if "/" not in f["name"]]
         data = [name for name in names if name not in SIDE_FILES]
         v2 = "manifest.yaml" in names
         # A folder without metadata, or a CSV without its manifest, may still be uploading; retry at the next check.
-        if folder in known or len(data) != 1 or len(names) != 2 + v2 or (not v2 and data[0] in V2_FILES[:2]):
+        previous = known.get(folder)
+        if previous and (
+            previous.get("content_sha") or previous["status"] in (*ACTIVE, "scored", "review")
+            or previous.get("publication")
+        ):
             continue
-        entry = inspect(folder, data[0], status, v2=v2, revision=revision)
+        if len(data) != 1 or len(names) != 2 + v2 or (not v2 and data[0] in V2_FILES[:2]):
+            continue
+        entry = inspect(
+            folder, data[0], previous["status"] if previous else status, v2=v2, revision=revision
+        )
         with state() as current:
-            current["submissions"][folder] = entry
+            if current["submissions"].get(folder) == previous:
+                current["submissions"][folder] = entry
     catalog = load().get("catalog", {})
     for folder, files in sorted(listing.items()):
         files.sort(key=lambda f: f["name"])
@@ -1078,7 +1088,6 @@ def watch_publications():
 
 def flags_for(submissions):
     """Pick the latest upload of each model variant and collect warnings."""
-    copies = Counter(s.get("content_sha") for s in submissions.values())
     groups = defaultdict(list)
     for folder, s in submissions.items():
         # Same user and model is not always an update: relaxed/unrelaxed and
@@ -1095,6 +1104,12 @@ def flags_for(submissions):
         max(group, key=lambda f: submissions[f]["timestamp"])
         for group in groups.values()
     }
+    copies = Counter(
+        s.get("content_sha")
+        for folder, s in submissions.items()
+        if (folder in latest and not s.get("withheld"))
+        or s.get("publication", {}).get("status") in ("open", "merged")
+    )
     flags = {}
     for folder, s in submissions.items():
         found = []
@@ -1145,16 +1160,18 @@ def launch(folder):
         s = current["submissions"][folder]
         if s["status"] in (*ACTIVE, "scored"):
             raise SystemExit(f"{folder} is already {s['status']}")
+        if not s.get("content_sha"):
+            raise ValueError("No inspected structure fingerprint. Run check after the upload is complete.")
         s.update(status="launching", launched_at=now())
         for stale in (
             "failure", "log", "progress", "reason", "problems", "runtime", "slurm",
             "job", "job_id", "commit", "scores", "scored_at", "n_loaded", "experimental",
-            "publish_error",
+            "publish_error", "unavailable_since",
         ):
             s.pop(stale, None)
     try:
         attempts = read_attempts(download(folder, s["file"], s.get("revision")))
-        if not s.get("content_sha") or attempts_digest(attempts) != s["content_sha"]:
+        if attempts_digest(attempts) != s["content_sha"]:
             raise ValueError("Submission contents differ from the inspected upload.")
         commit = os.environ.get("HF_SCORING_COMMIT") or run("git", "-C", str(REPO_ROOT), "describe", "--always", "--dirty")
         # Keep retries apart, including when a prior Slurm job's last status was stale.
@@ -1234,34 +1251,43 @@ def poll():
     submissions = load()["submissions"]
     active = {f: s for f, s in submissions.items() if s.get("job_id") and s["status"] in ACTIVE}
     with state() as current:
-        current["last_poll"] = now()
+        observed_at = now()
+        current["last_poll"] = observed_at
     if not active:
         return
     ids = ",".join(s["job_id"] for s in active.values())
     out = run(*SSYNC, "status", "--host", HOST, "--job-id", ids, "--format", "json")
     jobs = {j["job_id"]: j for j in json.loads(out[out.index("[") :])}
     for folder, s in active.items():
-        info = jobs.get(s["job_id"])
-        if info is None:
-            continue
+        info = jobs.get(s["job_id"], {"state": "UNKNOWN"})
         update = {
             "slurm": info["state"],
             "runtime": info.get("runtime") or "",
             "reason": info.get("reason") or "",
         }
-        with contextlib.suppress(RuntimeError):  # The cluster may be briefly unreachable.
-            # stdout says what a job is doing, so it ends the log, unless the job died: then stderr has why.
-            log = fetch_log(s, *(("err", "out") if info["state"] in (*SLURM_ACTIVE, "CD") else ("out", "err")))
-            lines = [line[-220:] for line in log.splitlines() if line.strip() and not LOG_NOISE.search(line)]
-            update["log"] = "\n".join(lines[-40:])
-            update["progress"] = read_progress(log)
-        if info["state"] == "R":
-            with contextlib.suppress(RuntimeError):  # Absent until the job has loaded its CIFs.
-                run("rsync", "-a", f"{HOST}:{remote_job_path(s['job'])}/{RECORDS}", str(JOBS / s["job"] / RECORDS))
-        if info["state"] in SLURM_ACTIVE:
-            update["status"] = SLURM_ACTIVE[info["state"]]
-        elif info["state"] != "UNKNOWN":
-            update.update(finished(s, info["state"]))
+        if info["state"] == "UNKNOWN":
+            since = s.get("unavailable_since") or observed_at
+            update["unavailable_since"] = since
+            if datetime.fromisoformat(observed_at) - datetime.fromisoformat(since) >= UNKNOWN_GRACE:
+                update.update(
+                    status="failed",
+                    failure="Slurm status remained unavailable. Check the original job before retrying.",
+                )
+        else:
+            update["unavailable_since"] = None
+            with contextlib.suppress(RuntimeError):  # The cluster may be briefly unreachable.
+                # Read stdout last while it's active, and stderr last after a failure.
+                log = fetch_log(s, *(("err", "out") if info["state"] in (*SLURM_ACTIVE, "CD") else ("out", "err")))
+                lines = [line[-220:] for line in log.splitlines() if line.strip() and not LOG_NOISE.search(line)]
+                update["log"] = "\n".join(lines[-40:])
+                update["progress"] = read_progress(log)
+            if info["state"] == "R":
+                with contextlib.suppress(RuntimeError):  # Absent until the job has loaded its CIFs.
+                    run("rsync", "-a", f"{HOST}:{remote_job_path(s['job'])}/{RECORDS}", str(JOBS / s["job"] / RECORDS))
+            if info["state"] in SLURM_ACTIVE:
+                update["status"] = SLURM_ACTIVE[info["state"]]
+            else:
+                update.update(finished(s, info["state"]))
         with state() as current:
             target = current["submissions"][folder]
             if target.get("job_id") == s["job_id"] and target.get("job") == s["job"]:

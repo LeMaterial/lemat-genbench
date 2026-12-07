@@ -457,6 +457,25 @@ def test_publish_refuses_flagged_submissions(scoring_workspace, monkeypatch, fie
         hf_scoring.publish("f")
 
 
+@pytest.mark.parametrize("already_published", [False, True])
+def test_identical_reupload_can_replace_an_unpublished_submission(already_published):
+    submissions = {
+        "old": scored(timestamp="2026-09-01"),
+        "new": scored(timestamp="2026-09-02"),
+        "withheld": scored(model="other", withheld="operator review"),
+    }
+    if already_published:
+        submissions["old"]["publication"] = {"status": "merged"}
+
+    latest, flags = hf_scoring.flags_for(submissions)
+
+    assert latest == {"new", "withheld"}
+    expected = ["same structures in 2 uploads"] if already_published else []
+    assert flags["new"] == expected
+    reason = hf_scoring.publish_plan(submissions["new"], None, True, {}, warnings=flags["new"])[2]
+    assert bool(reason) is already_published
+
+
 def test_inspection_and_launch_use_the_same_revision(scoring_workspace, monkeypatch):
     pinned = "a" * 40
     metadata = scoring_workspace / "metadata.json"
@@ -495,6 +514,10 @@ def test_inspection_and_launch_use_the_same_revision(scoring_workspace, monkeypa
         assert "sync" in command
 
     monkeypatch.setattr(hf_scoring, "run", run)
+    with hf_scoring.state() as current:
+        current["submissions"]["f"] = entry("t", content=None) | {"status": "failed"}
+    with pytest.raises(ValueError, match="No inspected structure fingerprint"):
+        hf_scoring.launch("f")
     hf_scoring.check_hf()
     assert hf_scoring.load()["submissions"]["f"]["revision"] == pinned
     assert hf_scoring.launch("f") == "1"
@@ -528,16 +551,30 @@ def test_unknown_slurm_status_is_retried(scoring_workspace, monkeypatch):
     with hf_scoring.state() as current:
         current["submissions"]["f"] = scored(status="running")
     slurm = {"job_id": "7", "state": "UNKNOWN"}
+    monkeypatch.setattr(hf_scoring, "now", lambda: "2026-12-07T10:00:00+00:00")
     monkeypatch.setattr(hf_scoring, "run", lambda *args: json.dumps([slurm]))
     monkeypatch.setattr(hf_scoring, "fetch_log", lambda *args: "")
 
     hf_scoring.poll()
     state = hf_scoring.load()["submissions"]["f"]
     assert state["status"] == "running" and state["slurm"] == "UNKNOWN"
+    assert state["unavailable_since"] == "2026-12-07T10:00:00+00:00"
 
-    slurm["state"] = "FAILED"
+    slurm["state"] = "PD"
     hf_scoring.poll()
-    assert hf_scoring.load()["submissions"]["f"]["status"] == "failed"
+    state = hf_scoring.load()["submissions"]["f"]
+    assert state["status"] == "pending" and state["unavailable_since"] is None
+
+    # A missing accounting record is treated like UNKNOWN.
+    monkeypatch.setattr(hf_scoring, "run", lambda *args: "[]")
+    hf_scoring.poll()
+    monkeypatch.setattr(hf_scoring, "now", lambda: "2026-12-07T10:29:00+00:00")
+    hf_scoring.poll()
+    assert hf_scoring.load()["submissions"]["f"]["status"] == "pending"
+    monkeypatch.setattr(hf_scoring, "now", lambda: "2026-12-07T10:30:00+00:00")
+    hf_scoring.poll()
+    state = hf_scoring.load()["submissions"]["f"]
+    assert state["status"] == "failed" and "Check the original job" in state["failure"]
 
 
 def test_dashboard_passes_explicit_json_paths_to_the_runner(scoring_workspace, monkeypatch):

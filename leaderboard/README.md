@@ -28,3 +28,7 @@ validation.
 The container requires `HF_SCORING_PASSWORD` in its runtime environment.
 Keep the published container port on loopback and sign in as `genbench`
 with that password.
+
+The dashboard scores the revision it inspected. Use a new submission folder
+for an update to an already inspected upload. Run `check` again after fixing
+an upload that could not be inspected.
