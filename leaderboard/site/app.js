@@ -3022,7 +3022,7 @@ const sgSvg = (g) => esc(sgText(g)).replace(/-(\d)/g, '<tspan text-decoration="o
 const CURVE_RATES = [["unique", "Unique", "var(--c4)"], ["novel", "Novel", "var(--c5)"], ["un", "Unique and novel", "var(--c3)"]];
 const GEOMETRY_LABEL = { raw: "Raw", relaxed_mean: "Relaxed, mean", orb: "ORB", mace: "MACE", uma: "UMA" };
 const PROVISIONAL =
-  "Provisional: the reference hull was built from unrelaxed structures, which biases counts at the hull itself (0 eV/atom).";
+  "Provisional: the reference hull was built from unrelaxed structures, which can affect counts at the hull itself (0 eV/atom).";
 const ATTEMPT_CLASSES = [
   ["sun", "SUN", SUN_FILL, "Scored; stable, unique and novel."],
   ["msun", "mSUN", MSUN_FILL, "Scored; metastable (above 0, at most 0.1 eV/atom), unique and novel."],
@@ -4102,7 +4102,13 @@ function route() {
 
 async function main() {
   try {
-    D = await (await fetch("data/board.json")).json();
+    const snapshot = await fetch("data/board.json");
+    if (snapshot.status === 404) {
+      app.innerHTML = '<p class="py-24 text-center text-muted">Build the local leaderboard snapshot with <code>uv run --script leaderboard/build_data.py</code>.</p>';
+      return;
+    }
+    if (!snapshot.ok) throw new Error(`HTTP ${snapshot.status}`);
+    D = await snapshot.json();
   } catch (e) {
     app.innerHTML = `<p class="py-24 text-center text-bad">Could not load the leaderboard data: ${esc(e.message)}</p>`;
     return;

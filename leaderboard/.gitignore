@@ -7,3 +7,8 @@ v2_runs/
 structure_types.json.gz
 /primitive_sites_cache.json.gz
 /materialite_samples_v1/
+/local/
+/compute.json
+/models.json
+/training_sets.json
+/primitive_sites.json.gz

@@ -83,7 +83,7 @@ pretrained-only ranking; search does not change ranks.
 - **Overview** shows SUN and mSUN, then one headline per family, grouped
   under the tab it comes from: valid, unique and novel (whole submission),
   E above hull (energy), JS distance (distribution) and space-group coverage
-  (diversity). Overview has no description line; the intro
+  (diversity). Overview has no description line. The intro
   above the filters already defines SUN + mSUN.
 - **Comparing.** Clicking a row picks it (up to five, lettered A to E in pick
   order, each with its own colour, checked pairwise for colour-vision

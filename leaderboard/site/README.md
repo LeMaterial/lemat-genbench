@@ -7,6 +7,6 @@ sdk: static
 pinned: false
 ---
 
-Private preview of the revamped LeMat-GenBench leaderboard. The page is static:
-`index.html` and `app.js` read the data snapshot in `data/board.json`, which
-`build_data.py` produces from the results repository. The score is provisional (v0.1).
+Local preview of the LeMat-GenBench leaderboard. The static page reads the
+snapshot produced by `leaderboard/build_data.py` at `data/board.json`. Serve
+the generated files on loopback with the instructions in `leaderboard/README.md`.

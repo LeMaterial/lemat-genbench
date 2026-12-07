@@ -21,7 +21,7 @@ from pathlib import Path
 # The board's own labelling, so runs and training sets match.
 from build_data import prototype
 
-OUT = Path(__file__).with_name("training_sets.json")
+OUT = Path(__file__).with_name("local") / "training_sets.json"
 SETS = ["MP-20", "Alex-MP-20"]  # the board's group names, in the order of the paths given
 
 
@@ -63,6 +63,7 @@ def main():
         for name, path in zip(SETS, sys.argv[1:]):
             out[name] = binned(list(pool.map(labels, pd.read_csv(path, usecols=["cif"]).cif, chunksize=256)))
             print(f"{name}: {out[name]['n']:,} structures")
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(out, indent=1) + "\n")
 
 

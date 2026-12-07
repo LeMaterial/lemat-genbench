@@ -5,9 +5,9 @@
 """Build site/data/board.json from the LeMat-GenBench results.
 
 Protocol v1 runs are the root CSVs of the results repo; protocol v2 runs come from
-the v2 evaluation snapshot (one summary per run). Both are private, so the static
-board ships a snapshot. The score, grades and points are computed here so the page
-only renders. Run with `uv run build_data.py` (needs read access to both repos).
+the v2 evaluation snapshot (one summary per run). With read access to those
+repositories, run `uv run --script leaderboard/build_data.py` from the repository
+root. The board renders the generated local snapshot.
 
 Public v2 runs also get site/data/structures/<id>.json.gz, the outcome of every attempt
 for the structure viewer, <id>.geo.json.gz with the atoms when the run has them, and
@@ -15,7 +15,7 @@ for the structure viewer, <id>.geo.json.gz with the atoms when the run has them,
 statistics page reads site/data/stats/<id>.json.gz and the shared stats/fields.json. The
 per-run files are gzipped (about 4x smaller) and the page inflates them. The viewer's hull plot
 reads the reference phases on each energy model's convex hull from site/data/hull/<element>.json.gz.
-Local bundles in v2_runs/<submission_id>/ (summary.json and structures.parquet) join
+Local bundles in local/v2_runs/<submission_id>/ (summary.json and structures.parquet) join
 the v2 board; one with a submission_id from the snapshot replaces that run. The snapshot
 has no atoms, so they come from materialite's geometry package (PACKAGE) when it is there.
 """
@@ -35,24 +35,25 @@ from pathlib import Path
 RESULTS_REPO = "LeMaterial/lemat-genbench-results"
 HULL_REPO = "LeMaterial/LeMat-Bulk-MLIP-Hull"  # the reference phases the evaluator builds each energy model's hull from
 HULLS = {"orb": "orb_conserv_inf", "mace": "mace_mp", "uma": "uma"}  # hull_type of each energy model, as in the run records
-# The evaluator's elemental energies (lemat_genbench/preprocess/element_chem_pot.json); formation energies use "pbe".
-ELEMENT_ENERGIES = Path(__file__).with_name("element_chem_pot.json")
+# Formation energies use the evaluator's PBE elemental references.
+ELEMENT_ENERGIES = Path(__file__).resolve().parents[1] / "src/lemat_genbench/preprocess/element_chem_pot.json"
 V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results under data/
 OUT = Path(__file__).with_name("site") / "data" / "board.json"
-MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
-TRAINING_SETS = Path(__file__).with_name("training_sets.json")  # MP-20 and Alex-MP-20 train splits, from build_training_sets.py
-PRIMITIVE_SITES = Path(__file__).with_name("primitive_sites.json.gz")  # seed cache from the preview
-PRIMITIVE_SITES_CACHE = Path(__file__).with_name("primitive_sites_cache.json.gz")
-TYPES = Path(__file__).with_name("structure_types.json.gz")  # anonymous formulas and prototypes per run_name, filled by the build, not committed
-COMPUTE = Path(__file__).with_name("compute.json")  # measured batch size and GPU memory per v2 run_name
+LOCAL = Path(__file__).with_name("local")
+MODELS = LOCAL / "models.json"
+TRAINING_SETS = LOCAL / "training_sets.json"
+PRIMITIVE_SITES = LOCAL / "primitive_sites.json.gz"
+PRIMITIVE_SITES_CACHE = LOCAL / "primitive_sites_cache.json.gz"
+TYPES = LOCAL / "structure_types.json.gz"
+COMPUTE = LOCAL / "compute.json"
 STRUCTURES = OUT.parent / "structures"
 STATS = OUT.parent / "stats"
 HULL = OUT.parent / "hull"
 # pymatgen warns about noble gases with no electronegativity whenever it writes their formulas.
 warnings.filterwarnings("ignore", "No Pauling electronegativity", UserWarning)
-BUNDLES = Path(__file__).with_name("v2_runs")
+BUNDLES = LOCAL / "v2_runs"
 # materialite's raw and relaxed atoms per snapshot run: raw/<id>.csv.gz and relaxed/<id>.relaxed_structures.parquet
-PACKAGE = Path(__file__).with_name("materialite_samples_v1")
+PACKAGE = LOCAL / "materialite_samples_v1"
 STANDARD_N = 2500  # structures per run in protocol v1
 PROTOCOLS = {"v1": 2500, "v2": 10000}
 TRAINING_GROUPS = ["MP-20", "Alex-MP-20"]  # anything else is "Other"
@@ -539,6 +540,7 @@ def structure_types(df, run_name):
             for k, (lattice, frac) in cells.items():
                 out[k] = list(pool.map(prototype, zip(lattice, frac, df.species), chunksize=256))
         cache[run_name] = out
+        TYPES.parent.mkdir(parents=True, exist_ok=True)
         TYPES.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
     return cache[run_name]
 
@@ -570,6 +572,7 @@ def primitive_sites(df, run_name):
             return None if p is None else len(p[2])
 
         cache[run_name] = [count(*x) for x in zip(df.lattice, df.frac_coords, df.species)]
+        PRIMITIVE_SITES_CACHE.parent.mkdir(parents=True, exist_ok=True)
         PRIMITIVE_SITES_CACHE.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
     out = cache[run_name]
     assert all(p is None or number(n) is None or number(n) % p == 0 for p, n in zip(out, df.n_sites)), f"{run_name}: a primitive cell does not divide its cell"
@@ -798,7 +801,7 @@ def build_v2_run(sub, models, v1_papers, fields):
     sampling = re.sub(r"^ours; ", "", sub.get("sampling_note") or "") or None
     seconds = number(sub.get("gpu_seconds_per_1000"))
     timing = {} if seconds is None else {"gpu": sub.get("timing_gpu"), "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": sub.get("timing_precision")}
-    measured_compute = json.loads(COMPUTE.read_text()).get(sub["run_name"], {})
+    measured_compute = read_optional_json(COMPUTE).get(sub["run_name"], {})
     disclosed_compute = {
         key: value
         for key in ("batch_size", "peak_vram_gb")
@@ -922,12 +925,22 @@ def columns(fields):
     return [{("def" if k == "def_" else k): v for k, v in c.items()} for c in cols]
 
 
-def board(rows, v2, snapshot, models):
+def read_optional_json(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def board(rows, v2, snapshot, models=None):
+    if models is None:
+        models = read_optional_json(MODELS)
+        models = {k: v for k, v in models.items() if not k.startswith("_")}
     runs = [run for run in (build_run(row, models) for row in rows) if run]
     v1_papers = {r["model"]: r["paper"] for r in runs if r["paper"]}
     fields = relaxed_fields(v2)
     runs += [build_v2_run(sub, models, v1_papers, fields) for sub in v2["submissions"]]
-    unknown = sorted({r["model"] for r in runs if not r["baseline"]} - set(models))
+    unknown = sorted({r["model"] for r in runs if not r["baseline"]} - set(models)) if models else []
     if unknown:
         print(f"not in {MODELS.name}: {', '.join(unknown)}")
     ids = [run["id"] for run in runs]
@@ -943,7 +956,7 @@ def board(rows, v2, snapshot, models):
         "protocols": PROTOCOLS,
         "protocol_caveats": {"v2": v2["provisional_note"]},
         "training_groups": TRAINING_GROUPS + ["Other"],
-        "training_sets": {k: v for k, v in json.loads(TRAINING_SETS.read_text()).items() if k != "_comment"},
+        "training_sets": {k: v for k, v in read_optional_json(TRAINING_SETS).items() if k != "_comment"},
         "groups": [dict(id=g, label=label, description=d) for g, label, d in GROUPS],
         "columns": cols,
         "views": [dict(id=v, label=label, description=d, columns=c, experimental=v == "points", groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
@@ -987,8 +1000,7 @@ def main():
     snapshot_download(V2_REPO, repo_type="space", allow_patterns=[f"data/{sub['path']}/structures.parquet" for sub in v2["submissions"] if "path" in sub and visibility(sub) == "public"])
     for old in [*STRUCTURES.glob("*.json*"), *STATS.glob("*.json*"), *HULL.glob("*.json*")]:
         old.unlink()
-    models = {k: v for k, v in json.loads(MODELS.read_text()).items() if not k.startswith("_")}
-    data = board(rows, v2, date.today().isoformat(), models)
+    data = board(rows, v2, date.today().isoformat())
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     STATS.mkdir(parents=True, exist_ok=True)

@@ -1,9 +1,11 @@
 # LeMat-GenBench leaderboard
 
-From the repository root, build the local preview with read access to the
-GenBench results dataset, the Materialite Space and the MLIP hull dataset.
+The checkout contains the leaderboard source. Build the preview locally with
+read access to the GenBench results dataset, the Materialite Space and the MLIP
+hull dataset. Run these commands from the repository root.
 
 ```sh
+uv sync --locked
 npm --prefix leaderboard ci
 npm --prefix leaderboard run css
 uv run --script leaderboard/build_data.py
@@ -11,10 +13,21 @@ uv run --no-sync python -m http.server 8765 --bind 127.0.0.1 --directory leaderb
 ```
 
 Open http://127.0.0.1:8765. The builder writes its snapshot, statistics,
-structures and hull files under `site/data/`. Keep that directory local while
-reviewing the preview. The builder can read additional local v2 bundles from
-`v2_runs/` and optional raw and relaxed geometry from `materialite_samples_v1/`
-beside the script. Generated snapshots and caches are gitignored.
+structures and hull files under `leaderboard/site/data/`. Keep that directory
+on the local preview. The operator's inputs and caches go in
+`leaderboard/local/`. Both directories are gitignored.
+
+| Optional input under `leaderboard/local/` | Purpose |
+| --- | --- |
+| `models.json` | Curated model metadata |
+| `compute.json` | Per-run compute measurements |
+| `training_sets.json` | Reference distributions created by `build_training_sets.py` |
+| `primitive_sites.json.gz` | Seed cache for primitive-cell counts |
+| `v2_runs/<submission_id>/` | Local summaries and per-attempt tables |
+| `materialite_samples_v1/` | Raw and relaxed geometry for the structure viewer |
+
+Contributors can run `uv run --no-sync pytest leaderboard/test_build_data.py`
+without access to private results.
 
 The scoring dashboard in `scripts/hf_scoring.py` is a separate operator tool.
 Its `check`, `score`, and `serve` commands use

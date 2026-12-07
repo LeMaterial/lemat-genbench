@@ -1,5 +1,6 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @source "./site";
+@source not "./site/data";
 
 /* Design tokens. Family colors are validated with the dataviz palette checker:
    light on #ffffff, dark on #16171d (adjacent-pair CVD separation and contrast). */
