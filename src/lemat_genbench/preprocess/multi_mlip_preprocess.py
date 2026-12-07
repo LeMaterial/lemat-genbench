@@ -320,6 +320,7 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
         try:
             # Create calculators locally to avoid pickling issues
             calculators = {}
+            mlip_results = {}
             for mlip_name in mlip_names:
                 try:
                     mlip_config = mlip_configs.get(mlip_name, {})
@@ -347,22 +348,24 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
                     logger.warning(
                         f"Failed to get calculator for {mlip_name}: {str(e)}"
                     )
-                    continue
-
-            # Storage for results from each MLIP
-            mlip_results = {}
+                    mlip_results[mlip_name] = {
+                        "error": f"{type(e).__name__}: failed to load calculator: {e}"
+                    }
 
             # Storage for scalar metrics for statistical analysis
-            scalar_metrics = {
-                "energy": [],
-                "formation_energy": [],
-                "e_above_hull": [],
-                "relaxation_energy": [],
-                "relaxation_rmse": [],
-                "relaxation_steps": [],
-                "relaxed_formation_energy": [],
-                "relaxed_e_above_hull": [],
-            }
+            scalar_metrics = {"energy": []}
+            if calculate_formation_energy:
+                scalar_metrics["formation_energy"] = []
+            if calculate_energy_above_hull:
+                scalar_metrics["e_above_hull"] = []
+            if relax_structures:
+                scalar_metrics.update(
+                    relaxation_energy=[], relaxation_rmse=[], relaxation_steps=[]
+                )
+                if calculate_formation_energy:
+                    scalar_metrics["relaxed_formation_energy"] = []
+                if calculate_energy_above_hull:
+                    scalar_metrics["relaxed_e_above_hull"] = []
 
             # Storage for vector metrics (to be averaged)
             vector_metrics = {
@@ -413,7 +416,7 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
                     logger.warning(
                         f"Error processing {structure.formula} with {mlip_name}: {str(e)}"
                     )
-                    mlip_results[mlip_name] = {"error": str(e)}
+                    mlip_results[mlip_name] = {"error": f"{type(e).__name__}: {e}"}
 
             # Store individual MLIP results
             for mlip_name, result in mlip_results.items():
@@ -562,7 +565,7 @@ def _process_single_mlip(
                     f"[{mlip_name}] Failed to relax structure {structure.formula}: {str(e)}"
                 )
                 results["relaxation_failed"] = True
-                results["relaxation_error"] = str(e)
+                results["relaxation_error"] = f"{type(e).__name__}: {e}"
 
         return results
 
@@ -659,6 +662,8 @@ def _calculate_ensemble_statistics(
                 structure.properties[f"{metric_name}_mean"] = None
                 structure.properties[f"{metric_name}_std"] = None
                 structure.properties[f"{metric_name}_n_mlips"] = 0
+        else:
+            structure.properties[f"{metric_name}_n_mlips"] = 0
 
     # Calculate averages for vector metrics
     for metric_name, arrays in vector_metrics.items():

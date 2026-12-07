@@ -152,6 +152,20 @@ def test_hull_without_relaxation(gappy_structures):
         }
 
 
+def test_empty_graph_embedding_is_missing():
+    structures = [
+        structure(graph_embedding_mace=np.array([])),
+        structure(graph_embedding_mace=np.array([0.0])),
+    ]
+    coverage = mlip_coverage(structures, ["mace"], **flags(False, True))
+    assert coverage["models"]["mace"]["graph_embedding"] == 1
+    assert coverage["models"]["mace"]["non_finite"] == {}
+    assert (
+        "[multi_mlip] mace: graph_embedding missing for 1 of 2 structures"
+        in coverage_warnings({"multi_mlip": coverage})
+    )
+
+
 @pytest.mark.parametrize("relaxed", [False, True])
 @pytest.mark.parametrize("embeddings", [False, True])
 def test_requested_quantities_only(gappy_structures, relaxed, embeddings):
@@ -243,34 +257,125 @@ def test_error_reasons_are_short_first_lines():
     assert counts["relaxation_errors"] == {"y" * 120: 1}
 
 
-@pytest.mark.parametrize(
-    "failure,reason",
-    [
-        ({"error": "model failed\ntraceback"}, "model failed\ntraceback"),
-        (RuntimeError("model failed\ntraceback"), "model failed\ntraceback"),
-        (multi_mlip_preprocess.FunctionTimedOut(), "timeout"),
-    ],
-)
-def test_mlip_errors_reach_structure_and_coverage(monkeypatch, failure, reason):
-    monkeypatch.setattr(multi_mlip_preprocess, "_get_or_create_calculator", Mock())
-    monkeypatch.setattr(
-        multi_mlip_preprocess,
-        "func_timeout",
-        Mock(side_effect=[failure, {"energy": -2.0}]),
-    )
+def test_coverage_redacts_paths_from_free_text():
+    warning = 'FileNotFoundError: "/private/model files/weights" is missing\ntraceback'
+    processed = result([], 1, [0], [warning])
+    preview = preprocessor_coverage(processed)
+    assert preview["warnings"] == ["FileNotFoundError: <path> is missing"]
+    assert preview["empty_output_reason"] == preview["warnings"][0]
+    assert processed.warnings == [warning]
+
+    structures = [
+        structure(
+            mlip_error_mace="OSError: loading /private/model files/weights\ntraceback",
+            relaxation_error_mace=r"ValueError: invalid 'C:\private files\input'",
+            relaxation_failed_mace=True,
+        )
+    ]
+    coverage = mlip_coverage(structures, ["mace"], **flags(True, False))
+    assert coverage["models"]["mace"]["model_errors"] == {"OSError: loading <path>": 1}
+    assert coverage["models"]["mace"]["relaxation_errors"] == {
+        "ValueError: invalid <path>": 1
+    }
+
+
+@pytest.fixture
+def model_calls(monkeypatch):
+    load, run = Mock(), Mock()
+    monkeypatch.setattr(multi_mlip_preprocess, "_get_or_create_calculator", load)
+    monkeypatch.setattr(multi_mlip_preprocess, "func_timeout", run)
     monkeypatch.setattr(multi_mlip_preprocess, "_clear_worker_memory", Mock())
-    original = structure()
-    processed = multi_mlip_preprocess.MultiMLIPStabilityPreprocessor.process_structure(
+    return load, run
+
+
+def process_models(original, models, *, hull=False):
+    return multi_mlip_preprocess.MultiMLIPStabilityPreprocessor.process_structure(
         original,
-        mlip_names=["mace", "uma"],
+        mlip_names=models,
         mlip_configs={},
         timeout=1,
         relax_structures=False,
         relaxation_config={},
         calculate_formation_energy=False,
-        calculate_energy_above_hull=False,
+        calculate_energy_above_hull=hull,
         extract_embeddings=False,
     )
+
+
+def test_three_timeouts_record_zero_hull_contributors(model_calls):
+    _, run = model_calls
+    run.side_effect = multi_mlip_preprocess.FunctionTimedOut()
+    models = ["orb", "mace", "uma"]
+    processed = process_models(structure(), models, hull=True)
+    assert run.call_count == 3
+    assert processed.properties["energy_n_mlips"] == 0
+    assert processed.properties["e_above_hull_n_mlips"] == 0
+    assert "e_above_hull_mean" not in processed.properties
+    assert "formation_energy_n_mlips" not in processed.properties
+    assert "relaxed_e_above_hull_n_mlips" not in processed.properties
+
+    coverage = mlip_coverage(
+        [processed, structure()],
+        models,
+        formation_energy=False,
+        e_above_hull=True,
+        relaxed=False,
+        embeddings=False,
+    )
+    assert coverage["e_above_hull_n_mlips"] == {
+        "0": 1,
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "None": 1,
+    }
+    for model in models:
+        assert coverage["models"][model]["model_errors"] == {"timeout": 1}
+    messages = coverage_warnings({"multi_mlip": coverage})
+    assert (
+        "[multi_mlip] e_above_hull from fewer than 3 models for 1 of 2 structures (0: 1)"
+        in messages
+    )
+    assert (
+        "[multi_mlip] e_above_hull contributor count unknown for 1 of 2 structures"
+        in messages
+    )
+
+
+def test_calculator_load_failure_reaches_coverage(model_calls):
+    load, run = model_calls
+    load.side_effect = [OSError("cannot open /private/model/weights"), Mock()]
+    run.return_value = {"energy": -2.0}
+    processed = process_models(structure(), ["mace", "uma"])
+    run.assert_called_once()
+    assert processed.properties["energy_n_mlips"] == 1
+    counts = mlip_coverage([processed], ["mace", "uma"], **flags(False, False))[
+        "models"
+    ]
+    assert counts["mace"]["model_errors"] == {
+        "OSError: failed to load calculator: cannot open <path>": 1
+    }
+    assert counts["mace"]["energy"] == 0
+    assert counts["uma"]["energy"] == 1
+    assert counts["uma"]["model_errors"] == {}
+
+
+@pytest.mark.parametrize(
+    "failure,reason",
+    [
+        ({"error": "model failed\ntraceback"}, "model failed\ntraceback"),
+        (
+            RuntimeError("model failed\ntraceback"),
+            "RuntimeError: model failed\ntraceback",
+        ),
+        (multi_mlip_preprocess.FunctionTimedOut(), "timeout"),
+    ],
+)
+def test_mlip_errors_reach_structure_and_coverage(model_calls, failure, reason):
+    _, run = model_calls
+    run.side_effect = [failure, {"energy": -2.0}]
+    original = structure()
+    processed = process_models(original, ["mace", "uma"])
     assert original.properties["mlip_error_mace"] == reason
     assert processed.properties["mlip_error_mace"] == reason
     assert processed.properties["energy_uma"] == -2.0
@@ -323,7 +428,7 @@ def test_coverage_warnings_one_per_gap(gappy_structures):
         ),
     }
     messages = coverage_warnings(coverage)
-    assert len(messages) == len(set(messages)) == 15
+    assert len(messages) == len(set(messages)) == 16
     assert set(messages) == {
         "[validity] 2 of 6 structures raised during the validity check",
         "[distribution] 3 of 7 structures dropped",
@@ -340,6 +445,7 @@ def test_coverage_warnings_one_per_gap(gappy_structures):
         "[multi_mlip] uma: relaxation failed for 3 of 4 structures "
         "(CUDA out of memory: 2, solver failure: 1)",
         "[multi_mlip] uma: graph_embedding non-finite for 1 of 4 structures",
+        "[multi_mlip] e_above_hull contributor count unknown for 1 of 4 structures",
         "[multi_mlip] e_above_hull from fewer than 2 models for 1 of 4 structures "
         "(1: 1)",
     }

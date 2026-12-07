@@ -1,16 +1,21 @@
 """Report preprocessing losses without changing structures or metric inputs."""
 
+import re
 from collections import Counter
 
 import numpy as np
 
 from lemat_genbench.preprocess.base import PreprocessorResult
 
+_PATH_START = r"(?:/|[A-Za-z]:[\\/]|\\\\)"
+_ABSOLUTE_PATH = re.compile(rf"""(["']){_PATH_START}.*?\1|(?<![\w.]){_PATH_START}.*""")
+
 
 def preprocessor_coverage(result: PreprocessorResult) -> dict:
     """Summarize a preprocessor's output before any validity filtering.
 
-    ``n_warnings`` is the total; ``warnings`` contains the first 20 in order.
+    ``n_warnings`` is the total. ``warnings`` previews the first 20 in order
+    with the same length limit and path redaction as model error reasons.
     ``failed_indices`` is the complete list of failed input indices.
     """
     coverage = {
@@ -18,18 +23,27 @@ def preprocessor_coverage(result: PreprocessorResult) -> dict:
         "n_output": len(result.processed_structures),
         "failed_indices": list(result.failed_indices),
         "n_warnings": len(result.warnings),
-        "warnings": list(result.warnings[:20]),
+        "warnings": [_error_reason(warning) for warning in result.warnings[:20]],
     }
     if result.n_input_structures > 0 and not result.processed_structures:
         coverage["empty_output_reason"] = (
-            result.warnings[0] if result.warnings else "no warning provided"
+            coverage["warnings"][0] if coverage["warnings"] else "no warning provided"
         )
     return coverage
 
 
 def _error_reason(value) -> str:
     lines = str(value).splitlines()
-    return lines[0][:120] if lines else ""
+    # An unquoted path can contain spaces, so redact through the end of the line.
+    return _ABSOLUTE_PATH.sub("<path>", lines[0])[:120] if lines else ""
+
+
+def _empty_embedding(value) -> bool:
+    # Fréchet treats a vector of length zero as missing.
+    try:
+        return len(value) == 0
+    except TypeError:
+        return False
 
 
 def _non_finite(value) -> bool:
@@ -53,9 +67,8 @@ def mlip_coverage(
     """Count present values, failures and non-finite values from properties only.
 
     The flags match the Multi-MLIP preprocessor settings and select the expected
-    quantities. Failure flags count true values. Numeric and embedding quantities
-    count every non-None value, including non-finite values, which are also
-    reported separately.
+    quantities. Failure flags count true values. Empty embeddings are missing.
+    Non-finite values count as present and are also reported separately.
     """
     quantities = ["energy"]
     if formation_energy:
@@ -82,10 +95,13 @@ def mlip_coverage(
             properties = structure.properties
             for quantity in quantities:
                 value = properties.get(f"{quantity}_{model}")
-                if value is not None:
-                    counts[quantity] += 1
-                    if _non_finite(value):
-                        non_finite[quantity] += 1
+                if value is None or (
+                    quantity == "graph_embedding" and _empty_embedding(value)
+                ):
+                    continue
+                counts[quantity] += 1
+                if _non_finite(value):
+                    non_finite[quantity] += 1
             error = properties.get(f"mlip_error_{model}")
             if error is not None:
                 model_errors[_error_reason(error)] += 1
@@ -173,6 +189,12 @@ def coverage_warnings(coverage: dict) -> list[str]:
                 )
 
     histogram = mlip.get("e_above_hull_n_mlips", {})
+    unknown = histogram.get("None", 0)
+    if unknown:
+        warnings.append(
+            f"[multi_mlip] e_above_hull contributor count unknown for "
+            f"{unknown} of {n_structures} structures"
+        )
     incomplete = {
         str(n): histogram[str(n)]
         for n in range(len(models))
