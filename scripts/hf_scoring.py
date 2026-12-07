@@ -134,7 +134,7 @@ HOST = os.environ.get("HF_SCORING_HOST", "")
 PARTITION = os.environ.get("HF_SCORING_PARTITION", "")
 REMOTE_HOME = os.environ.get("HF_SCORING_WORK_DIR", "").rstrip("/")
 REMOTE_CODE = f"{REMOTE_HOME}/{REPO_ROOT.name}"
-JOBS_NAME = "hf-scoring-jobs"  # ssync copies it to REMOTE_HOME under this name.
+JOBS_NAME = "hf-scoring-jobs"
 SSYNC = ["ssync"]
 if ssync_project := os.environ.get("HF_SCORING_SSYNC_PROJECT"):
     SSYNC = ["uv", "run", "--no-sync", "--project", ssync_project, "ssync"]
@@ -194,7 +194,7 @@ OUTPUT_FILES = ("scores.json", "result.json")
 RECORDS = "structures.jsonl.gz"
 PASSING = ("waiting", "valid", "relaxed")  # Stages a structure holds only while its run is going.
 METASTABLE = 0.1  # eV/atom above the hull, as in the benchmark config
-JOB_ROUTE = re.compile(r"/job/(job-[0-9a-f]{12})/(out|err|script|scores\.json|result\.json)")
+JOB_ROUTE = re.compile(r"/job/(job-[0-9a-f]{12}(?:-[0-9a-f]{8})?)/(out|err|script|scores\.json|result\.json)")
 CIF_ROUTE = re.compile(r"/cif/(r[0-9a-f]{10})/(\d{1,6})")
 NUMBER = r"[-+.\d]+(?:[eE][-+]?\d+)?"  # Uncertainties such as 3.0(1) are left off.
 ATOMS_ROUTE = re.compile(r"/atoms/(r[0-9a-f]{10})/(\d{1,6})")
@@ -405,27 +405,42 @@ def read_cifs(path):
         return [archive.read(m) for m in sorted(members, key=lambda m: m.filename)]
 
 
-def download(folder, name):
+def download(folder, name, revision=None):
     from huggingface_hub import hf_hub_download
 
     filename = f"submissions/{folder}/{name}"
-    return hf_hub_download(REPO, filename, repo_type="dataset")
+    return hf_hub_download(REPO, filename, repo_type="dataset", revision=revision)
 
 
-def inspect(folder, name, status, v2=False):
-    meta = json.loads(Path(download(folder, "metadata.json")).read_text())
+def attempts_digest(attempts):
+    digests = sorted(hashlib.sha256(attempt).hexdigest() for attempt in attempts)
+    return hashlib.sha256("".join(digests).encode()).hexdigest()
+
+
+def visible_metadata(raw):
+    return {
+        key: EMAIL.sub("[email removed]", str(raw[key]))[:600]
+        for key in META_LABELS
+        if raw.get(key)
+    }
+
+
+def inspect(folder, name, status, v2=False, *, revision=None):
+    meta = json.loads(Path(download(folder, "metadata.json", revision)).read_text())
     # Only these fields are kept: the metadata also holds submitters' emails.
     entry = {
         "user": str(meta.get("username", "")),
         "timestamp": str(meta.get("timestamp", "")),
         "file": name,
         "status": status,
+        "revision": revision,
+        "meta": visible_metadata(meta),
     }
     if v2:
         import yaml
 
         try:
-            manifest = yaml.safe_load(Path(download(folder, "manifest.yaml")).read_text())
+            manifest = yaml.safe_load(Path(download(folder, "manifest.yaml", revision)).read_text())
             problems = manifest_problems(manifest)
         except (yaml.YAMLError, OSError, ValueError) as exc:
             manifest, problems = {}, [f"manifest.yaml is not readable: {exc}"]
@@ -455,13 +470,12 @@ def inspect(folder, name, status, v2=False):
             expected=EXPECTED_CIFS,
         )
     try:
-        cifs = read_attempts(download(folder, name))
+        cifs = read_attempts(download(folder, name, revision))
     except (zipfile.BadZipFile, ValueError, OSError) as exc:
         entry["error"] = f"not scorable as {'a structures file' if v2 else 'a CIF zip'}: {exc}"
         return entry
     entry["n_cifs"] = len(cifs)
-    digests = sorted(hashlib.sha256(cif).hexdigest() for cif in cifs)
-    entry["content_sha"] = hashlib.sha256("".join(digests).encode()).hexdigest()
+    entry["content_sha"] = attempts_digest(cifs)
     return entry
 
 
@@ -639,23 +653,19 @@ def survey(cifs):
     }
 
 
-def describe(folder, files):
+def describe(folder, files, revision=None):
     """What the HF folder page shows. Only listed metadata is kept: the rest holds emails."""
-    entry = {"files": files, "meta": {}}
+    entry = {"files": files, "meta": {}, "revision": revision}
     if any(f["name"] == "metadata.json" for f in files):
         try:
-            raw = json.loads(Path(download(folder, "metadata.json")).read_text())
-            entry["meta"] = {
-                key: EMAIL.sub("[email removed]", str(raw[key]))[:600]
-                for key in META_LABELS
-                if raw.get(key)
-            }
+            raw = json.loads(Path(download(folder, "metadata.json", revision)).read_text())
+            entry["meta"] = visible_metadata(raw)
         except (OSError, ValueError, AttributeError):
             entry["meta_error"] = True
     data = [f for f in files if f["name"] not in SIDE_FILES]
     if len(data) == 1 and data[0]["size"] <= MAX_BYTES:
         with contextlib.suppress(zipfile.BadZipFile, ValueError, OSError):
-            attempts = read_attempts(download(folder, data[0]["name"]))
+            attempts = read_attempts(download(folder, data[0]["name"], revision))
             entry["structures"] = survey([attempt_cif(attempt) for attempt in attempts])
     return entry
 
@@ -667,7 +677,7 @@ def stored_cif(row, index):
     if folder is None or "structures" not in catalog[folder]:
         return None
     name = next(f["name"] for f in catalog[folder]["files"] if f["name"] not in SIDE_FILES)
-    attempts = read_attempts(download(folder, name))
+    attempts = read_attempts(download(folder, name, catalog[folder].get("revision")))
     index = int(index)
     return attempt_cif(attempts[index]) if index < len(attempts) else None
 
@@ -862,14 +872,20 @@ def records_json(row, index):
 def check_hf():
     from huggingface_hub import HfApi
 
-    tree = HfApi().list_repo_tree(
-        REPO, "submissions", repo_type="dataset", recursive=True
+    api = HfApi()
+    revision = api.repo_info(REPO, repo_type="dataset").sha
+    tree = api.list_repo_tree(
+        REPO, "submissions", repo_type="dataset", recursive=True, revision=revision
     )
     listing = defaultdict(list)
     for item in tree:
         parts = PurePosixPath(item.path).parts
         if len(parts) >= 3 and getattr(item, "size", None) is not None:
-            listing[parts[1]].append({"name": "/".join(parts[2:]), "size": item.size})
+            listing[parts[1]].append({
+                "name": "/".join(parts[2:]),
+                "size": item.size,
+                "oid": getattr(item, "blob_id", None),
+            })
     known = set(load()["submissions"])
     status = "new" if known else "known"  # The first import is the backlog.
     for folder, files in sorted(listing.items()):
@@ -879,14 +895,14 @@ def check_hf():
         # A folder without metadata, or a CSV without its manifest, may still be uploading; retry at the next check.
         if folder in known or len(data) != 1 or len(names) != 2 + v2 or (not v2 and data[0] in V2_FILES[:2]):
             continue
-        entry = inspect(folder, data[0], status, v2=v2)
+        entry = inspect(folder, data[0], status, v2=v2, revision=revision)
         with state() as current:
             current["submissions"][folder] = entry
     catalog = load().get("catalog", {})
     for folder, files in sorted(listing.items()):
         files.sort(key=lambda f: f["name"])
         if catalog.get(folder, {}).get("files") != files:
-            entry = describe(folder, files)
+            entry = describe(folder, files, revision)
             with state() as current:
                 current.setdefault("catalog", {})[folder] = entry
     board = fetch_leaderboard()
@@ -960,7 +976,7 @@ def leaderboard_rows(submissions, board, latest):
     return found
 
 
-def publish_plan(s, board_row, is_latest, meta):
+def publish_plan(s, board_row, is_latest, meta, *, warnings=()):
     """What publishing this run would send, as (file name, row, why it cannot go)."""
 
     def no(reason):
@@ -974,6 +990,8 @@ def publish_plan(s, board_row, is_latest, meta):
         return no("v2 results are not published to the v1 leaderboard.")
     if s["status"] != "scored":
         return no("Only a run that finished without problems can go on the leaderboard.")
+    if warnings:
+        return no("Resolve submission warnings first: " + "; ".join(warnings))
     if not is_latest:
         return no("A newer upload of this model has replaced this one.")
     if board_row:
@@ -1005,10 +1023,12 @@ def publish(folder):
         current = load()
         submissions = current["submissions"]
         s = submissions[folder]
-        latest, _ = flags_for(submissions)
+        latest, flags = flags_for(submissions)
         board = leaderboard_rows(submissions, current.get("leaderboard", []), latest)
-        meta = current.get("catalog", {}).get(folder, {}).get("meta", {})
-        name, row, reason = publish_plan(s, board.get(folder), folder in latest, meta)
+        meta = s.get("meta", current.get("catalog", {}).get(folder, {}).get("meta", {}))
+        name, row, reason = publish_plan(
+            s, board.get(folder), folder in latest, meta, warnings=flags[folder]
+        )
         if reason:
             raise ValueError(reason)
         body = io.StringIO()
@@ -1113,26 +1133,40 @@ def pending_auto_launches(submissions):
     return chosen
 
 
+def remote_job_path(job):
+    # Older jobs synced the whole jobs directory, so their outputs are one level deeper.
+    if re.fullmatch(r"job-[0-9a-f]{12}-[0-9a-f]{8}", job):
+        return f"{REMOTE_HOME}/{job}"
+    return f"{REMOTE_HOME}/{JOBS_NAME}/{job}"
+
+
 def launch(folder):
     with state() as current:
         s = current["submissions"][folder]
         if s["status"] in (*ACTIVE, "scored"):
             raise SystemExit(f"{folder} is already {s['status']}")
         s.update(status="launching", launched_at=now())
-        for stale in ("failure", "log", "progress", "reason", "problems", "runtime"):
+        for stale in (
+            "failure", "log", "progress", "reason", "problems", "runtime", "slurm",
+            "job", "job_id", "commit", "scores", "scored_at", "n_loaded", "experimental",
+            "publish_error",
+        ):
             s.pop(stale, None)
     try:
-        # The folder name comes from the submitter, so paths use its hash.
-        job = "job-" + hashlib.sha256(folder.encode()).hexdigest()[:12]
+        attempts = read_attempts(download(folder, s["file"], s.get("revision")))
+        if not s.get("content_sha") or attempts_digest(attempts) != s["content_sha"]:
+            raise ValueError("Submission contents differ from the inspected upload.")
+        commit = os.environ.get("HF_SCORING_COMMIT") or run("git", "-C", str(REPO_ROOT), "describe", "--always", "--dirty")
+        # Keep retries apart, including when a prior Slurm job's last status was stale.
+        job = f"job-{hashlib.sha256(folder.encode()).hexdigest()[:12]}-{secrets.token_hex(4)}"
         job_dir = JOBS / job
-        shutil.rmtree(job_dir, ignore_errors=True)
         (job_dir / "cifs").mkdir(parents=True)
         # CSV attempts are Structure.as_dict() JSON; an empty attempt stays an empty file.
         suffix = ".json" if s["file"].endswith((".csv", ".csv.gz")) else ".cif"
-        for index, attempt in enumerate(read_attempts(download(folder, s["file"]))):
+        for index, attempt in enumerate(attempts):
             (job_dir / "cifs" / f"{index:05d}{suffix}").write_bytes(attempt)
         script = job_dir / f"{job}.sh"
-        remote = f"{REMOTE_HOME}/{JOBS_NAME}/{job}"
+        remote = remote_job_path(job)
         script.write_text(
             JOB_SCRIPT.format(job=job, remote=remote, code=REMOTE_CODE, partition=PARTITION)
         )
@@ -1141,14 +1175,13 @@ def launch(folder):
             *SSYNC,
             "launch",
             str(script),
-            str(JOBS),
+            str(job_dir),
             "--host",
             HOST,
             "--no-gitignore",
             "--no-defaults",
         )
         job_id = re.search(r"launched successfully with ID: (\d+)", out).group(1)
-        commit = os.environ.get("HF_SCORING_COMMIT") or run("git", "-C", str(REPO_ROOT), "describe", "--always", "--dirty")  # The image has no .git.
     except Exception as exc:
         with state() as current:
             current["submissions"][folder].update(status="failed", failure=str(exc))
@@ -1163,7 +1196,7 @@ def launch(folder):
 def fetch_log(s, *streams):
     """Cluster log files with each progress bar reduced to its last draw."""
     # Read the files directly: ssync output does not find these jobs' logs.
-    base = f"{REMOTE_HOME}/{JOBS_NAME}/{s['job']}/slurm-{s['job_id']}"
+    base = f"{remote_job_path(s['job'])}/slurm-{s['job_id']}"
     files = " ".join(f"{base}.{stream}" for stream in streams)
     return run("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", HOST, f"cat {files} | sed 's/.*\\r//'")
 
@@ -1224,20 +1257,22 @@ def poll():
             update["progress"] = read_progress(log)
         if info["state"] == "R":
             with contextlib.suppress(RuntimeError):  # Absent until the job has loaded its CIFs.
-                run("rsync", "-a", f"{HOST}:{REMOTE_HOME}/{JOBS_NAME}/{s['job']}/{RECORDS}", str(JOBS / s["job"] / RECORDS))
+                run("rsync", "-a", f"{HOST}:{remote_job_path(s['job'])}/{RECORDS}", str(JOBS / s["job"] / RECORDS))
         if info["state"] in SLURM_ACTIVE:
             update["status"] = SLURM_ACTIVE[info["state"]]
-        else:
+        elif info["state"] != "UNKNOWN":
             update.update(finished(s, info["state"]))
         with state() as current:
-            current["submissions"][folder].update(update)
+            target = current["submissions"][folder]
+            if target.get("job_id") == s["job_id"] and target.get("job") == s["job"]:
+                target.update(update)
 
 
 def finished(s, slurm_state):
     if slurm_state != "CD":
         return {"status": "failed", "failure": f"Slurm state {slurm_state}"}
     local = JOBS / s["job"]
-    remote = f"{HOST}:{REMOTE_HOME}/{JOBS_NAME}/{s['job']}"
+    remote = f"{HOST}:{remote_job_path(s['job'])}"
     try:
         for name in ("scores.json", "result.json"):
             run("rsync", "-a", f"{remote}/{name}", str(local / name))
@@ -1284,9 +1319,15 @@ def run_job(job_dir):
 
     job_dir = Path(job_dir)
     name = f"{job_dir.name}-{os.environ['SLURM_JOB_ID']}"
-    n_cifs = sum(p.suffix in (".cif", ".json") for p in (job_dir / "cifs").iterdir())
+    attempts = sorted(
+        p for p in (job_dir / "cifs").iterdir()
+        if p.is_file() and p.suffix in (".cif", ".json")
+    )
+    n_cifs = len(attempts)
+    input_list = job_dir / "attempts.txt"
+    input_list.write_text("".join(f"{p.resolve()}\n" for p in attempts))
     command = [sys.executable, "-u", "scripts/run_benchmarks.py"]
-    command += ["--cifs", str(job_dir / "cifs"), "--config", CONFIG, "--name", name]
+    command += ["--cifs", str(input_list), "--config", CONFIG, "--name", name]
     command += ["--live-records", str(job_dir / RECORDS)]
     (job_dir / RECORDS).unlink(missing_ok=True)  # A rerun must not show the previous run's.
     subprocess.run(command, check=True)
@@ -2043,7 +2084,7 @@ def leaderboard_block(folder, s, board_row, name, row, reason):
     if published:
         origin = "this run" if source == run else "an earlier run of this upload"
         text = f"Its leaderboard row came from {origin}."
-        rows = [("Run", source), ("Job directory", f"{HOST}:{REMOTE_HOME}/{JOBS_NAME}/{source.rsplit('-', 1)[0]}")]
+        rows = [("Run", source), ("Job directory", f"{HOST}:{remote_job_path(source.rsplit('-', 1)[0])}")]
         if publication.get("commit"):
             rows.append(("Code", publication["commit"]))
         rows.append(("CSV", f"{RESULTS_REPO}/{board_row['file']}"))
@@ -2095,7 +2136,7 @@ def detail_panel(folder, s, status, metrics, board_row, leaderboard):
     output, commands = [], []
     if s.get("job_id"):
         job, job_id = s["job"], s["job_id"]
-        remote = f"{REMOTE_HOME}/{JOBS_NAME}/{job}"
+        remote = remote_job_path(job)
         name = f"{job}-{job_id}"
         output = [
             ("Job directory", f"{HOST}:{remote}"),
@@ -2390,6 +2431,9 @@ def page():
         training = esc(", ".join(s["training"])) or "no training set"
         cifs = f'{fmt(s.get("n_cifs"))} CIFs' if s.get("n_cifs") else esc(s.get("file", ""))
         tags = ("pending" if status == "launching" else status) + (" flagged" if flags[folder] else "")
+        meta = s.get("meta", current.get("catalog", {}).get(folder, {}).get("meta", {}))
+        plan = publish_plan(s, board_row, folder in latest, meta, warnings=flags[folder])
+        publication = leaderboard_block(folder, s, board_row, *plan)
         rows.append(
             f'<tr id="{rid}" data-order="{position}" data-tags="{tags}" data-toggle="{rid}" class="group cursor-pointer scroll-mt-4 border-t border-white/10 align-top hover:bg-white/[.04]">'
             f'<td class="sticky left-0 z-10 min-w-[270px] max-w-[340px] bg-card px-3 py-2.5 group-hover:bg-raise"><div class="flex items-start gap-1.5">'
@@ -2398,7 +2442,7 @@ def page():
             f'<div class="mt-0.5 text-xs leading-5 text-faint">{esc(s["user"])} · {training} · {relaxed}<br>{esc(s["timestamp"][:10])} · {cifs}</div>{warnings}</div></div></td>'
             f'<td class="px-3 py-2.5">{pill(status)}{note_html}</td>'
             f'<td class="px-3 py-2.5">{profile(metrics, total)}</td>{cells}</tr>'
-            f'<tr data-detail="{rid}" hidden class="bg-black/25"><td colspan="{3 + len(COLUMNS)}">{detail_panel(folder, s, status, metrics, board_row, leaderboard_block(folder, s, board_row, *publish_plan(s, board_row, folder in latest, current.get("catalog", {}).get(folder, {}).get("meta", {}))))}</td></tr>'
+            f'<tr data-detail="{rid}" hidden class="bg-black/25"><td colspan="{3 + len(COLUMNS)}">{detail_panel(folder, s, status, metrics, board_row, publication)}</td></tr>'
         )
 
     glossary = "".join(
@@ -2617,6 +2661,19 @@ def structures_page(row):
 
 
 class Page(BaseHTTPRequestHandler):
+    def authenticated(self):
+        password = os.environ.get("HF_SCORING_PASSWORD")
+        if not password:
+            return True
+        expected = b"Basic " + base64.b64encode(f"genbench:{password}".encode())
+        if secrets.compare_digest(self.headers.get("Authorization", "").encode(), expected):
+            return True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="GenBench scoring", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
     def reply(self, text, kind="text/plain", status=200):
         body = text.encode()
         self.send_response(status)
@@ -2627,6 +2684,8 @@ class Page(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if not self.authenticated():
+            return
         # Checking Host keeps a malicious website from reading this page via DNS rebinding.
         # Only the name counts: a tunnel can map this server to any local port.
         host = self.headers.get("Host", "")
@@ -2652,6 +2711,8 @@ class Page(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
+        if not self.authenticated():
+            return
         length = min(int(self.headers.get("Content-Length") or 0), 4096)
         token = parse_qs(self.rfile.read(length).decode(errors="replace")).get("token", [""])[0]
         route = PUBLISH_ROUTE.fullmatch(self.path)
@@ -2716,9 +2777,12 @@ def main():
         for folder in args:
             print(folder, "->", launch(folder))
     elif command == "serve":
+        bind = os.environ.get("HF_SCORING_BIND", "127.0.0.1")
+        if bind not in {"127.0.0.1", "localhost"} and not os.environ.get("HF_SCORING_PASSWORD"):
+            raise SystemExit("Set HF_SCORING_PASSWORD before binding outside loopback.")
         threading.Thread(target=background, daemon=True).start()
         print(f"http://127.0.0.1:{PORT}", flush=True)
-        ThreadingHTTPServer((os.environ.get("HF_SCORING_BIND", "127.0.0.1"), PORT), Page).serve_forever()
+        ThreadingHTTPServer((bind, PORT), Page).serve_forever()
     else:
         raise SystemExit(__doc__)
 

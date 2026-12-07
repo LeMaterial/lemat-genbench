@@ -100,7 +100,7 @@ VALUES = {
     "fid": ("FrechetDistance", "Fréchet distance", "", -1, "distribution", 2, "Fréchet distance between energy-model embeddings of the set and of the reference."),
     "element": ("element_diversity", "Elements", "", 1, "diversity", 3, "Element coverage: distinct elements used, out of 118 (the full periodic table)."),
     "space_group": ("space_group_diversity", "Space groups", "", 1, "diversity", 3, "Space-group coverage: distinct space groups at a 0.1 Å tolerance, out of 230 (all crystallographic space groups). Relaxed scores take the mean over the three energy models' relaxed structures."),
-    "site": ("site_diversity", "Site number diversity", "", 1, "diversity", 1, "Vendi score of primitive-cell site counts: the effective number of distinct cell sizes."),
+    "site": ("site_diversity", "Site number diversity", "", 1, "diversity", 1, "Vendi score of sites per cell: the effective number of distinct cell sizes. The board displays the reported score. The current scorer uses primitive cells, and historical scores may use the input cells."),
     "size": ("physical_size_diversity", "Physical size", "", 1, "diversity", 3, "Mean normalised entropy of density, lattice parameters and packing fraction."),
     "hhi_production": ("hhi_production_mean", "HHI production", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries producing the elements, mean over the set."),
     "hhi_reserve": ("hhi_reserve_mean", "HHI reserves", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries holding the reserves, mean over the set."),
@@ -798,7 +798,17 @@ def build_v2_run(sub, models, v1_papers, fields):
     sampling = re.sub(r"^ours; ", "", sub.get("sampling_note") or "") or None
     seconds = number(sub.get("gpu_seconds_per_1000"))
     timing = {} if seconds is None else {"gpu": sub.get("timing_gpu"), "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": sub.get("timing_precision")}
-    extra = json.loads(COMPUTE.read_text()).get(sub["run_name"], {}) | {k: number(sub[k]) for k in ("batch_size", "peak_vram_gb") if number(sub.get(k)) is not None}  # the run's own values win over the measured ones
+    measured_compute = json.loads(COMPUTE.read_text()).get(sub["run_name"], {})
+    disclosed_compute = {
+        key: value
+        for key in ("batch_size", "peak_vram_gb")
+        if (value := number(sub.get(key))) is not None
+    }
+    extra = measured_compute | disclosed_compute
+    if "peak_vram_gb" in disclosed_compute:
+        extra.pop("peak_vram_lower_bound", None)
+        if sub.get("peak_vram_lower_bound") is True:
+            extra["peak_vram_lower_bound"] = True
     cost = {"gpu_hours": None if seconds is None else round(seconds / 360, 4), "batch": extra.get("batch_size"), "peak_vram": extra.get("peak_vram_gb")}
     cost["gb_hours"] = None if None in (cost["gpu_hours"], cost["peak_vram"]) else round(cost["gpu_hours"] * cost["peak_vram"], 4)
     for m in modes.values():  # compute does not change with relaxation

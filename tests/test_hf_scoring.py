@@ -1,3 +1,4 @@
+import base64
 import csv
 import gzip
 import http.client
@@ -247,7 +248,7 @@ def test_folder_details_never_carry_emails(tmp_path, monkeypatch):
             }
         )
     )
-    monkeypatch.setattr(hf_scoring, "download", lambda folder, name: meta)
+    monkeypatch.setattr(hf_scoring, "download", lambda folder, name, revision=None: meta)
     described = hf_scoring.describe("f", [{"name": "metadata.json", "size": 1}])
     assert described["meta"] == {
         "problem_type": "unconditional",
@@ -267,7 +268,7 @@ def test_cif_text_serves_only_listed_uploads(tmp_path, monkeypatch):
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("a.cif", "body")
     monkeypatch.setattr(hf_scoring, "STATE_FILE", tmp_path / "state.json")
-    monkeypatch.setattr(hf_scoring, "download", lambda folder, name: archive)
+    monkeypatch.setattr(hf_scoring, "download", lambda folder, name, revision=None: archive)
     (tmp_path / "state.json").write_text(
         hf_scoring.json.dumps(
             {
@@ -427,6 +428,136 @@ def scored(**extra):
     return {**entry("2026-09-27T11:17:41"), "status": "scored", "job": "job-abc", "job_id": "7", "scored_at": "2026-11-09T18:50:00+00:00", "scores": scores, **extra}
 
 
+@pytest.fixture
+def scoring_workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(hf_scoring, "ROOT", tmp_path)
+    monkeypatch.setattr(hf_scoring, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(hf_scoring, "JOBS", tmp_path / "hf-scoring-jobs")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("fields", "duplicate", "warning"),
+    [
+        ({"n_cifs": 120}, False, "120 CIFs, expected 2500"),
+        ({"n_loaded": 30}, False, "only 30 of 2500 CIFs loaded"),
+        ({}, True, "same structures in 2 uploads"),
+    ],
+)
+def test_publish_refuses_flagged_submissions(scoring_workspace, monkeypatch, fields, duplicate, warning):
+    def unexpected_hub():
+        pytest.fail("A flagged submission must not reach the Hub")
+
+    monkeypatch.setattr("huggingface_hub.HfApi", unexpected_hub)
+    with hf_scoring.state() as current:
+        current["submissions"]["f"] = scored(**fields)
+        if duplicate:
+            current["submissions"]["other"] = scored(model="other")
+    with pytest.raises(ValueError, match=warning):
+        hf_scoring.publish("f")
+
+
+def test_inspection_and_launch_use_the_same_revision(scoring_workspace, monkeypatch):
+    pinned = "a" * 40
+    metadata = scoring_workspace / "metadata.json"
+    metadata.write_text(json.dumps({"username": "u", "model_name": "M", "timestamp": "t"}))
+    archive = scoring_workspace / "input.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("a.cif", "fake structure")
+    downloads = []
+
+    def download(folder, name, revision=None):
+        downloads.append((folder, name, revision))
+        return scoring_workspace / name
+
+    class Hub:
+        def repo_info(self, repo, *, repo_type):
+            return SimpleNamespace(sha=pinned)
+
+        def list_repo_tree(self, repo, folder, *, repo_type, recursive, revision):
+            assert revision == pinned
+            return [
+                SimpleNamespace(path=f"submissions/f/{name}", size=100, blob_id=name)
+                for name in ("metadata.json", "input.zip")
+            ]
+
+    monkeypatch.setattr("huggingface_hub.HfApi", Hub)
+    monkeypatch.setattr(hf_scoring, "download", download)
+    monkeypatch.setattr(hf_scoring, "fetch_leaderboard", lambda: [])
+    monkeypatch.setattr(hf_scoring, "AUTO_LAUNCH", False)
+    monkeypatch.setenv("HF_SCORING_COMMIT", "fixture-code")
+    launched = []
+
+    def run(*command):
+        if "launch" in command:
+            launched.append(command)
+            return f"Job launched successfully with ID: {len(launched)}"
+        assert "sync" in command
+
+    monkeypatch.setattr(hf_scoring, "run", run)
+    hf_scoring.check_hf()
+    assert hf_scoring.load()["submissions"]["f"]["revision"] == pinned
+    assert hf_scoring.launch("f") == "1"
+    old = hf_scoring.load()["submissions"]["f"]
+    with hf_scoring.state() as current:
+        current["submissions"]["f"].update(
+            status="review", scores={"old": True}, n_loaded=1, scored_at="old",
+        )
+    assert hf_scoring.launch("f") == "2"
+    retry = hf_scoring.load()["submissions"]["f"]
+    assert old["job"] != retry["job"] and retry["job_id"] == "2"
+    assert hf_scoring.JOB_ROUTE.fullmatch(f"/job/{retry['job']}/scores.json")
+    assert Path(launched[1][launched[1].index("launch") + 2]) == hf_scoring.JOBS / retry["job"]
+    assert hf_scoring.remote_job_path(retry["job"]) == f"{hf_scoring.REMOTE_HOME}/{retry['job']}"
+    assert hf_scoring.remote_job_path("job-0123456789ab").endswith("/hf-scoring-jobs/job-0123456789ab")
+    assert not {"scores", "n_loaded", "scored_at"} & retry.keys()
+    assert all(revision == pinned for _, _, revision in downloads)
+
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("a.cif", "changed structure")
+    with hf_scoring.state() as current:
+        current["submissions"]["f"]["status"] = "review"
+    with pytest.raises(ValueError, match="differ from the inspected upload"):
+        hf_scoring.launch("f")
+    assert len(launched) == 2
+    failed = hf_scoring.load()["submissions"]["f"]
+    assert failed["status"] == "failed" and "job_id" not in failed
+
+
+def test_unknown_slurm_status_is_retried(scoring_workspace, monkeypatch):
+    with hf_scoring.state() as current:
+        current["submissions"]["f"] = scored(status="running")
+    slurm = {"job_id": "7", "state": "UNKNOWN"}
+    monkeypatch.setattr(hf_scoring, "run", lambda *args: json.dumps([slurm]))
+    monkeypatch.setattr(hf_scoring, "fetch_log", lambda *args: "")
+
+    hf_scoring.poll()
+    state = hf_scoring.load()["submissions"]["f"]
+    assert state["status"] == "running" and state["slurm"] == "UNKNOWN"
+
+    slurm["state"] = "FAILED"
+    hf_scoring.poll()
+    assert hf_scoring.load()["submissions"]["f"]["status"] == "failed"
+
+
+def test_dashboard_passes_explicit_json_paths_to_the_runner(scoring_workspace, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(hf_scoring.__file__).parent))
+    monkeypatch.setenv("SLURM_JOB_ID", "7")
+    cifs = scoring_workspace / "cifs"
+    cifs.mkdir()
+    attempt = cifs / "00000.json"
+    attempt.write_text("{}")
+
+    def verify_command(command, *, check):
+        path = Path(command[command.index("--cifs") + 1])
+        assert path.read_text().splitlines() == [str(attempt)]
+        raise SystemExit("fixture intercepted benchmark")
+
+    monkeypatch.setattr(hf_scoring.subprocess, "run", verify_command)
+    with pytest.raises(SystemExit, match="fixture intercepted benchmark"):
+        hf_scoring.run_job(scoring_workspace)
+
+
 def test_publish_plan_keeps_the_leaderboard_columns_and_refuses_unsafe_text():
     plan = hf_scoring.publish_plan
     other = {"training_dataset_other": "QM9", "paper_link": "https://arxiv.org/abs/1"}
@@ -480,26 +611,52 @@ def test_publish_opens_one_pull_request_and_notices_the_merge(monkeypatch, tmp_p
     assert "came from this run" in panel and "job-abc-7" in panel
 
 
-def test_publishing_needs_the_page_token_and_a_local_host(monkeypatch, tmp_path):
+@pytest.mark.parametrize("password", [None, "fixture-password"])
+def test_publishing_needs_the_page_token_and_a_local_host(monkeypatch, tmp_path, password):
     called = []
     monkeypatch.setattr(hf_scoring, "publish", called.append)
     monkeypatch.setattr(hf_scoring, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.delenv("HF_SCORING_PASSWORD", raising=False)
+    if password:
+        monkeypatch.setenv("HF_SCORING_PASSWORD", password)
     with hf_scoring.state() as current:
         current["submissions"]["f"] = scored()
     server = ThreadingHTTPServer(("127.0.0.1", 0), hf_scoring.Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def post(token, host="127.0.0.1"):
+    def post(token, host="127.0.0.1", authorized=True):
+        headers = {"Host": host}
+        if password and authorized:
+            headers["Authorization"] = "Basic " + base64.b64encode(f"genbench:{password}".encode()).decode()
         connection = http.client.HTTPConnection("127.0.0.1", server.server_port)
-        connection.request("POST", f"/publish/{hf_scoring.row_id('f')}", f"token={token}", {"Host": host})
-        return connection.getresponse().status
+        try:
+            connection.request("POST", f"/publish/{hf_scoring.row_id('f')}", f"token={token}", headers)
+            return connection.getresponse().status
+        finally:
+            connection.close()
 
-    assert post("wrong") == 403
-    assert post(hf_scoring.FORM_TOKEN, "evil.example") == 403
-    assert not called
-    assert post(hf_scoring.FORM_TOKEN) == 303
-    assert called == ["f"]
-    server.shutdown()
+    try:
+        if password:
+            assert post(hf_scoring.FORM_TOKEN, authorized=False) == 401
+        assert post("wrong") == 403
+        assert post(hf_scoring.FORM_TOKEN, "evil.example") == 403
+        assert not called
+        assert post(hf_scoring.FORM_TOKEN) == 303
+        assert called == ["f"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_serve_requires_authentication_for_non_loopback_bind(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["hf_scoring.py", "serve"])
+    monkeypatch.setattr(hf_scoring, "HOST", "test")
+    monkeypatch.setattr(hf_scoring, "PARTITION", "test")
+    monkeypatch.setattr(hf_scoring, "REMOTE_HOME", "/fixture")
+    monkeypatch.setenv("HF_SCORING_BIND", "0.0.0.0")
+    monkeypatch.delenv("HF_SCORING_PASSWORD", raising=False)
+    with pytest.raises(SystemExit, match="Set HF_SCORING_PASSWORD"):
+        hf_scoring.main()
 
 
 def test_missing_records_are_explained():
@@ -626,7 +783,7 @@ def test_v2_upload_keeps_the_manifest_but_never_the_contact(tmp_path, monkeypatc
     (tmp_path / "metadata.json").write_text(json.dumps({"username": "u", "timestamp": "t", "email": "secret@example.com"}))
     (tmp_path / "manifest.yaml").write_text(V2_MANIFEST)
     (tmp_path / "structures.csv").write_text(structures_csv(['{"a": 1}', "", '{"b": 2}']))
-    monkeypatch.setattr(hf_scoring, "download", lambda folder, name: tmp_path / name)
+    monkeypatch.setattr(hf_scoring, "download", lambda folder, name, revision=None: tmp_path / name)
     got = hf_scoring.inspect("f", "structures.csv", "new", v2=True)
     assert (got["protocol"], got["expected"], got["n_cifs"], got["relaxed"]) == ("v2", 3, 3, False)
     assert got["model"] == "M" and got["training"] == ["OMat24"] and "content_sha" in got
@@ -694,7 +851,7 @@ def test_csv_attempts_read_like_cifs_in_every_view(tmp_path, monkeypatch):
         assert hf_scoring.attempt_cif(other) == other
 
     (tmp_path / "structures.csv").write_text(structures_csv([attempt.decode(), "", "", attempt.decode()]))
-    monkeypatch.setattr(hf_scoring, "download", lambda folder, name: tmp_path / name)
+    monkeypatch.setattr(hf_scoring, "download", lambda folder, name, revision=None: tmp_path / name)
     files = [{"name": "metadata.json", "size": 1}, {"name": "manifest.yaml", "size": 1}, {"name": "structures.csv", "size": 9}]
     (tmp_path / "metadata.json").write_text("{}")
     described = hf_scoring.describe("f", files)

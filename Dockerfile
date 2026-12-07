@@ -14,7 +14,7 @@
 #     -v ~/.config/gcloud:/home/app/.config/gcloud \
 #     genbench-scoring
 #
-# Keep it on 127.0.0.1 until the page has real login: its button opens pull requests with the mounted token.
+# Set HF_SCORING_PASSWORD in scoring.env and keep the port mapped to 127.0.0.1.
 FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:560.0.0-slim
 
 ARG APP_UID=1000

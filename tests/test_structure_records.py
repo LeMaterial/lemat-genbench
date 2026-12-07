@@ -7,9 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from pymatgen.core import Lattice, Structure
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+import run_benchmarks  # noqa: E402
 from run_benchmarks import (  # noqa: E402
     build_records,
     plain,
@@ -149,6 +151,49 @@ def test_live_records_replace_the_file_whole_and_never_stop_the_run(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["live.jsonl.gz"]
     save_live_records(tmp_path / "missing/live.jsonl.gz", inputs, {}, None, [], {}, {})
     save_live_records(None, inputs, {}, None, [], {}, {})
+
+
+@pytest.mark.parametrize("from_list", [False, True])
+def test_cli_keeps_attempts_with_the_same_basename(tmp_path, monkeypatch, from_list):
+    source_dir = tmp_path / "cifs"
+    paths = []
+    for subdir in ("first", "second", "third"):
+        path = source_dir / subdir / "same.cif"
+        path.parent.mkdir(parents=True)
+        path.write_text(crystal("Li").to(fmt="cif") if subdir == "first" else "")
+        paths.append(path)
+    (source_dir / "metadata.json").write_text('{"tag": "generation settings"}')
+    source = source_dir
+    expected_labels = [f"{path.parent.name}/same.cif" for path in paths]
+    if from_list:
+        json_path = source_dir / "attempt.json"
+        json_path.write_text(json.dumps(crystal("Na").as_dict()))
+        source = tmp_path / "paths.txt"
+        source.write_text("\n".join(map(str, [*paths, json_path])))
+        expected_labels = ["1/same.cif", "2/same.cif", "3/same.cif", "4/attempt.json"]
+
+    records_path = tmp_path / "live.jsonl.gz"
+    monkeypatch.setattr(
+        sys, "argv",
+        ["run_benchmarks.py", "--cifs", str(source), "--config", "validity",
+         "--name", "fixture", "--live-records", str(records_path)],
+    )
+    monkeypatch.setattr(run_benchmarks, "load_benchmark_config", lambda _: {})
+
+    def stop_after_loading(*args):
+        raise SystemExit("loaded attempts")
+
+    monkeypatch.setattr(
+        run_benchmarks, "run_validity_preprocessing_and_filtering", stop_after_loading
+    )
+    with pytest.raises(SystemExit, match="loaded attempts"):
+        run_benchmarks.main()
+    with gzip.open(records_path, "rt") as source:
+        records = {record["source"]: record["stage"] for record in map(json.loads, source)}
+    assert set(records) == set(expected_labels)
+    assert sum(stage == "unreadable" for stage in records.values()) == 2
+    if from_list:
+        assert records["4/attempt.json"] == "waiting"
 
 
 class RejectPotassium(BasePreprocessor):

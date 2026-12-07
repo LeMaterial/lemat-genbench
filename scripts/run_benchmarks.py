@@ -167,9 +167,8 @@ def load_cif_files(input_path: str) -> List[str]:
         logger.info(f"Scanning directory for CIF files: {input_path}")
         cif_paths = []
 
-        # Find all .cif files, and .json files holding a pymatgen Structure.as_dict()
-        for cif_file in sorted(input_path_obj.rglob("*")):
-            if cif_file.suffix in (".cif", ".json") and cif_file.is_file():
+        for cif_file in sorted(input_path_obj.rglob("*.cif")):
+            if cif_file.is_file():
                 cif_paths.append(str(cif_file))
 
         if not cif_paths:
@@ -1044,7 +1043,7 @@ def main():
     )
     parser.add_argument(
         "--cifs",
-        help="Path to text file containing CIF file paths OR directory containing CIF files",
+        help="Directory of CIFs or a text file listing CIF or pymatgen structure JSON paths",
     )
     parser.add_argument(
         "--csv", help="Path to CSV file containing structures in LeMatStructs column"
@@ -1109,7 +1108,7 @@ def main():
         else:
             # Load CIF files
             logger.info(f"Loading CIF files from: {args.cifs}")
-            cif_paths = load_cif_files(args.cifs)
+            cif_paths = [Path(path) for path in load_cif_files(args.cifs)]
             logger.info(f"✅ Loaded {len(cif_paths)} CIF files")
 
             # Load structures from CIF files
@@ -1117,29 +1116,25 @@ def main():
             structures = []
             sources = []
 
-            # Add progress bar for structure loading
-            with tqdm(cif_paths, desc="Loading CIF structures", unit="file") as pbar:
-                for cif_path in pbar:
+            source_dir = Path(args.cifs)
+            if source_dir.is_dir():
+                labels = [path.relative_to(source_dir).as_posix() for path in cif_paths]
+            else:
+                labels = [path.name for path in cif_paths]
+                if len(set(labels)) != len(labels):
+                    labels = [f"{i}/{path.name}" for i, path in enumerate(cif_paths, 1)]
+
+            with tqdm(total=len(cif_paths), desc="Loading structures", unit="file") as pbar:
+                for cif_path, label in zip(cif_paths, labels):
                     try:
-                        # Load CIF file using pymatgen
-                        structure = read_structure(Path(cif_path))
+                        structure = read_structure(cif_path)
                         structures.append(structure)
-                        sources.append(Path(cif_path).name)
-                        pbar.set_postfix(
-                            {
-                                "loaded": len(structures),
-                                "failed": len(cif_paths) - len(structures),
-                            }
-                        )
+                        sources.append(label)
                     except Exception as e:
                         logger.warning(f"Failed to load {cif_path}: {str(e)}")
-                        load_errors[Path(cif_path).name] = str(e)
-                        pbar.set_postfix(
-                            {
-                                "loaded": len(structures),
-                                "failed": len(cif_paths) - len(structures),
-                            }
-                        )
+                        load_errors[label] = str(e)
+                    pbar.set_postfix(loaded=len(structures), failed=len(load_errors))
+                    pbar.update()
 
             if not structures:
                 raise ValueError("No valid structures loaded from CIF files")

@@ -24,3 +24,7 @@ Set `HF_SCORING_SSYNC_PROJECT` when running ssync from a source checkout.
 Provide SSH and ssync configuration at runtime. The dashboard can submit
 Slurm jobs and open a results pull request. Use the mocked tests for local
 validation.
+
+The container requires `HF_SCORING_PASSWORD` in its runtime environment.
+Keep the published container port on loopback and sign in as `genbench`
+with that password.
