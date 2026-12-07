@@ -5,3 +5,5 @@ site/data/
 v2_runs/
 .ruff_cache/
 structure_types.json.gz
+/primitive_sites_cache.json.gz
+/materialite_samples_v1/

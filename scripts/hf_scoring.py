@@ -1219,7 +1219,7 @@ def poll():
         with contextlib.suppress(RuntimeError):  # The cluster may be briefly unreachable.
             # stdout says what a job is doing, so it ends the log, unless the job died: then stderr has why.
             log = fetch_log(s, *(("err", "out") if info["state"] in (*SLURM_ACTIVE, "CD") else ("out", "err")))
-            lines = [l[-220:] for l in log.splitlines() if l.strip() and not LOG_NOISE.search(l)]
+            lines = [line[-220:] for line in log.splitlines() if line.strip() and not LOG_NOISE.search(line)]
             update["log"] = "\n".join(lines[-40:])
             update["progress"] = read_progress(log)
         if info["state"] == "R":

@@ -41,7 +41,8 @@ V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results und
 OUT = Path(__file__).with_name("site") / "data" / "board.json"
 MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
 TRAINING_SETS = Path(__file__).with_name("training_sets.json")  # MP-20 and Alex-MP-20 train splits, from build_training_sets.py
-PRIMITIVE_SITES = Path(__file__).with_name("primitive_sites.json.gz")  # primitive site counts per run_name, filled by the build
+PRIMITIVE_SITES = Path(__file__).with_name("primitive_sites.json.gz")  # seed cache from the preview
+PRIMITIVE_SITES_CACHE = Path(__file__).with_name("primitive_sites_cache.json.gz")
 TYPES = Path(__file__).with_name("structure_types.json.gz")  # anonymous formulas and prototypes per run_name, filled by the build, not committed
 COMPUTE = Path(__file__).with_name("compute.json")  # measured batch size and GPU memory per v2 run_name
 STRUCTURES = OUT.parent / "structures"
@@ -51,7 +52,7 @@ HULL = OUT.parent / "hull"
 warnings.filterwarnings("ignore", "No Pauling electronegativity", UserWarning)
 BUNDLES = Path(__file__).with_name("v2_runs")
 # materialite's raw and relaxed atoms per snapshot run: raw/<id>.csv.gz and relaxed/<id>.relaxed_structures.parquet
-PACKAGE = Path(__file__).parent.parent / "materialite_samples_v1"
+PACKAGE = Path(__file__).with_name("materialite_samples_v1")
 STANDARD_N = 2500  # structures per run in protocol v1
 PROTOCOLS = {"v1": 2500, "v2": 10000}
 TRAINING_GROUPS = ["MP-20", "Alex-MP-20"]  # anything else is "Other"
@@ -412,7 +413,8 @@ def export_structures(folder, run, counts, relaxed=None):
     assert df.attempt_index.tolist() == list(range(n)) and n == run["values"]["n"], f"{folder}: attempts must be 0..{run['values']['n'] - 1}"
     if "lattice" not in df and (PACKAGE / "raw" / f"{folder.name}.csv.gz").exists():
         package_geometry(df, folder.name)
-    value =lambda x, f: None if x is None or (not hasattr(x, "__len__") and pd.isna(x)) else f(x)
+    def value(x, f):
+        return None if x is None or (not hasattr(x, "__len__") and pd.isna(x)) else f(x)
     statuses = list(dict.fromkeys(df.status))
     # Why an energy model left an attempt out of its relaxed metrics.
     why = [f"relaxed_reason_{m}" for m in ENERGY_MODELS if f"relaxed_reason_{m}" in df]
@@ -435,7 +437,8 @@ def export_structures(folder, run, counts, relaxed=None):
         assert sum(filter(None, cols[key])) == counts[count], f"{run['id']}: {key} sums to {sum(filter(None, cols[key]))}, the board says {counts[count]}"
     if relaxed and all(f"relaxed_{k}_{m}" in df for k in RELAXED_FLAGS for m in ENERGY_MODELS):
         for m in ENERGY_MODELS:
-            flag = lambda k: df[f"relaxed_{k}_{m}"].fillna(False).astype(bool)
+            def flag(k):
+                return df[f"relaxed_{k}_{m}"].fillna(False).astype(bool)
             for k in RELAXED_FLAGS:  # the relaxed metastable includes the stable ones and the board's does not
                 cols[f"r_{k}_{m}"] = (flag(k) & ~flag("stable") if k == "metastable" else flag(k)).astype(int).tolist()
             for k, c in {"ehull": "relaxed_e_above_hull", "formation": "relaxed_formation_energy"}.items():
@@ -485,18 +488,31 @@ def export_structures(folder, run, counts, relaxed=None):
     })
 
 
+def spglib_cell(lattice, frac, species):
+    # Missing rows after joining relaxed cells can contain NaN instead of None.
+    if not all(hasattr(part, "__len__") and len(part) for part in (lattice, frac, species)):
+        return None
+    if len(lattice) != 9 or len(frac) != 3 * len(species):
+        return None
+    kinds = {element: i for i, element in enumerate(dict.fromkeys(species), start=1)}
+    return (
+        [lattice[0:3], lattice[3:6], lattice[6:9]],
+        [frac[i : i + 3] for i in range(0, len(frac), 3)],
+        [kinds[element] for element in species],
+    )
+
+
 def prototype(cell):
     """Wyckoff prototype of one cell (lattice rows flat, fractional coordinates flat, species) at 0.1 Å, "" without a structure
     or a symmetry: the space group, then the Wyckoff letters of each element's orbits. Ali's ``symmetry_labels`` in
     ``sun_variants.py``, so the board and the SUN v2 study label structures the same way."""
     import spglib
 
-    lattice, frac, species = cell
-    if lattice is None:
+    cell = spglib_cell(*cell)
+    if cell is None:
         return ""
-    kinds = {x: i for i, x in enumerate(dict.fromkeys(species))}
-    numbers = [kinds[x] for x in species]
-    ds = spglib.get_symmetry_dataset(([lattice[0:3], lattice[3:6], lattice[6:9]], [frac[3 * k : 3 * k + 3] for k in range(len(species))], numbers), symprec=0.1)
+    numbers = cell[2]
+    ds = spglib.get_symmetry_dataset(cell, symprec=0.1)
     if ds is None:
         return ""
     orbits = {}
@@ -518,8 +534,8 @@ def structure_types(df, run_name):
     cache = json.loads(gzip.decompress(TYPES.read_bytes())) if TYPES.exists() else {}
     if run_name not in cache:
         out = {"anon": [Composition(f).anonymized_formula if isinstance(f, str) else "" for f in df.reduced_formula]}
-        cells = {"raw": (df.lattice, df.frac_coords), **{m: (df[f"relaxed_lattice_{m}"], df[f"relaxed_frac_coords_{m}"]) for m in ENERGY_MODELS if f"relaxed_lattice_{m}" in df}}
-        with ProcessPoolExecutor() as pool:
+        cells = {"raw": (df.lattice, df.frac_coords), **{m: (df[f"relaxed_lattice_{m}"], df[f"relaxed_frac_coords_{m}"]) for m in ENERGY_MODELS if {f"relaxed_lattice_{m}", f"relaxed_frac_coords_{m}"} <= set(df.columns)}}
+        with ProcessPoolExecutor(max_workers=8) as pool:
             for k, (lattice, frac) in cells.items():
                 out[k] = list(pool.map(prototype, zip(lattice, frac, df.species), chunksize=256))
         cache[run_name] = out
@@ -543,18 +559,18 @@ def primitive_sites(df, run_name):
 
     if "n_sites_primitive" in df:
         return [None if x is None or math.isnan(x) else int(x) for x in df.n_sites_primitive]
-    cache = json.loads(gzip.decompress(PRIMITIVE_SITES.read_bytes())) if PRIMITIVE_SITES.exists() else {}
+    source = PRIMITIVE_SITES_CACHE if PRIMITIVE_SITES_CACHE.exists() else PRIMITIVE_SITES
+    cache = json.loads(gzip.decompress(source.read_bytes())) if source.exists() else {}
     if run_name not in cache:
         def count(lattice, frac, species):
-            if lattice is None:
+            cell = spglib_cell(lattice, frac, species)
+            if cell is None:
                 return None
-            kinds = {x: i for i, x in enumerate(dict.fromkeys(species))}
-            cell = ([lattice[0:3], lattice[3:6], lattice[6:9]], [frac[3 * k : 3 * k + 3] for k in range(len(species))], [kinds[x] for x in species])
             p = spglib.standardize_cell(cell, to_primitive=True, symprec=0.1, angle_tolerance=5)
             return None if p is None else len(p[2])
 
         cache[run_name] = [count(*x) for x in zip(df.lattice, df.frac_coords, df.species)]
-        PRIMITIVE_SITES.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
+        PRIMITIVE_SITES_CACHE.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
     out = cache[run_name]
     assert all(p is None or number(n) is None or number(n) % p == 0 for p, n in zip(out, df.n_sites)), f"{run_name}: a primitive cell does not divide its cell"
     return out
@@ -593,7 +609,8 @@ def package_geometry(df, sid):
     df["frac_coords"] = [x and [a for s in x["sites"] for a in s["abc"]] for x in d]
     n_sites = df.n_sites.notna()
     assert (df.species[n_sites].map(len) == df.n_sites[n_sites]).all(), f"{sid}: site counts differ"
-    flat = lambda v: [a for row in v for a in row]
+    def flat(v):
+        return [a for row in v for a in row]
     rel = pd.read_parquet(PACKAGE / "relaxed" / f"{sid}.relaxed_structures.parquet", columns=["attempt_index", "model", "species", "lattice", "frac_coords"])
     for m, g in rel.groupby("model"):
         g = g.set_index("attempt_index")
@@ -605,8 +622,10 @@ def package_geometry(df, sid):
 def export_stats(folder, run, relaxed_reasons, columns):
     """Write site/data/stats/<id>.json for the statistics page: every summary value, the run record,
     the sample-size curves when the run has them, and the per-attempt columns of the relaxed structures."""
-    read = lambda name: json.loads((folder / name).read_text()) if (folder / name).exists() else None
-    clean = lambda v: None if isinstance(v, float) and not math.isfinite(v) else v
+    def read(name):
+        return json.loads((folder / name).read_text()) if (folder / name).exists() else None
+    def clean(v):
+        return None if isinstance(v, float) and not math.isfinite(v) else v
     # `details` holds the evaluator's paths; drop any other text that looks like a local path too.
     # No local paths, no hardware.
     summary = {k: clean(v) for k, v in read("summary.json").items() if k not in ("details", "timing_gpu") and not (isinstance(v, str) and re.search(r"(^|\s)[/~]", v))}
@@ -662,7 +681,8 @@ def hull_offsets(task):
 
     m, phases, structures = task
     els = sorted({el for f, _ in phases for el in re.findall(r"[A-Z][a-z]?", f)})
-    fractions = lambda f: [Composition(f).get_atomic_fraction(el) for el in els]
+    def fractions(f):
+        return [Composition(f).get_atomic_fraction(el) for el in els]
     mix = [list(x) for x in zip(*map(fractions, (f for f, _ in phases)))]
     hull = functools.cache(lambda f: linprog([ef for _, ef in phases], A_eq=mix, b_eq=fractions(f), bounds=(0, None), method="highs").fun)
     return m, [(mode, ef - hull(f) - e) for mode, f, ef, e in structures]
@@ -678,6 +698,9 @@ def export_hulls(parquets):
     hull is then the phases in its elements' files made only of its elements. E_f is against the evaluator's
     PBE elemental energies, as the structures' formation energies are; any shared reference leaves the hull
     distances unchanged."""
+    if not parquets:
+        return
+
     from multiprocessing import Pool
 
     import pandas as pd
@@ -741,7 +764,8 @@ def export_hulls(parquets):
         print(f"hull check {m} {mode}: {len(xs)} structures, |E above hull - run's| median {xs[len(xs) // 2]:.1e}, max {xs[-1]:.1e} eV/atom, {sum(x > 1e-4 for x in xs)} above 1e-4")
     assert all(xs[-1] < 1e-4 for xs in offsets.values()), "the hull files do not give back the runs' E above hull"
     size = sum(p.stat().st_size for p in HULL.glob("*.json.gz"))
-    print(f"{len(phases)} hull phases in {len(files)} files -> {HULL} ({size / 1e6:.1f} MB, largest {max(p.stat().st_size for p in HULL.glob('*.json.gz')) / 1e3:.0f} kB)")
+    largest = max((p.stat().st_size for p in HULL.glob("*.json.gz")), default=0)
+    print(f"{len(phases)} hull phases in {len(files)} files -> {HULL} ({size / 1e6:.1f} MB, largest {largest / 1e3:.0f} kB)")
 
 
 def stats_fields(v2):

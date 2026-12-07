@@ -10,8 +10,14 @@ import numpy as np
 from pymatgen.core import Lattice, Structure
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+from run_benchmarks import (  # noqa: E402
+    build_records,
+    plain,
+    save_live_records,
+    save_structure_records,
+)
+
 from lemat_genbench.preprocess.base import BasePreprocessor  # noqa: E402
-from run_benchmarks import build_records, plain, save_live_records, save_structure_records  # noqa: E402
 
 
 def crystal(element, **properties):
@@ -29,9 +35,10 @@ def family(**evaluators):
 
 def write_records(tmp_path):
     inputs = {f"{i:05d}.cif": crystal(element) for i, element in enumerate(("Na", "K", "Rb", "Cs", "Li"))}
-    checked = lambda source, valid, **more: crystal(
-        inputs[source].species[0].symbol, original_source=source, overall_valid=valid, **more
-    )
+    def checked(source, valid, **more):
+        return crystal(
+            inputs[source].species[0].symbol, original_source=source, overall_valid=valid, **more
+        )
     relaxed = crystal("Li")
     validated = [
         checked("00000.cif", True),
@@ -110,8 +117,10 @@ def test_a_failure_writing_records_does_not_stop_the_run(tmp_path):
 def test_a_structure_advances_through_the_live_stages():
     inputs = {name: crystal(element) for name, element in (("a.cif", "Na"), ("b.cif", "K"), ("c.cif", "Rb"))}
     errors = {"d.cif": "broken CIF"}
-    build = lambda *state: build_records(inputs, errors, *state, finished=False)[0]
-    stages = lambda *state: [build(*state)[name]["stage"] for name in ("a.cif", "b.cif", "c.cif", "d.cif")]
+    def build(*state):
+        return build_records(inputs, errors, *state, finished=False)[0]
+    def stages(*state):
+        return [build(*state)[name]["stage"] for name in ("a.cif", "b.cif", "c.cif", "d.cif")]
     assert stages(None, [], {}, {}) == ["waiting", "waiting", "waiting", "unreadable"]
 
     checked = [
