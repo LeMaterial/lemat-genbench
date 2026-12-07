@@ -243,3 +243,22 @@ def test_shared_merge_keeps_model_error_reason():
     assert (
         structure.properties["energy_orb"] == structure.properties["energy_mean"] == 1.0
     )
+
+
+def test_fatal_worker_traceback_stays_in_logs(monkeypatch, logged):
+    def fail(*args):
+        raise ValueError(f"prediction failed\nextra diagnostic from {__file__}")
+
+    monkeypatch.setattr(stage, "_single_points", fail)
+    monkeypatch.setattr(stage.logger, "error", logged.append)
+    result = stage.run_batched_stage(make_structures()[:1], _mace_config())
+    assert any("Traceback" in message and __file__ in message for message in logged)
+    error = result.processed_structures[0].properties["mlip_error_mace"]
+    assert "single_point" in error and "structure 0" in error
+    assert error.endswith("ValueError: prediction failed")
+    assert_warnings(
+        result, logged, [f"[mace] structure 0: single_point failed: {error}"]
+    )
+    for diagnostic in [error, *result.warnings]:
+        assert "\n" not in diagnostic and __file__ not in diagnostic
+        assert "Traceback" not in diagnostic

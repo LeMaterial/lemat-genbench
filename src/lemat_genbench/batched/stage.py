@@ -111,24 +111,23 @@ def _single_points(
         else initial_tasks
     )
     while tasks:
-        geometries, valid_tasks, failures = [], [], []
+        valid_tasks, failures = [], []
         for index, structure in tasks:
             try:
                 atoms = structure.to_ase_atoms()
                 if name == "uma":
                     atoms.info = {}
-                geometries.append(atoms)
-                valid_tasks.append((index, structure))
+                valid_tasks.append((index, structure, atoms))
             except Exception as exc:
                 _raise_if_cuda_error(exc)
                 memory.record_error(exc)
-                failures.append((index, structure, exc))
-        predictions = relaxer._evaluate(model, geometries, memory) if geometries else []
+                failures.append((index, structure, None, exc))
+        geometries = [atoms for _, _, atoms in valid_tasks]
+        predictions = relaxer._evaluate(model, geometries, memory)
         evaluated = [
-            (index, structure, prediction)
-            for (index, structure), prediction in zip(valid_tasks, predictions)
+            (*task, prediction) for task, prediction in zip(valid_tasks, predictions)
         ]
-        for index, structure, prediction in evaluated + failures:
+        for index, structure, atoms, prediction in evaluated + failures:
             error = prediction if isinstance(prediction, Exception) else None
             _raise_if_cuda_error(error)
             if _defer_failure("single_point", error, final):
@@ -147,6 +146,13 @@ def _single_points(
                 result = multi._detach_tensors(
                     {"energy": prediction.energy, "forces": prediction.forces}
                 )
+                if error is None and atoms.constraints:
+                    # Match Atoms.get_forces() on raw predictions. The fallback
+                    # calculator already applied these constraints.
+                    forces = result["forces"].copy()
+                    for constraint in atoms.constraints:
+                        constraint.adjust_forces(atoms, forces)
+                    result["forces"] = forces
                 # Retain swallowed wrapper failures for main-process OOM accounting.
                 if error is not None and prediction.energy is None:
                     result["_error"] = str(error)
@@ -371,7 +377,11 @@ def _worker(connection, parent_connection, name, config, assignment, final):
             elif memory_error(exc):
                 connection.send(("load_oom", str(exc)))
             else:
-                connection.send(("fatal", traceback.format_exc()))
+                message = next(iter(str(exc).splitlines()), "")
+                reason = type(exc).__name__
+                if message:
+                    reason += f": {message}"
+                connection.send(("fatal", reason, traceback.format_exc()))
         except (EOFError, OSError):
             pass
     finally:
@@ -387,6 +397,7 @@ class _WorkerState:
     held: dict = field(default_factory=dict)
     metadata: dict = field(default_factory=dict)
     attributable: bool = True
+    checking: bool = False
     last_message: float = field(default_factory=time.monotonic)
 
 
@@ -564,7 +575,7 @@ def _run_model_pass(structures, name, config, warnings, hull_method):
     isolated_deferred = {phase: deque() for phase in phases}
     set_aside = {}
     worker_config = config
-    check_started = check_reported = False
+    check_reported = False
     oom_errors = dict.fromkeys(("single_point", "embedding", "relaxation", "load"), 0)
     deferred_count = recovered = unconverged = 0
     assignment = None
@@ -629,7 +640,11 @@ def _run_model_pass(structures, name, config, warnings, hull_method):
             return
         if remaining is not None and len(indices) == 1:
             index = next(iter(indices))
-            error = f"set aside after killing two workers (isolated retry): {reason}"
+            phase = next(iter(held))
+            error = (
+                f"set aside after killing two workers (isolated retry of {phase} "
+                f"for structure {index}): {reason}"
+            )
             set_aside[index] = error
             results[index] = {"error": error}
             for phase in phases:
@@ -760,25 +775,32 @@ def _run_model_pass(structures, name, config, warnings, hull_method):
                             phase, atom_budget = "single_point", message[1]
                         else:
                             _, phase, atom_budget = message
-                        tasks = _take_tasks(
-                            pending[phase],
-                            phase,
-                            structures,
-                            worker_config.batched,
-                            atom_budget,
+                        needs_check = not check_reported and not any(
+                            w.checking for w in workers
                         )
+                        if needs_check and (kind, phase) == ("request", "single_point"):
+                            # Leave interrupted samples for a fresh adapter to check.
+                            tasks = []
+                        else:
+                            tasks = _take_tasks(
+                                pending[phase],
+                                phase,
+                                structures,
+                                worker_config.batched,
+                                atom_budget,
+                            )
                         held = worker.held.setdefault(phase, {})
                         held.update(dict.fromkeys(index for index, _ in tasks))
                         try:
                             if kind == "startup":
-                                check = not check_started and not final and bool(tasks)
-                                check_started |= check
-                                worker.connection.send((tasks, check))
+                                worker.checking = needs_check and bool(tasks)
+                                worker.connection.send((tasks, worker.checking))
                             else:
                                 worker.connection.send(tasks)
                         except (EOFError, OSError) as exc:
                             replace(worker, f"sending {phase} work: {exc}")
                     elif kind in ("self_check", "self_check_failed"):
+                        worker.checking = False
                         check_reported = True
                         logger.info(message[1])
                         if kind == "self_check_failed":
@@ -863,6 +885,7 @@ def _run_model_pass(structures, name, config, warnings, hull_method):
                             )
                             next_progress[phase] = (percent // 10 + 1) * 10
                     elif kind == "fatal":
+                        logger.error(f"[{name}] Fatal worker error:\n{message[2]}")
                         replace(worker, message[1])
                     elif kind == "load_oom":
                         oom_errors["load"] += 1

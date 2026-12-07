@@ -9,7 +9,7 @@ results from multiple MLIPs.
 import gc
 import multiprocessing
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from numbers import Integral
 from typing import Any, Dict, List, Optional
 
@@ -241,7 +241,7 @@ class MultiMLIPStabilityPreprocessorConfig(PreprocessorConfig):
     timeout: int = 300
     execution_mode: str = "per_structure"
     matmul_precision: Optional[str] = _UNSET_MATMUL_PRECISION
-    batched: Dict[str, Any] = field(default_factory=lambda: dict(_BATCHED_DEFAULTS))
+    batched: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.matmul_precision is _UNSET_MATMUL_PRECISION:
@@ -250,10 +250,19 @@ class MultiMLIPStabilityPreprocessorConfig(PreprocessorConfig):
                 if self.execution_mode == "batched"
                 else DEFAULT_MATMUL_PRECISION
             )
+        overrides = self.batched if self.batched is not None else {}
+        self.batched = {**_BATCHED_DEFAULTS, **overrides}
+        _validate_execution_settings(
+            self.execution_mode, self.matmul_precision, self.batched
+        )
         if self.execution_mode == "batched":
-            _validate_execution_settings(
-                self.execution_mode, self.matmul_precision, self.batched
-            )
+            for mlip_name in self.mlip_names:
+                if mlip_name not in ("orb", "mace", "uma"):
+                    raise ValueError(f"Unknown batched MLIP: {mlip_name!r}")
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serialize all settings for this preprocessor."""
+        return asdict(self)
 
 
 class MultiMLIPStabilityPreprocessor(BasePreprocessor):
@@ -316,20 +325,9 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
         matmul_precision: Optional[str] = _UNSET_MATMUL_PRECISION,
         batched: Dict[str, Any] = None,
     ):
-        if matmul_precision is _UNSET_MATMUL_PRECISION:
-            matmul_precision = (
-                "highest" if execution_mode == "batched" else DEFAULT_MATMUL_PRECISION
-            )
-        batched = {**_BATCHED_DEFAULTS, **(batched if batched is not None else {})}
-        _validate_execution_settings(execution_mode, matmul_precision, batched)
-
         # Set defaults
         if mlip_names is None:
             mlip_names = ["orb", "mace", "uma"]
-        if execution_mode == "batched":
-            for mlip_name in mlip_names:
-                if mlip_name not in ("orb", "mace", "uma"):
-                    raise ValueError(f"Unknown batched MLIP: {mlip_name!r}")
         if mlip_configs is None:
             mlip_configs = {}
         if relaxation_config is None:
@@ -366,6 +364,13 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
 
         # Configure models (will be loaded in each worker process)
         _initialize_worker_models(self.config.mlip_names, self.config.mlip_configs)
+
+    @classmethod
+    def from_config(cls, config: PreprocessorConfig):
+        """Restore the Multi-MLIP settings when supplied a model-specific config."""
+        if isinstance(config, MultiMLIPStabilityPreprocessorConfig):
+            return cls(**config.to_dict())
+        return super().from_config(config)
 
     def run(self, structures: list[Structure]) -> PreprocessorResult:
         """Process structures using the configured per-structure or batched mode.

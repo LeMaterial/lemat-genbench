@@ -53,6 +53,7 @@ from lemat_genbench.batched import stage
 from lemat_genbench.preprocess import multi_mlip_preprocess
 from lemat_genbench.preprocess.multi_mlip_preprocess import (
     MultiMLIPStabilityPreprocessor,
+    MultiMLIPStabilityPreprocessorConfig,
 )
 
 pytestmark = pytest.mark.filterwarnings("ignore:logm result may be inaccurate")
@@ -202,6 +203,29 @@ def test_batched_matches_per_structure(fakes, tmp_path, stability, embeddings):
         )  # the caller's structures are not modified
 
 
+def test_selective_dynamics_matches_per_structure(fakes):
+    structure = make_structures()[1]  # strained and rattled four-site Cu cell
+    mobile = np.array([[False] * 3, [False, True, False], [True] * 3, [True] * 3])
+    structure.add_site_property("selective_dynamics", mobile.tolist())
+    reference = run([deepcopy(structure)], "per_structure", embeddings=False)
+    batched = run([deepcopy(structure)], "batched", embeddings=False)
+    expected = reference.processed_structures[0].properties
+    actual = batched.processed_structures[0].properties
+    for suffix in [*MLIPS, "mean", "std"]:
+        key = f"forces_{suffix}"
+        np.testing.assert_array_equal(actual[key], expected[key], strict=True)
+        assert np.all(actual[key][~mobile] == 0)
+        assert np.any(actual[key][mobile] != 0)
+    for name in MLIPS:
+        steps = f"relaxation_steps_{name}"
+        assert actual[steps] == expected[steps] > 0
+        key = f"relaxed_structure_{name}"
+        assert_same(expected[key], actual[key], key)
+        np.testing.assert_array_equal(
+            actual[key].site_properties["selective_dynamics"], mobile
+        )
+
+
 def test_relaxation_request_cap_is_applied(fakes):
     structures = make_structures()
     result = run(deepcopy(structures), "batched", max_requests=1)
@@ -341,6 +365,39 @@ def test_defaults():
 def test_invalid_settings_are_rejected(kwargs, match):
     with pytest.raises(ValueError, match=match):
         MultiMLIPStabilityPreprocessor(**kwargs)
+    with pytest.raises(ValueError, match=match):
+        MultiMLIPStabilityPreprocessorConfig(**kwargs)
+
+
+def test_partial_batched_settings_merge_at_both_entry_points():
+    override = {"workers_per_model": 1}
+    kwargs = {"execution_mode": "batched", "batched": override}
+    config = MultiMLIPStabilityPreprocessorConfig(**kwargs)
+    preprocessor = MultiMLIPStabilityPreprocessor(**kwargs)
+    expected = {**MultiMLIPStabilityPreprocessorConfig().batched, **override}
+    assert config.batched == preprocessor.config.batched == expected
+    assert override == {"workers_per_model": 1}
+
+
+def test_batched_config_round_trip():
+    config = MultiMLIPStabilityPreprocessorConfig(
+        name="custom",
+        description="single model",
+        n_jobs=2,
+        mlip_names=["orb"],
+        mlip_configs={"orb": {"device": "cpu"}},
+        relax_structures=False,
+        relaxation_config={"steps": 3},
+        calculate_formation_energy=False,
+        calculate_energy_above_hull=False,
+        extract_embeddings=False,
+        timeout=7,
+        execution_mode="batched",
+        matmul_precision="high",
+        batched={"workers_per_model": 3},
+    )
+    restored = MultiMLIPStabilityPreprocessorConfig(**config.to_dict())
+    assert MultiMLIPStabilityPreprocessor.from_config(restored).config == config
 
 
 def by_id(result):
@@ -476,6 +533,30 @@ def test_startup_self_check_agrees_once_per_model(fakes, monkeypatch, workers):
     checks = [m for m in messages if "Startup self-check" in m]
     assert len(checks) == 1
     assert "[mace]" in checks[0] and "passed on 2 structures" in checks[0]
+    assert result.failed_indices == []
+    assert all("energy_mace" in s.properties for s in result.processed_structures)
+
+
+@pytest.mark.parametrize("interrupt", ["exit", "load_oom"])
+def test_interrupted_self_check_is_reassigned(fakes, monkeypatch, tmp_path, interrupt):
+    interrupted = tmp_path / "interrupted"
+    compare = stage.batched_models.compare_predictions
+
+    def interrupt_once(*args):
+        if not interrupted.exists():
+            interrupted.touch()
+            if interrupt == "exit":
+                os._exit(3)
+            raise torch.OutOfMemoryError("worker out of memory")
+        return compare(*args)
+
+    monkeypatch.setattr(stage.batched_models, "compare_predictions", interrupt_once)
+    messages = []
+    monkeypatch.setattr(stage.logger, "info", messages.append)
+    result = stage.run_batched_stage(make_structures()[:2], _mace_config())
+    assert interrupted.exists()
+    (check,) = [m for m in messages if "Startup self-check" in m]
+    assert "passed on" in check
     assert result.failed_indices == []
     assert all("energy_mace" in s.properties for s in result.processed_structures)
 

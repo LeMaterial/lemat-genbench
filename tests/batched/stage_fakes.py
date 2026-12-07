@@ -150,7 +150,8 @@ def evaluate(name, atoms):
     scale = SCALE[name]
     # UMA reads charge from atoms.info; the shift shows whether info reached the model.
     energy = scale * emt.get_potential_energy() + 0.01 * atoms.info.get("charge", 0)
-    return float(energy), scale * emt.get_forces(), scale * emt.get_stress()
+    forces = emt.get_forces(apply_constraint=False)
+    return float(energy), scale * forces, scale * emt.get_stress()
 
 
 class FakeASECalculator(Calculator):
