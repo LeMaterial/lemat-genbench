@@ -7,7 +7,6 @@ of unique structures in a generated set using BAWL fingerprinting.
 import time
 import warnings
 from dataclasses import dataclass
-from functools import cached_property
 from typing import Any, Dict, List
 
 from pymatgen.core import Structure
@@ -100,6 +99,7 @@ class UniquenessMetric(BaseMetric):
 
         # Initialize fingerprinting method
         self._init_fingerprinter()
+        self._warned_legacy_fallback = False
 
     def _init_fingerprinter(self) -> None:
         """Initialize the fingerprinting method."""
@@ -111,9 +111,9 @@ class UniquenessMetric(BaseMetric):
                 "Currently supported: 'bawl', 'short-bawl', 'structure-matcher'"
             ) from e
 
-    @cached_property
+    @property
     def _use_reference_index(self) -> bool:
-        """Resolve composition pruning once for this metric's matcher."""
+        """Check whether the current matcher supports composition pruning."""
         if (
             not self.config.use_reference_index
             or self.config.fingerprint_method.lower() != "structure-matcher"
@@ -121,11 +121,13 @@ class UniquenessMetric(BaseMetric):
             return False
         if pruning_is_exact(self.fingerprinter):
             return True
-        logger.warning(
-            f"{self.name}: using legacy matching because exact composition pruning "
-            "requires an inspectable PymatgenStructureSimilarity/StructureMatcher "
-            "with SpeciesComparator, allow_subset=False, and no ignored species."
-        )
+        if not self._warned_legacy_fallback:
+            logger.warning(
+                f"{self.name}: using legacy matching because exact composition pruning "
+                "requires an inspectable PymatgenStructureSimilarity/StructureMatcher "
+                "with SpeciesComparator, allow_subset=False, and no ignored species."
+            )
+            self._warned_legacy_fallback = True
         return False
 
     def _get_compute_attributes(self) -> Dict[str, Any]:

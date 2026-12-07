@@ -7,7 +7,6 @@ Uses LeMat-Bulk dataset and BAWL fingerprinting.
 
 import warnings
 from dataclasses import dataclass
-from functools import cached_property
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -51,7 +50,8 @@ class NoveltyConfig(MetricConfig):
     fingerprint_method : str, default="bawl"
         Method to use for structure fingerprinting. Currently supports "bawl".
     cache_reference : bool, default=True
-        Whether to cache the reference dataset fingerprints in memory.
+        Retain reference data on this metric instance. Indexed matching also
+        shares the reference index and successful novelty answers per process.
     max_reference_size : int | None, default=None
         Maximum number of structures to load from reference dataset.
         If None, loads all structures.
@@ -92,7 +92,10 @@ class NoveltyMetric(BaseMetric):
     fingerprint_method : str, default="bawl"
         Method to use for structure fingerprinting.
     cache_reference : bool, default=True
-        Whether to cache the reference dataset fingerprints.
+        Retain reference data on this metric instance. With indexed matching,
+        even False reuses the process-wide index and successful novelty answers.
+        Call ``lemat_genbench.fingerprinting.reference_index.clear_reference_caches()``
+        to clear the shared caches for subsequent loads.
     max_reference_size : int | None, default=None
         Maximum number of structures to load from reference dataset.
     name : str, optional
@@ -147,6 +150,8 @@ class NoveltyMetric(BaseMetric):
         # Cache for reference fingerprints
         self._dataset_information: Optional[dict[str, Any]] = None
         self._reference_loaded = False
+        self._reference_was_indexed = False
+        self._warned_legacy_fallback = False
 
     def _init_fingerprinter(self) -> None:
         """Initialize the fingerprinting method."""
@@ -159,9 +164,9 @@ class NoveltyMetric(BaseMetric):
                 "Currently supported: 'bawl', 'short-bawl', 'structure-matcher'"
             ) from e
 
-    @cached_property
+    @property
     def _use_reference_index(self) -> bool:
-        """Resolve composition pruning once for this metric's matcher."""
+        """Check whether the current matcher supports composition pruning."""
         if (
             not self.config.use_reference_index
             or self.config.fingerprint_method.lower() != "structure-matcher"
@@ -169,16 +174,24 @@ class NoveltyMetric(BaseMetric):
             return False
         if pruning_is_exact(self.fingerprinter):
             return True
-        logger.warning(
-            f"{self.name}: using legacy matching because exact composition pruning "
-            "requires an inspectable PymatgenStructureSimilarity/StructureMatcher "
-            "with SpeciesComparator, allow_subset=False, and no ignored species."
-        )
+        if not self._warned_legacy_fallback:
+            logger.warning(
+                f"{self.name}: using legacy matching because exact composition pruning "
+                "requires an inspectable PymatgenStructureSimilarity/StructureMatcher "
+                "with SpeciesComparator, allow_subset=False, and no ignored species."
+            )
+            self._warned_legacy_fallback = True
         return False
 
     def _load_reference_dataset(self) -> dict[str, Any]:
         """Load reference data for the configured matching path."""
-        if self._use_reference_index:
+        use_index = self._use_reference_index
+        if use_index != self._reference_was_indexed:
+            self._dataset_information = None
+            self._reference_loaded = False
+            self._reference_was_indexed = use_index
+
+        if use_index:
             return self._load_reference_dataset_indexed()
         return self._load_reference_dataset_legacy()
 
@@ -383,12 +396,8 @@ class NoveltyMetric(BaseMetric):
             Novelty values and aggregate metrics.
         """
         result = super().compute(structures, **compute_args)
-        if (
-            self._use_reference_index
-            and self.config.n_jobs > 1
-            and self.config.fingerprint_method.lower() == "structure-matcher"
-        ):
-            index = self._load_reference_dataset()["reference_index"]
+        if self.config.n_jobs > 1 and self._reference_was_indexed:
+            index = self._load_reference_dataset_indexed()["reference_index"]
             failed = set(result.failed_indices)
             for i, value in enumerate(result.individual_values):
                 if i not in failed and not np.isnan(value):

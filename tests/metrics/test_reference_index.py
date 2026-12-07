@@ -424,6 +424,23 @@ def test_chunked_rows_metadata_and_fallback(monkeypatch):
     assert len(empty.candidates(index.structure(1))) == 0
 
 
+def test_oversized_reference_rows_remain_ordered_candidates(monkeypatch):
+    monkeypatch.setattr(reference_index, "_SITE_COUNT_LIMIT", 3)
+    dataset = Dataset.from_list(
+        [
+            _row(["Na"] * 3, ["Na"]),  # at the limit, different hash
+            _row(["Na", "Cl"], ["Na", "Cl"]),  # keyed query
+            _row(["Na"] * 2, ["Na"]),  # below the limit, different hash
+            _row(["K"] * 3, ["K"]),  # metadata excludes this fallback
+            _row(["Na", "Cl"] * 2, ["Na", "Cl"]),  # oversized with the query hash
+            _row(["Cl"] * 4, ["Cl"]),  # above the limit, different hash
+        ]
+    )
+    index = reference_index.ReferenceIndex(dataset)
+    assert reference_index.match_key(index.structure(0)) is None
+    np.testing.assert_array_equal(index.candidates(index.structure(1)), [0, 1, 4, 5])
+
+
 def test_cache_distinguishes_content_and_matcher_settings(cached_reference):
     index = reference_index.get_reference_index("test/reference", "config", None)
     structure = index.structure(0)
