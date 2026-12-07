@@ -1,0 +1,950 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15", "pymatgen>=2024.6", "spglib>=2.5"]
+# ///
+"""Build site/data/board.json from the LeMat-GenBench results.
+
+Protocol v1 runs are the root CSVs of the results repo; protocol v2 runs come from
+the v2 evaluation snapshot (one summary per run). Both are private, so the static
+board ships a snapshot. The score, grades and points are computed here so the page
+only renders. Run with `uv run build_data.py` (needs read access to both repos).
+
+Public v2 runs also get site/data/structures/<id>.json.gz, the outcome of every attempt
+for the structure viewer, <id>.geo.json.gz with the atoms when the run has them, and
+<id>.geo-<model>.json.gz with each energy model's relaxed cell when it has those. Their
+statistics page reads site/data/stats/<id>.json.gz and the shared stats/fields.json. The
+per-run files are gzipped (about 4x smaller) and the page inflates them. The viewer's hull plot
+reads the reference phases on each energy model's convex hull from site/data/hull/<element>.json.gz.
+Local bundles in v2_runs/<submission_id>/ (summary.json and structures.parquet) join
+the v2 board; one with a submission_id from the snapshot replaces that run. The snapshot
+has no atoms, so they come from materialite's geometry package (PACKAGE) when it is there.
+"""
+
+import ast
+import functools
+import gzip
+import itertools
+import json
+import math
+import re
+import warnings
+from collections import Counter, defaultdict
+from datetime import date
+from pathlib import Path
+
+RESULTS_REPO = "LeMaterial/lemat-genbench-results"
+HULL_REPO = "LeMaterial/LeMat-Bulk-MLIP-Hull"  # the reference phases the evaluator builds each energy model's hull from
+HULLS = {"orb": "orb_conserv_inf", "mace": "mace_mp", "uma": "uma"}  # hull_type of each energy model, as in the run records
+# The evaluator's elemental energies (lemat_genbench/preprocess/element_chem_pot.json); formation energies use "pbe".
+ELEMENT_ENERGIES = Path(__file__).with_name("element_chem_pot.json")
+V2_REPO = "materialite/materialite"  # Space holding the protocol v2 results under data/
+OUT = Path(__file__).with_name("site") / "data" / "board.json"
+MODELS = Path(__file__).with_name("models.json")  # curated facts per model name
+TRAINING_SETS = Path(__file__).with_name("training_sets.json")  # MP-20 and Alex-MP-20 train splits, from build_training_sets.py
+PRIMITIVE_SITES = Path(__file__).with_name("primitive_sites.json.gz")  # primitive site counts per run_name, filled by the build
+TYPES = Path(__file__).with_name("structure_types.json.gz")  # anonymous formulas and prototypes per run_name, filled by the build, not committed
+STRUCTURES = OUT.parent / "structures"
+STATS = OUT.parent / "stats"
+HULL = OUT.parent / "hull"
+# pymatgen warns about noble gases with no electronegativity whenever it writes their formulas.
+warnings.filterwarnings("ignore", "No Pauling electronegativity", UserWarning)
+BUNDLES = Path(__file__).with_name("v2_runs")
+# materialite's raw and relaxed atoms per snapshot run: raw/<id>.csv.gz and relaxed/<id>.relaxed_structures.parquet
+PACKAGE = Path(__file__).parent.parent / "materialite_samples_v1"
+STANDARD_N = 2500  # structures per run in protocol v1
+PROTOCOLS = {"v1": 2500, "v2": 10000}
+TRAINING_GROUPS = ["MP-20", "Alex-MP-20"]  # anything else is "Other"
+
+GROUPS = [
+    ("score", "Score", "The provisional total, the yield it rests on and the quality grade."),
+    ("discovery", "Discovery", "Stable or metastable, unique and novel: the yield counts these."),
+    ("validity", "Validity", "Structures that pass the physical checks."),
+    ("novelty", "Uniqueness and novelty", "Duplicates within the set and structures already in LeMat-Bulk."),
+    ("stability", "Stability", "Energy above the LeMat-Bulk hull, mean of the ORB, MACE and UMA energy models."),
+    ("energy", "Energy", "How far the structures sit from the hull and from a local minimum."),
+    ("distribution", "Distribution", "How close the set is to the reference data."),
+    ("diversity", "Diversity", "How much of chemical and structural space the set covers."),
+    ("hhi", "Supply risk", "Concentration of the production and reserves of the elements used."),
+]
+
+# key: (source, label, unit, direction, group, digits, definition)
+# A rate's source is a count column, shown as a share of all submitted structures.
+RATES = {
+    "sun_msun": (None, "SUN + mSUN", "%", 1, "discovery", 2, "Stable or metastable, unique and novel."),
+    "sun": ("sun_count", "SUN", "%", 1, "discovery", 2, "Stable (energy above hull ≤ 0 eV/atom), unique within the set and absent from LeMat-Bulk."),
+    "msun": ("msun_count", "mSUN", "%", 1, "discovery", 2, "Metastable (0 < energy above hull ≤ 0.1 eV/atom), unique and novel. SUN structures are not counted again."),
+    "valid": ("overall_valid_count", "Valid", "%", 1, "validity", 2, "Passes every validity check: charge neutrality, interatomic distances and physical plausibility."),
+    "charge_neutral": ("charge_neutral_count", "Charge neutral", "%", 1, "validity", 2, "Charge-balanced under oxidation-state and bond-valence analysis."),
+    "distance_valid": ("distance_valid_count", "Distances", "%", 1, "validity", 2, "No two atoms closer than the minimum distance set by their radii."),
+    "plausibility_valid": ("plausibility_valid_count", "Plausible", "%", 1, "validity", 2, "Plausible density, lattice parameters, file format and symmetry."),
+    "unique": ("unique_count", "Unique", "%", 1, "novelty", 2, "Distinct from every other structure in the set (BAWL fingerprint)."),
+    "novel": ("novel_count", "Novel", "%", 1, "novelty", 2, "Absent from LeMat-Bulk, about 5 million known materials."),
+    "stable": ("stable_count", "Stable", "%", 1, "stability", 2, "Energy above hull ≤ 0 eV/atom."),
+    "unique_in_stable": ("unique_in_stable_count", "Stable, unique", "%", 1, "stability", 2, "Stable and unique within the set."),
+    "metastable": ("metastable_count", "Metastable", "%", 1, "stability", 2, "0 < energy above hull ≤ 0.1 eV/atom; stable structures are not counted."),
+    "unique_in_metastable": ("unique_in_metastable_count", "Metastable, unique", "%", 1, "stability", 2, "Metastable and unique within the set."),
+}
+VALUES = {
+    "ehull": ("stability_mean_above_hull", "E above hull", "eV/atom", -1, "energy", 3, "Mean energy above the LeMat-Bulk convex hull over the set."),
+    "ehull_std": ("stability_std_e_above_hull", "E above hull spread", "eV/atom", 0, "energy", 3, "Standard deviation of energy above hull across the set."),
+    "ehull_ensemble_std": ("stability_mean_ensemble_std", "Model disagreement", "eV/atom", 0, "energy", 3, "Mean standard deviation of energy above hull across the three energy models."),
+    "formation": ("mean_formation_energy", "Formation energy", "eV/atom", 0, "energy", 3, "Mean formation energy. Shown, not scored."),
+    "formation_std": ("formation_energy_std", "Formation energy spread", "eV/atom", 0, "energy", 3, "Standard deviation of formation energy across the set."),
+    "rmsd": ("mean_relaxation_RMSD", "Relaxation RMSD", "Å", -1, "energy", 3, "Mean displacement of the atoms when the energy models relax a structure; small means it was already near a minimum."),
+    "rmsd_std": ("relaxation_RMSE_std", "RMSD spread", "Å", 0, "energy", 3, "Standard deviation of the relaxation displacement across the set."),
+    "js": ("JSDistance", "JS distance", "", -1, "distribution", 3, "Jensen–Shannon distance to the reference on categorical properties: space groups, crystal systems and compositions."),
+    "mmd": ("MMD", "MMD", "", -1, "distribution", 4, "Maximum mean discrepancy to a 15,000-structure reference sample on volume and density."),
+    "fid": ("FrechetDistance", "Fréchet distance", "", -1, "distribution", 2, "Fréchet distance between energy-model embeddings of the set and of the reference."),
+    "element": ("element_diversity", "Elements", "", 1, "diversity", 3, "Element coverage: distinct elements used, out of 118 (the full periodic table)."),
+    "space_group": ("space_group_diversity", "Space groups", "", 1, "diversity", 3, "Space-group coverage: distinct space groups at a 0.1 Å tolerance, out of 230 (all crystallographic space groups). Relaxed scores take the mean over the three energy models' relaxed structures."),
+    "site": ("site_diversity", "Site number diversity", "", 1, "diversity", 1, "Vendi score of primitive-cell site counts: the effective number of distinct cell sizes."),
+    "size": ("physical_size_diversity", "Physical size", "", 1, "diversity", 3, "Mean normalised entropy of density, lattice parameters and packing fraction."),
+    "hhi_production": ("hhi_production_mean", "HHI production", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries producing the elements, mean over the set."),
+    "hhi_reserve": ("hhi_reserve_mean", "HHI reserves", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries holding the reserves, mean over the set."),
+    "hhi_combined": ("hhi_combined_mean", "HHI combined", "0–10", -1, "hhi", 2, "Production and reserve HHI combined. Shown, not scored."),
+}
+
+# Protocol v2 summary field behind each count and value above.
+V2_FIELDS = {
+    "sun": "raw_sun_count", "msun": "raw_msun_count", "valid": "n_valid",
+    "charge_neutral": "validity_charge_neutral_count", "distance_valid": "validity_min_distance_count",
+    "plausibility_valid": "validity_plausibility_count", "unique": "uniqueness_count", "novel": "novelty_count",
+    "stable": "stability_stable_count", "unique_in_stable": "sun_unique_in_stable_count",
+    "metastable": "sun_metastable_count",  # 0 < E above hull <= 0.1; stability_metastable_count includes the stable ones
+    "unique_in_metastable": "sun_unique_in_metastable_count",
+    "ehull": "stability_e_above_hull_mean", "ehull_std": "stability_e_above_hull_std",
+    "ehull_ensemble_std": "stability_ensemble_std_mean", "formation": "stability_formation_energy_mean",
+    "formation_std": "stability_formation_energy_std", "rmsd": "completed_relaxation_rmse_mean",
+    "rmsd_std": "completed_relaxation_rmse_std", "js": "distribution_js_distance_symprec0p1",
+    "mmd": "distribution_mmd", "fid": "distribution_frechet_distance", "element": "diversity_element_coverage",
+    "space_group": "diversity_space_group_coverage_symprec0p1", "site": "diversity_site_number_vendi",
+    "size": "diversity_physical_size", "hhi_production": "hhi_production_mean", "hhi_reserve": "hhi_reserve_mean",
+    "hhi_combined": "hhi_combined_mean",
+}
+V2_TRAINING = {"mp-20": "MP-20", "alex-mp-20": "Alex-MP-20"}
+# Structure viewer columns: 0/1 flags (null when not checked) and floats in eV/atom or Å.
+ENERGY_MODELS = ("orb", "mace", "uma")
+ATTEMPT_FLAGS = {
+    "valid": "valid", "charge_neutral": "charge_neutral", "min_distance_ok": "min_distance_ok",
+    "plausible": "physically_plausible", "unique": "unique", "novel": "novel", "sun": "raw_sun", "msun": "raw_msun",
+}
+ATTEMPT_FLOATS = {
+    "ehull": "e_above_hull_mean", "ehull_std": "e_above_hull_std", **{f"ehull_{m}": f"e_above_hull_{m}" for m in ENERGY_MODELS},
+    "formation": "formation_energy_mean", **{f"formation_{m}": f"formation_energy_{m}" for m in ENERGY_MODELS},
+    **{f"rmsd_{m}": f"relaxation_rmse_{m}" for m in ENERGY_MODELS},
+}
+# Per-attempt sums that must equal the board counts.
+ATTEMPT_COUNTS = {
+    "sun": "sun", "msun": "msun", "valid": "valid", "unique": "unique", "novel": "novel", "stable": "stable", "metastable": "metastable",
+    "charge_neutral": "charge_neutral", "min_distance_ok": "distance_valid", "plausible": "plausibility_valid",
+}
+# Protocol v2: each energy model's verdict on its own relaxed cell, as r_<flag>_<model>; their mean over the
+# models sums to the relaxed board counts.
+RELAXED_FLAGS = ("valid", "unique", "novel", "stable", "metastable", "sun", "msun")
+# Statistics page: per-attempt columns of the relaxed structures, per energy model, and the run-record
+# fields it shows. Paths, environment variables and hardware stay out.
+STATS_FLOATS = {
+    **{f"relaxed_ehull_{m}": f"relaxed_e_above_hull_{m}" for m in ENERGY_MODELS},
+    **{f"relaxed_formation_{m}": f"relaxed_formation_energy_{m}" for m in ENERGY_MODELS},
+}
+STATS_INTS = {
+    "space_group_001": "space_group_number",  # 0.01 Å tolerance; the viewer's space_group is at 0.1 Å
+    **{f"relaxed_space_group_{m}": f"relaxed_space_group_number_symprec0p1_{m}" for m in ENERGY_MODELS},
+    **{f"relaxed_space_group_001_{m}": f"relaxed_space_group_number_{m}" for m in ENERGY_MODELS},
+    **{f"converged_{m}": f"relaxation_converged_{m}" for m in ENERGY_MODELS},
+}
+RECORD = [
+    "protocol_version", "schema_version", "model_checkpoint", "energy_models", "energy_model_checkpoints", "energy_model_configs",
+    "run_name", "config_name", "timestamp", "benchmark_families", "result_file_name", "result_format", "result_sha256", "input_sha256", "input_row_count",
+]
+# v2 runs evaluated up to this date may show their structures. Later runs follow their manifest's
+# structures_visibility and stay anonymous without one.
+V2_PUBLIC_UNTIL = "2026-11-22"
+
+# Provisional score v0.1: T = Y (1 - λ + λ Q). Anchors are fixed, so a row's score
+# does not depend on the other rows.
+LAMBDA = 0.5
+SCORE_FAMILIES = [
+    ("energy", "Energy", 0.30, [("ehull", 2 / 3, "half_point", 0.1), ("rmsd", 1 / 3, "half_point", 0.2)]),
+    ("distribution", "Distribution", 0.25, [("js", 0.4, "half_point", 0.2), ("mmd", 0.3, "half_point", 0.005), ("fid", 0.3, "half_point", 1.5)]),
+    ("diversity", "Diversity", 0.35, [("element", 0.25, "ratio", 0.67), ("space_group", 0.25, "ratio", 0.75), ("site", 0.25, "ratio", 16), ("size", 0.25, "ratio", 0.19)]),
+    ("hhi", "Supply risk", 0.10, [("hhi_production", 0.5, "linear", 10), ("hhi_reserve", 0.5, "linear", 10)]),
+]
+DERIVED = {
+    "score": ("Score", "pts", 1, "score", 2, "Provisional total out of 100: the yield, half of it kept whatever the quality and half scaled by Q."),
+    "yield": ("Yield", "pts", 1, "score", 2, "SUN% + ½ mSUN%: 10 points per SUN structure and 5 per mSUN structure, averaged over all structures, times ten."),
+    "quality": ("Quality Q", "0–1", 1, "score", 3, "Weighted mean of the family grades: energy 0.30, distribution 0.25, diversity 0.35, supply risk 0.10."),
+    **{f"grade_{fid}": (f"{label} grade", "0–1", 1, fid, 2, f"Weighted mean of the {label.lower()} metric grades on fixed anchors.") for fid, label, _, _ in SCORE_FAMILIES},
+    "points_base": ("Yield base", "pts", 1, "score", 2, "Half of the yield, kept whatever the quality."),
+    **{f"points_{fid}": (f"{label} points", "pts", 1, "score", 2, f"Points earned by the {label.lower()} grade: Y λ w G.") for fid, label, _, _ in SCORE_FAMILIES},
+    "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
+    "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
+    "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board, not part of the score."),
+    "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board, not part of the score."),
+}
+
+# The ranking metric is prepended to every view by the board.
+VIEWS = [
+    # Overview: the ranking, then one headline per family; the tabs hold the rest.
+    ("overview", "Overview", "",
+     ["score", "sun_msun", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group"]),
+    ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
+     ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
+    ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
+     ["ehull", "ehull_ensemble_std", "rmsd", "grade_energy"]),
+    ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
+     ["js", "mmd", "fid", "grade_distribution"]),
+    ("diversity", "Diversity", "Coverage of elements and space groups and the spread of cell sizes.",
+     ["element", "space_group", "site", "size", "formula_types", "prototypes", "grade_diversity"]),
+    ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
+     ["hhi_production", "hhi_reserve", "grade_hhi"]),
+    ("points", "Points", "Where each row's score comes from: the yield base plus the points each quality family earns.",
+     ["score", "yield", "quality", "points_base", "points_energy", "points_distribution", "points_diversity", "points_hhi", "points_lost"]),
+]
+
+# Column groups drawn as a header row: (label, tooltip, columns).
+VIEW_GROUPS = {
+    "overview": [
+        ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
+        ("Energy", "Mean energy above the hull; more in the Energy tab.", ["ehull"]),
+        ("Distribution", "Distance to the reference on space groups, crystal systems and compositions; more in the Distribution tab.", ["js"]),
+        ("Diversity", "Space groups the set covers, out of 230 at a 0.1 Å tolerance; more in the Diversity tab.", ["space_group"]),
+    ],
+    "discovery": [
+        ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
+        ("Stable", "Energy above hull ≤ 0 eV/atom, then unique within the set, then novel: SUN.", ["stable", "unique_in_stable", "sun"]),
+        ("Metastable", "0 < energy above hull ≤ 0.1 eV/atom, then unique within the set, then novel: mSUN.", ["metastable", "unique_in_metastable", "msun"]),
+    ],
+}
+
+
+def grade(transform, anchor, x):
+    """Grade in [0, 1] on a fixed anchor; a missing value grades 0."""
+    if x is None or not math.isfinite(x):
+        return 0.0
+    if transform == "half_point":  # lower is better: 1 at 0, one half at the anchor
+        return 1 / (1 + max(x, 0) / anchor)
+    if transform == "ratio":  # higher is better: full marks from the anchor up
+        return min(1.0, max(x, 0) / anchor)
+    if transform == "linear":  # lower is better: 1 at 0, 0 at the anchor
+        return max(0.0, 1 - x / anchor)
+    raise ValueError(transform)
+
+
+def score(values, n, sun, msun):
+    """Score, its standard error, and the parts it adds up from."""
+    p_sun, p_msun = sun / n, msun / n
+    y = 100 * (p_sun + 0.5 * p_msun)
+    # Each structure earns 100, 50 or 0 (in percent units); Y is their mean.
+    se_y = math.sqrt(max(10_000 * p_sun + 2_500 * p_msun - y * y, 0) / n)
+    grades, metric_grades = {}, {}
+    for fid, _, _, metrics in SCORE_FAMILIES:
+        for key, weight, transform, anchor in metrics:
+            metric_grades[key] = grade(transform, anchor, values.get(key))
+        grades[fid] = sum(weight * metric_grades[key] for key, weight, _, _ in metrics)
+    q = sum(w * grades[fid] for fid, _, w, _ in SCORE_FAMILIES)
+    factor = 1 - LAMBDA + LAMBDA * q
+    out = {"score": y * factor, "yield": y, "quality": q, "points_base": y * (1 - LAMBDA), "points_lost": y * LAMBDA * (1 - q)}
+    for fid, _, w, _ in SCORE_FAMILIES:
+        out[f"grade_{fid}"] = grades[fid]
+        out[f"points_{fid}"] = y * LAMBDA * w * grades[fid]
+    return out, factor * se_y, metric_grades
+
+
+def number(x):
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def parse_list(text):
+    try:
+        value = ast.literal_eval(str(text))
+    except (ValueError, SyntaxError):
+        return []
+    return [str(v).strip() for v in value] if isinstance(value, (list, tuple)) else []
+
+
+def baseline_kind(notes):
+    notes = (notes or "").lower()
+    if "baseline" not in notes:
+        return None
+    if "non-ml" in notes:
+        return "nonml"
+    return "out" if "out of distribution" in notes else "in"
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9+]+", "-", str(text).lower()).strip("-")
+
+
+def tier(run):
+    """Provenance tier: who sampled the structures and what is public."""
+    if run["baseline"]:
+        return None
+    if run["sampled_by"] == "benchmark":
+        return "reproduced"
+    if run["checkpoint"]:
+        return "open"
+    return "paper" if run["paper"] else "samples"
+
+
+def measured(n, counts, values):
+    """Rates from counts, then the score and its parts."""
+    sun, msun = counts.get("sun") or 0, counts.get("msun") or 0
+    counts["sun_msun"] = sun + msun
+    values = {"n": n, **{k: None if c is None else 100 * c / n for k, c in counts.items()}, **values}
+    derived, se, metric_grades = score(values, n, sun, msun)
+    values.update(derived)
+    return {
+        "values": {k: (round(v, 6) if v is not None else None) for k, v in values.items()},
+        "counts": counts,
+        "metric_grades": {k: round(v, 4) for k, v in metric_grades.items()},
+        "se": round(se, 4),
+    }
+
+
+def relaxed_fields(v2):
+    """Board key -> the relaxed summary keys of the v2 column with the same raw key: the mean over the energy
+    models ("key") and each model's own ("models")."""
+    by_raw = {tuple(c["keys"]): c["relaxed"] for c in v2["columns"] if (c.get("relaxed") or {}).get("key")}
+    fields = {k: by_raw[(source,)] for k, source in V2_FIELDS.items() if (source,) in by_raw}
+    # The board's metastable leaves out the stable ones and the relaxed ratio includes them: they are subtracted.
+    fields["metastable"] = by_raw[("stability_metastable_count",)]
+    fields["sun_msun"] = by_raw[("raw_sun_count", "raw_msun_count")]
+    return fields
+
+
+def relaxed_measured(sub, n, counts, values, fields):
+    """The run measured on its relaxed structures: the mean over the energy models wherever the summary has a
+    relaxed version, the submitted structures' value elsewhere, and each model's own value for the tooltips."""
+    counts = {**counts, "unique_in_stable": None, "unique_in_metastable": None}
+    values = dict(values)
+    models = {}
+    for key, f in fields.items():
+        x = {m: number(sub.get(k)) for m, k in {"mean": f["key"], **f["models"]}.items()}
+        if key == "metastable":
+            s = fields["stable"]
+            s = {m: number(sub.get(k)) for m, k in {"mean": s["key"], **s["models"]}.items()}
+            x = {m: None if x[m] is None or s[m] is None else x[m] - s[m] for m in x}
+        mean = x.pop("mean")
+        rate = key in counts or key == "sun_msun"
+        if key in counts:
+            counts[key] = None if mean is None else mean * n
+        elif key in values:
+            values[key] = mean
+        models[key] = {m: None if v is None else round(100 * v if rate else v, 6) for m, v in x.items()}
+    assert counts["sun"] is not None and counts["msun"] is not None, f"{sub['submission_id']}: no relaxed SUN in the summary"
+    return {**measured(n, counts, values), "models": models}
+
+
+def stamp_date(stamp):
+    stamp = str(stamp or "")
+    return f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}" if re.match(r"\d{8}", stamp) else None
+
+
+def build_run(row, models):
+    n = number(row.get("n_structures"))
+    if not n:
+        return None
+    counts = {key: number(row.get(source)) for key, (source, *_rest) in RATES.items() if source}
+    values = {key: number(row.get(source)) for key, (source, *_rest) in VALUES.items()}
+    training = parse_list(row.get("training_set"))
+    kind = baseline_kind(row.get("notes"))
+    group = "Baseline" if kind else (training[0] if training in ([g] for g in TRAINING_GROUPS) else "Other")
+    notes = row.get("notes")
+    paper = row.get("paper_link")
+    model = str(row["model_name"]).strip()
+    prerelaxed = str(row.get("relaxed")).strip().lower() == "true"
+    meta = models.get(model, {})
+    paper = paper if isinstance(paper, str) and paper.startswith("http") else meta.get("paper")
+    run = {
+        "id": slug(" ".join([model, *training, "prerelaxed" if prerelaxed else ""])),
+        "model": model,
+        "training": training,
+        "group": group,
+        "baseline": kind,
+        "notes": notes if isinstance(notes, str) else None,
+        "paper": paper,
+        "code": meta.get("code"),
+        "checkpoint": meta.get("checkpoint"),
+        "sampled_by": meta.get("sampled_by"),
+        "family": None if kind else meta.get("family"),
+        "post_training": None if kind else meta.get("post_training", "none"),
+        "post_training_note": meta.get("post_training_note"),
+        "protocol": "v1",
+        "sampling": None,  # v2 manifests fill these
+        "compute": None,
+        "structures": None,
+        "prerelaxed": prerelaxed,
+        "run_name": str(row["run_name"]),
+        "date": stamp_date(row.get("timestamp")),
+        **measured(n, counts, values),
+    }
+    run["tier"] = tier(run)
+    return run
+
+
+def visibility(sub):
+    """v2 runs evaluated up to V2_PUBLIC_UNTIL are public; later ones follow their manifest."""
+    date = stamp_date(sub.get("timestamp"))
+    return sub.get("structures_visibility") or ("public" if date and date <= V2_PUBLIC_UNTIL else "anonymous")
+
+
+def export_structures(folder, run, counts, relaxed=None):
+    """Write the outcome of every attempt, and the atoms when the bundle has them, for the structure viewer;
+    with the run's relaxed mode, each energy model's relaxed outcome too."""
+    import pandas as pd
+
+    df = pd.read_parquet(folder / "structures.parquet").sort_values("attempt_index", ignore_index=True)
+    n = len(df)
+    assert df.attempt_index.tolist() == list(range(n)) and n == run["values"]["n"], f"{folder}: attempts must be 0..{run['values']['n'] - 1}"
+    if "lattice" not in df and (PACKAGE / "raw" / f"{folder.name}.csv.gz").exists():
+        package_geometry(df, folder.name)
+    value =lambda x, f: None if x is None or (not hasattr(x, "__len__") and pd.isna(x)) else f(x)
+    statuses = list(dict.fromkeys(df.status))
+    # Why an energy model left an attempt out of its relaxed metrics.
+    why = [f"relaxed_reason_{m}" for m in ENERGY_MODELS if f"relaxed_reason_{m}" in df]
+    reasons = [None, *sorted(set(df.status_reason.dropna()) | set(df.raw_reason.dropna()) | {x for c in why for x in df[c].dropna()})]
+    e = df.e_above_hull_mean
+    cols = {
+        "status": [statuses.index(x) for x in df.status],
+        "reason": [reasons.index(value(x, str)) for x in df.status_reason],
+        "raw_reason": [reasons.index(value(x, str)) for x in df.raw_reason],
+        "formula": [value(x, str) for x in df.reduced_formula],
+        "n_sites": [value(x, int) for x in df.n_sites],
+        # Symmetry at 0.1 Å tolerance, as in the distribution metrics; raw structures are rarely exact.
+        "space_group": [value(x, int) for x in df.get("space_group_number_symprec0p1", df.space_group_number)],
+        **{k: [value(x, lambda b: int(bool(b))) for x in df[c]] for k, c in ATTEMPT_FLAGS.items()},
+        "stable": [value(x, lambda v: int(v <= 0)) for x in e],
+        "metastable": [value(x, lambda v: int(0 < v <= 0.1)) for x in e],
+        **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in ATTEMPT_FLOATS.items()},
+    }
+    for key, count in ATTEMPT_COUNTS.items():
+        assert sum(filter(None, cols[key])) == counts[count], f"{run['id']}: {key} sums to {sum(filter(None, cols[key]))}, the board says {counts[count]}"
+    if relaxed and all(f"relaxed_{k}_{m}" in df for k in RELAXED_FLAGS for m in ENERGY_MODELS):
+        for m in ENERGY_MODELS:
+            flag = lambda k: df[f"relaxed_{k}_{m}"].fillna(False).astype(bool)
+            for k in RELAXED_FLAGS:  # the relaxed metastable includes the stable ones and the board's does not
+                cols[f"r_{k}_{m}"] = (flag(k) & ~flag("stable") if k == "metastable" else flag(k)).astype(int).tolist()
+            for k, c in {"ehull": "relaxed_e_above_hull", "formation": "relaxed_formation_energy"}.items():
+                cols[f"r_{k}_{m}"] = [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[f"{c}_{m}"]]
+            cols[f"r_reason_{m}"] = [reasons.index(value(x, str)) for x in df[f"relaxed_reason_{m}"]]
+        for k in RELAXED_FLAGS:
+            if k in relaxed["models"] and relaxed["counts"].get(k) is not None:
+                mean = sum(sum(cols[f"r_{k}_{m}"]) for m in ENERGY_MODELS) / len(ENERGY_MODELS)
+                assert abs(mean - relaxed["counts"][k]) < 1e-6 * n, f"{run['id']}: relaxed {k} sums to {mean}, the board says {relaxed['counts'][k]}"
+    geometry = {"lattice", "species", "frac_coords"} <= set(df.columns)
+    if geometry:
+        cols["n_sites_primitive"] = primitive_sites(df, run["run_name"])
+        types = structure_types(df, run["run_name"])
+        valid = [x == 1 for x in cols["valid"]]
+        for mode, cells in {"raw": ["raw"], "relaxed": [m for m in ENERGY_MODELS if m in types]}.items():
+            v = [vendi(types[k], [ok and not x.startswith("1:") for x, ok in zip(types[k], valid)]) for k in cells]  # P1 left out, see the definition
+            run["modes"][mode]["values"].update({"formula_types": vendi(types["anon"], valid), "prototypes": sum(v) / len(v) if v and None not in v else None})
+    relaxed = [m for m in ENERGY_MODELS if geometry and {f"relaxed_lattice_{m}", f"relaxed_frac_coords_{m}"} <= set(df.columns)]
+    STRUCTURES.mkdir(parents=True, exist_ok=True)
+    write(STRUCTURES / f"{run['id']}.json.gz", {"run": run["id"], "n": n, "geometry": geometry, "relaxed_geometry": relaxed, "statuses": statuses, "reasons": reasons, "columns": cols})
+    if geometry:
+        # Lattice rows a, b, c in Å; species index into elements; fractional coordinates flat, three per site.
+        elements = sorted({x for s in df.species if s is not None for x in s})
+        index = {x: i for i, x in enumerate(elements)}
+        write(STRUCTURES / f"{run['id']}.geo.json.gz", {
+            "elements": elements,
+            "lattice": [value(x, lambda v: [round(float(a), 4) for a in v]) for x in df.lattice],
+            "species": [value(x, lambda v: [index[a] for a in v]) for x in df.species],
+            "frac": [value(x, lambda v: [round(float(a), 4) + 0.0 for a in v]) for x in df.frac_coords],
+        })
+    # Each energy model's relaxed cell, loaded on demand; atoms and species as in <id>.geo.json.gz.
+    for m in relaxed:
+        write(STRUCTURES / f"{run['id']}.geo-{m}.json.gz", {
+            "lattice": [value(x, lambda v: [round(float(a), 4) for a in v]) for x in df[f"relaxed_lattice_{m}"]],
+            "frac": [value(x, lambda v: [round(float(a), 4) + 0.0 for a in v]) for x in df[f"relaxed_frac_coords_{m}"]],
+        })
+    run["structures"]["url"] = f"#/s/{run['id']}"
+    # The same reasons for the statistics page, as an index into relaxed_reasons.
+    relaxed_reasons = [None, *sorted({x for c in why for x in df[c].dropna()})]
+    refs = hull_references(df.reduced_formula)
+    export_stats(folder, run, relaxed_reasons, {
+        **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in STATS_FLOATS.items() if c in df},
+        **{k: [value(x, int) for x in df[c]] for k, c in STATS_INTS.items() if c in df},
+        **{c: [relaxed_reasons.index(value(x, str)) for x in df[c]] for c in why},
+        **refs,
+        **({f"type_{k}": v for k, v in types.items()} if geometry else {}),
+    })
+
+
+def prototype(cell):
+    """Wyckoff prototype of one cell (lattice rows flat, fractional coordinates flat, species) at 0.1 Å, "" without a structure
+    or a symmetry: the space group, then the Wyckoff letters of each element's orbits. Ali's ``symmetry_labels`` in
+    ``sun_variants.py``, so the board and the SUN v2 study label structures the same way."""
+    import spglib
+
+    lattice, frac, species = cell
+    if lattice is None:
+        return ""
+    kinds = {x: i for i, x in enumerate(dict.fromkeys(species))}
+    numbers = [kinds[x] for x in species]
+    ds = spglib.get_symmetry_dataset(([lattice[0:3], lattice[3:6], lattice[6:9]], [frac[3 * k : 3 * k + 3] for k in range(len(species))], numbers), symprec=0.1)
+    if ds is None:
+        return ""
+    orbits = {}
+    for i, rep in enumerate(ds.equivalent_atoms):
+        orbits.setdefault(rep, (numbers[i], ds.wyckoffs[i]))
+    by_element = {}
+    for z, letter in orbits.values():
+        by_element.setdefault(z, []).append(letter)
+    return f"{ds.number}:" + ".".join(sorted("".join(sorted(v)) for v in by_element.values()))
+
+
+def structure_types(df, run_name):
+    """Anonymous formula (pymatgen's) and Wyckoff prototype of every attempt, the prototype for the raw cell and each energy
+    model's relaxed cell, "" where there is none. Kept in TYPES by run_name, so a run is labelled once, on its first build."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    from pymatgen.core import Composition
+
+    cache = json.loads(gzip.decompress(TYPES.read_bytes())) if TYPES.exists() else {}
+    if run_name not in cache:
+        out = {"anon": [Composition(f).anonymized_formula if isinstance(f, str) else "" for f in df.reduced_formula]}
+        cells = {"raw": (df.lattice, df.frac_coords), **{m: (df[f"relaxed_lattice_{m}"], df[f"relaxed_frac_coords_{m}"]) for m in ENERGY_MODELS if f"relaxed_lattice_{m}" in df}}
+        with ProcessPoolExecutor() as pool:
+            for k, (lattice, frac) in cells.items():
+                out[k] = list(pool.map(prototype, zip(lattice, frac, df.species), chunksize=256))
+        cache[run_name] = out
+        TYPES.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
+    return cache[run_name]
+
+
+def vendi(labels, keep):
+    """Vendi score of the labels kept, the exponential of their Shannon entropy, as the evaluator's
+    ``compute_vendi_score_with_uncertainty``; None when nothing is kept."""
+    k = Counter(x for x, ok in zip(labels, keep) if ok and x)
+    n = sum(k.values())
+    return round(math.exp(-sum(c / n * math.log(c / n) for c in k.values())), 4) if n else None
+
+
+def primitive_sites(df, run_name):
+    """Sites in each attempt's primitive cell at 0.1 Å (spglib, the call behind pymatgen's ``find_primitive``), None without a
+    structure. Taken from the run's own ``n_sites_primitive`` when the results have it, else from PRIMITIVE_SITES, which keeps
+    what earlier builds computed so a new run costs about a minute once."""
+    import spglib
+
+    if "n_sites_primitive" in df:
+        return [None if x is None or math.isnan(x) else int(x) for x in df.n_sites_primitive]
+    cache = json.loads(gzip.decompress(PRIMITIVE_SITES.read_bytes())) if PRIMITIVE_SITES.exists() else {}
+    if run_name not in cache:
+        def count(lattice, frac, species):
+            if lattice is None:
+                return None
+            kinds = {x: i for i, x in enumerate(dict.fromkeys(species))}
+            cell = ([lattice[0:3], lattice[3:6], lattice[6:9]], [frac[3 * k : 3 * k + 3] for k in range(len(species))], [kinds[x] for x in species])
+            p = spglib.standardize_cell(cell, to_primitive=True, symprec=0.1, angle_tolerance=5)
+            return None if p is None else len(p[2])
+
+        cache[run_name] = [count(*x) for x in zip(df.lattice, df.frac_coords, df.species)]
+        PRIMITIVE_SITES.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
+    out = cache[run_name]
+    assert all(p is None or number(n) is None or number(n) % p == 0 for p, n in zip(out, df.n_sites)), f"{run_name}: a primitive cell does not divide its cell"
+    return out
+
+
+@functools.cache
+def hull_systems(m):
+    """How many reference phases each chemical system holds in energy model m's hull, from the dataset the evaluator's
+    ``_retrieve_df`` loads; downloaded once and kept in the Hugging Face cache."""
+    import pandas as pd
+    from huggingface_hub import hf_hub_download
+
+    path = hf_hub_download(HULL_REPO, f"data/{HULLS[m]}-00000-of-00001.parquet", repo_type="dataset")
+    return Counter(frozenset(x) for x in pd.read_parquet(path, columns=["species_at_sites"]).species_at_sites)
+
+
+def hull_references(formulas):
+    """For each attempt and energy model, the reference phases in its exact chemical system (Li-Fe-P-O for LiFePO4, not
+    its subsystems); with none, its hull comes from lower-order phases only. None without a formula."""
+    systems = [frozenset(re.findall(r"[A-Z][a-z]?", f)) if isinstance(f, str) else None for f in formulas]
+    return {f"hull_refs_{m}": [None if e is None else hull_systems(m).get(e, 0) for e in systems] for m in ENERGY_MODELS}
+
+
+def package_geometry(df, sid):
+    """Add a snapshot run's atoms from the geometry package, in the bundle layout (lattice rows and
+    fractional coordinates flat). The package is plain data read as JSON and arrays, never as objects;
+    the asserts hold it to the run's attempts, site counts and site order."""
+    import pandas as pd
+
+    raw = pd.read_csv(PACKAGE / "raw" / f"{sid}.csv.gz")
+    assert raw.sample_id.str.rsplit("_", n=1).str[1].astype(int).tolist() == df.attempt_index.tolist(), sid
+    d = [json.loads(x) if isinstance(x, str) else None for x in raw.structure]  # empty: no structure parsed
+    assert all(len(s["species"]) == 1 and s["species"][0]["occu"] == 1 for x in d if x for s in x["sites"]), f"{sid}: disordered site"
+    df["species"] = [x and [s["species"][0]["element"] for s in x["sites"]] for x in d]
+    df["lattice"] = [x and [a for row in x["lattice"]["matrix"] for a in row] for x in d]
+    df["frac_coords"] = [x and [a for s in x["sites"] for a in s["abc"]] for x in d]
+    n_sites = df.n_sites.notna()
+    assert (df.species[n_sites].map(len) == df.n_sites[n_sites]).all(), f"{sid}: site counts differ"
+    flat = lambda v: [a for row in v for a in row]
+    rel = pd.read_parquet(PACKAGE / "relaxed" / f"{sid}.relaxed_structures.parquet", columns=["attempt_index", "model", "species", "lattice", "frac_coords"])
+    for m, g in rel.groupby("model"):
+        g = g.set_index("attempt_index")
+        assert all(list(s) == df.species[i] for i, s in g.species.items()), f"{sid}: {m} reorders sites"
+        df[f"relaxed_lattice_{m}"] = df.attempt_index.map(g.lattice.map(flat))
+        df[f"relaxed_frac_coords_{m}"] = df.attempt_index.map(g.frac_coords.map(flat))
+
+
+def export_stats(folder, run, relaxed_reasons, columns):
+    """Write site/data/stats/<id>.json for the statistics page: every summary value, the run record,
+    the sample-size curves when the run has them, and the per-attempt columns of the relaxed structures."""
+    read = lambda name: json.loads((folder / name).read_text()) if (folder / name).exists() else None
+    clean = lambda v: None if isinstance(v, float) and not math.isfinite(v) else v
+    # `details` holds the evaluator's paths; drop any other text that looks like a local path too.
+    # No local paths, no hardware.
+    summary = {k: clean(v) for k, v in read("summary.json").items() if k not in ("details", "timing_gpu") and not (isinstance(v, str) and re.search(r"(^|\s)[/~]", v))}
+    record = read("run.json") or {}
+    benchmarks = record.get("benchmarks") or {}
+    sun = (benchmarks.get("sun") or {}).get("metadata") or {}
+    curves = read("sample_size_curves.json")
+    for series in (s for g in (curves or {}).get("geometries", {}).values() for s in g.values()):
+        for k, xs in series.items():
+            series[k] = [None if x is None else round(x, 5) for x in xs]
+    STATS.mkdir(parents=True, exist_ok=True)
+    write(STATS / f"{run['id']}.json.gz", {
+        "run": run["id"],
+        "summary": summary,
+        "record": {
+            **{k: record[k] for k in RECORD if record.get(k) is not None},
+            "energy_model_configs": {m: {k: v for k, v in c.items() if k != "device"} for m, c in (record.get("energy_model_configs") or {}).items()} or None,
+            "sun_thresholds": {k: sun[k] for k in ("stability_threshold", "metastability_threshold") if k in sun},
+            "failed_families": sorted(k for k, b in benchmarks.items() if b and b.get("error")),
+        },
+        "curves": curves,
+        "relaxed_reasons": relaxed_reasons,
+        "columns": columns,
+    })
+
+
+def write(path, obj):
+    """Write one run's page data gzipped. mtime=0 keeps the bytes the same when the data is,
+    so an unchanged run does not change on the Space."""
+    path.write_bytes(gzip.compress(json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(), mtime=0))
+
+
+def subsystems(system):
+    """Every chemical system made of some of the elements of system, itself included."""
+    s = sorted(system)
+    return [frozenset(c) for k in range(1, len(s) + 1) for c in itertools.combinations(s, k)]
+
+
+def stable_ids(entries):
+    """The immutable_id of the entries [(id, composition, energy)] on their convex hull."""
+    from pymatgen.analysis.phase_diagram import PDEntry, PhaseDiagram
+    from pymatgen.core import Composition
+
+    return [e.name for e in PhaseDiagram([PDEntry(Composition(c), energy, name=i) for i, c, energy in entries]).stable_entries]
+
+
+def hull_offsets(task):
+    """Each structure's E above hull from the phases of one chemical system, minus the run's: (energy model,
+    [(raw or relaxed, difference)]). The hull at a composition is its lowest-energy mix of phases, a linear
+    program as on the page; pymatgen's PhaseDiagram stalls on the systems of ten and more elements some runs have."""
+    from pymatgen.core import Composition
+    from scipy.optimize import linprog
+
+    m, phases, structures = task
+    els = sorted({el for f, _ in phases for el in re.findall(r"[A-Z][a-z]?", f)})
+    fractions = lambda f: [Composition(f).get_atomic_fraction(el) for el in els]
+    mix = [list(x) for x in zip(*map(fractions, (f for f, _ in phases)))]
+    hull = functools.cache(lambda f: linprog([ef for _, ef in phases], A_eq=mix, b_eq=fractions(f), bounds=(0, None), method="highs").fun)
+    return m, [(mode, ef - hull(f) - e) for mode, f, ef, e in structures]
+
+
+def export_hulls(parquets):
+    """Write the LeMat-Bulk phases on each energy model's convex hull that the structure viewer needs, then
+    check that they give back every structure's E above hull.
+
+    A phase on the hull of its own chemical system is on the hull of every system containing it, so each is
+    written once, as [id, formula, E_f ORB, E_f MACE, E_f UMA] in eV/atom (null where it is not on that
+    model's hull), to HULL/<El>.json.gz for the element of it the viewer's structures use least. A system's
+    hull is then the phases in its elements' files made only of its elements. E_f is against the evaluator's
+    PBE elemental energies, as the structures' formation energies are; any shared reference leaves the hull
+    distances unchanged."""
+    from multiprocessing import Pool
+
+    import pandas as pd
+    import pyarrow.parquet as pq
+    from huggingface_hub import hf_hub_download
+    from pymatgen.core import Composition
+
+    mu = {el: v["pbe"] for el, v in json.loads(ELEMENT_ENERGIES.read_text()).items()}
+    keys = [f"{a}_{m}" for m in ENERGY_MODELS for a in ("formation_energy", "e_above_hull", "relaxed_formation_energy", "relaxed_e_above_hull")]
+    df = pd.concat([pd.read_parquet(p, columns=[c for c in ["reduced_formula", *keys] if c in pq.read_schema(p).names]) for p in parquets], ignore_index=True)
+    df = df[df.reduced_formula.notna()].reset_index(drop=True)
+    df["system"] = [frozenset(re.findall(r"[A-Z][a-z]?", f)) for f in df.reduced_formula]
+    use = Counter(el for s in df.system for el in s)
+    systems = set(df.system)
+    phases = defaultdict(lambda: [None] * (1 + len(ENERGY_MODELS)))  # immutable_id -> [formula, E_f per energy model]
+    with Pool(8) as pool:
+        for k, m in enumerate(ENERGY_MODELS, 1):
+            split = pd.read_parquet(hf_hub_download(HULL_REPO, f"data/{HULLS[m]}-00000-of-00001.parquet", repo_type="dataset"), columns=["immutable_id", "energy", "species_at_sites"])
+            entries = {i: (dict(Counter(sp)), float(e)) for i, e, sp in zip(split.immutable_id, split.energy, split.species_at_sites)}
+            by_system = defaultdict(list)
+            for i, (c, e) in entries.items():
+                by_system[frozenset(c)].append((i, c, e))
+            need = {s for v in systems for s in subsystems(v) if s in by_system}
+            for ids in pool.imap_unordered(stable_ids, ([x for s in subsystems(p) for x in by_system.get(s, ())] for p in need), chunksize=64):
+                for i in ids:
+                    c, e = entries[i]
+                    row = phases[i]
+                    formula = Composition(c).reduced_formula
+                    assert row[0] in (None, formula), f"{i} is {row[0]} in one hull and {formula} in another"
+                    row[0] = formula
+                    row[k] = round((e - sum(n * mu[el] for el, n in c.items())) / sum(c.values()), 5) + 0.0
+        files = {el: [] for el in use}
+        for i, row in sorted(phases.items(), key=lambda x: (x[1][0], x[0])):
+            files[min(set(re.findall(r"[A-Z][a-z]?", row[0])), key=lambda el: (use[el], el))].append([i, *row])
+        HULL.mkdir(parents=True, exist_ok=True)
+        for el, rows in files.items():
+            write(HULL / f"{el}.json.gz", rows)
+        # The check reads the files back and picks each system's phases the way the page does.
+        shipped = {el: [(frozenset(re.findall(r"[A-Z][a-z]?", r[1])), r) for r in json.loads(gzip.decompress((HULL / f"{el}.json.gz").read_bytes()))] for el in files}
+
+        def tasks():
+            for v, g in df.groupby("system", sort=False):
+                rows = [r for el in v for s, r in shipped[el] if s <= v]
+                for k, m in enumerate(ENERGY_MODELS, 2):
+                    structures = [
+                        (mode, f, ef, e)
+                        for mode, a in (("raw", ""), ("relaxed", "relaxed_"))
+                        if f"{a}e_above_hull_{m}" in g
+                        for f, ef, e in zip(g.reduced_formula, g[f"{a}formation_energy_{m}"], g[f"{a}e_above_hull_{m}"])
+                        if pd.notna(ef) and pd.notna(e)
+                    ]
+                    if structures:
+                        yield m, [(r[1], r[k]) for r in rows if r[k] is not None], structures
+
+        offsets = defaultdict(list)
+        for m, out in pool.imap_unordered(hull_offsets, tasks(), chunksize=64):
+            for mode, x in out:
+                offsets[m, mode].append(abs(x))
+    for (m, mode), xs in sorted(offsets.items()):
+        xs.sort()
+        print(f"hull check {m} {mode}: {len(xs)} structures, |E above hull - run's| median {xs[len(xs) // 2]:.1e}, max {xs[-1]:.1e} eV/atom, {sum(x > 1e-4 for x in xs)} above 1e-4")
+    assert all(xs[-1] < 1e-4 for xs in offsets.values()), "the hull files do not give back the runs' E above hull"
+    size = sum(p.stat().st_size for p in HULL.glob("*.json.gz"))
+    print(f"{len(phases)} hull phases in {len(files)} files -> {HULL} ({size / 1e6:.1f} MB, largest {max(p.stat().st_size for p in HULL.glob('*.json.gz')) / 1e3:.0f} kB)")
+
+
+def stats_fields(v2):
+    """What every statistics page shares: the meaning of each summary field, the metrics with relaxed
+    values and the attempt statuses."""
+    relaxed = [
+        {"label": c["label"], "kind": c["kind"], "unit": c["unit"], "keys": c["keys"], "denominator": c.get("denominator"),
+         "key": c["relaxed"]["key"], "models": c["relaxed"]["models"], "provisional": bool(c["relaxed"].get("provisional"))}
+        for c in v2["columns"] if (c.get("relaxed") or {}).get("key")
+    ]
+    return {"fields": v2["summary_fields"], "relaxed": relaxed, "statuses": v2["statuses"], "energy_models": v2["energy_models"]}
+
+
+def build_v2_run(sub, models, v1_papers, fields):
+    """One protocol v2 run from its submission record merged with its summary, measured on the relaxed
+    structures by default and on the submitted ones in its raw mode."""
+    n = sub["n_attempts"]
+    counts = {key: number(sub.get(V2_FIELDS[key])) for key, (source, *_rest) in RATES.items() if source}
+    values = {key: number(sub.get(V2_FIELDS[key])) for key in VALUES}
+    modes = {"relaxed": relaxed_measured(sub, n, counts, values, fields), "raw": {**measured(n, counts, values), "models": None}}
+    model = {"Oqmd": "OQMD"}.get(sub["model_name"], sub["model_name"])
+    meta = models.get(model, {})
+    source = sub["sample_source"]
+    kind = sub.get("baseline") or ("in" if source == "database_draw" else None)
+    label = V2_TRAINING.get(sub["training_set"])
+    note = (sub.get("training_set_note") or "").strip()
+    training = [] if kind else [label] if label else [note.split(" (")[0]]
+    checkpoint = meta.get("checkpoint")
+    sampled_by = {"sampled_pretrained": "benchmark", "sampled_own_training": "benchmark", "sampled_own_model": "benchmark" if checkpoint else "submitter"}.get(source)
+    sampling = re.sub(r"^ours; ", "", sub.get("sampling_note") or "") or None
+    seconds = number(sub.get("gpu_seconds_per_1000"))
+    date = stamp_date(sub.get("timestamp"))
+    notes = (sampling[0].upper() + sampling[1:] + ".") if kind else f"Training data: {note}." if note and note.lower() != (label or "").lower() else None
+    fid_models = [m.upper() for m in ("orb", "mace", "uma") if sub.get(f"distribution_frechet_distance_{m}") is not None]
+    if 0 < len(fid_models) < 3:  # The scorer drops a model from the FID when any structure lacks its embedding.
+        notes = " ".join(filter(None, [notes, f"FID averages {' and '.join(fid_models)} only, so it is not comparable with other runs."]))
+    run = {
+        "id": slug(" ".join([model, *training, "v2"])),
+        "model": model,
+        "training": training,
+        "group": "Baseline" if kind else label or "Other",
+        "baseline": kind,
+        "notes": notes,
+        "paper": sub.get("paper_url") or meta.get("paper") or v1_papers.get(model),
+        "code": sub.get("code_url") or meta.get("code"),
+        "checkpoint": checkpoint,
+        "sampled_by": sampled_by,
+        "family": None if kind else meta.get("family"),
+        "post_training": None if kind else meta.get("post_training", "none"),
+        "post_training_note": meta.get("post_training_note"),
+        "protocol": "v2",
+        "sampling": None if kind else {"note": sampling, "raw": bool(sub.get("raw"))},
+        "compute": None if seconds is None else {"gpu": sub.get("timing_gpu"), "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": sub.get("timing_precision")},
+        "structures": {"visibility": visibility(sub)},
+        "prerelaxed": False,
+        "run_name": sub["run_name"],
+        "date": date,
+        **modes["relaxed"],
+        "modes": modes,
+    }
+    run["tier"] = tier(run)
+    if run["structures"]["visibility"] == "public":
+        export_structures(sub["folder"], run, modes["raw"]["counts"], modes["relaxed"])
+    return run
+
+
+# One plain sentence per column, shown first in its tooltip; the definition above stays as the detail.
+PLAIN = {
+    "sun_msun": "How many of the generated structures are new materials that could plausibly exist. The main ranking.",
+    "sun": "New, distinct materials predicted to be stable: no mix of known materials with the same elements has lower energy.",
+    "msun": "New, distinct materials just short of stable (within 0.1 eV/atom), close enough that many could still be made.",
+    "valid": "Structures that pass basic physical sanity checks.",
+    "charge_neutral": "The charges of the ions balance, as in real compounds.",
+    "distance_valid": "No two atoms are unrealistically close.",
+    "plausibility_valid": "Density, cell shape and symmetry look like those of a real crystal.",
+    "unique": "Structures that do not repeat another structure of the same submission.",
+    "novel": "Structures not already among the 5 million known materials of LeMat-Bulk.",
+    "stable": "Structures predicted to be stable, whether new or already known.",
+    "unique_in_stable": "Stable structures, each repeat counted once.",
+    "metastable": "Structures just short of stable (within 0.1 eV/atom of the hull), whether new or already known. Stable structures are not counted here.",
+    "unique_in_metastable": "Metastable structures, each repeat counted once.",
+    "ehull": "On average, how far the structures are from being stable.",
+    "ehull_std": "How much that distance from stability varies between structures.",
+    "ehull_ensemble_std": "How much the three energy models disagree; high values mean the energies are less certain.",
+    "formation": "Average energy released when the structures form from their elements. Shown for context.",
+    "formation_std": "How much the formation energy varies between structures.",
+    "rmsd": "How far the atoms move when a structure settles into its nearest energy minimum; small means it was generated close to equilibrium.",
+    "rmsd_std": "How much that movement varies between structures.",
+    "js": "How closely the mix of symmetries and compositions matches known materials.",
+    "mmd": "How closely the spread of volumes and densities matches known materials.",
+    "fid": "How much the structures resemble known materials, as seen by the energy models.",
+    "element": "How much of the periodic table the structures use.",
+    "space_group": "How many different crystal symmetries the structures cover.",
+    "site": "How varied the structures are in the number of atoms per cell.",
+    "formula_types": "How varied the structures are in their formula type.",
+    "prototypes": "How varied the structures are in their crystal prototype.",
+    "size": "How varied the structures are in density and cell size.",
+    "hhi_production": "How much the production of the elements used is concentrated in a few countries.",
+    "hhi_reserve": "How much the known reserves of the elements used are concentrated in a few countries.",
+    "hhi_combined": "Production and reserve concentration together. Shown for context.",
+    "score": "Provisional overall score: the discovery yield, adjusted by the quality of the rest of the set.",
+    "yield": "Discovery points: full for each new stable structure, half for each new metastable one.",
+    "quality": "One grade from 0 to 1 for everything beyond discovery: energy, distribution, diversity and supply risk.",
+    "grade_energy": "How well the set does on the energy metrics, from 0 to 1.",
+    "grade_distribution": "How closely the set matches known materials, from 0 to 1.",
+    "grade_diversity": "How varied the set is, from 0 to 1.",
+    "grade_hhi": "How low the supply risk of the elements used is, from 0 to 1.",
+    "points_base": "The half of the yield every run keeps, whatever its quality.",
+    "points_energy": "Score points earned by the energy grade.",
+    "points_distribution": "Score points earned by the distribution grade.",
+    "points_diversity": "Score points earned by the diversity grade.",
+    "points_hhi": "Score points earned by the supply risk grade.",
+    "points_lost": "Yield points lost to imperfect quality.",
+    "n": "How many structures were submitted.",
+}
+
+
+def columns(fields):
+    cols = []
+    for key, (_, label, unit, direction, group, digits, definition) in RATES.items():
+        cols.append(dict(key=key, label=label, unit=unit, dir=direction, group=group, digits=digits, kind="rate", def_=definition))
+    for key, (_, label, unit, direction, group, digits, definition) in VALUES.items():
+        cols.append(dict(key=key, label=label, unit=unit, dir=direction, group=group, digits=digits, kind="value", def_=definition))
+    for key, (label, unit, direction, group, digits, definition) in DERIVED.items():
+        kind = "grade" if key.startswith("grade_") or key == "quality" else "points" if unit == "pts" else "value"
+        cols.append(dict(key=key, label=label, unit=unit, dir=direction, group=group, digits=digits, kind=kind, def_=definition))
+    for c in cols:
+        # Whether the column changes with the v2 Raw | Relaxed switch, and whether its relaxed value is provisional.
+        c["relaxed"] = ("mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_hhi"))
+                        else "none" if c["key"] in ("unique_in_stable", "unique_in_metastable") else "raw")
+        c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional")) or c["key"] in ("score", "yield") or c["key"].startswith("points_")
+        c["experimental"] = c["key"] in DERIVED and c["key"] != "n"
+        c["plain"] = PLAIN[c["key"]]
+    return [{("def" if k == "def_" else k): v for k, v in c.items()} for c in cols]
+
+
+def board(rows, v2, snapshot, models):
+    runs = [run for run in (build_run(row, models) for row in rows) if run]
+    v1_papers = {r["model"]: r["paper"] for r in runs if r["paper"]}
+    fields = relaxed_fields(v2)
+    runs += [build_v2_run(sub, models, v1_papers, fields) for sub in v2["submissions"]]
+    unknown = sorted({r["model"] for r in runs if not r["baseline"]} - set(models))
+    if unknown:
+        print(f"not in {MODELS.name}: {', '.join(unknown)}")
+    ids = [run["id"] for run in runs]
+    assert len(ids) == len(set(ids)), f"run ids must be unique: {sorted(i for i in ids if ids.count(i) > 1)}"
+    cols = columns(fields)
+    keys = {c["key"] for c in cols}
+    assert all(k in keys for *_, view_cols in VIEWS for k in view_cols)
+    assert all(k in dict((v, c) for v, *_, c in VIEWS)[vid] for vid, groups in VIEW_GROUPS.items() for *_, gc in groups for k in gc)
+    return {
+        "snapshot": snapshot,
+        "source": RESULTS_REPO,
+        "standard_n": STANDARD_N,
+        "protocols": PROTOCOLS,
+        "protocol_caveats": {"v2": v2["provisional_note"]},
+        "training_groups": TRAINING_GROUPS + ["Other"],
+        "training_sets": {k: v for k, v in json.loads(TRAINING_SETS.read_text()).items() if k != "_comment"},
+        "groups": [dict(id=g, label=label, description=d) for g, label, d in GROUPS],
+        "columns": cols,
+        "views": [dict(id=v, label=label, description=d, columns=c, experimental=v == "points", groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
+        "score": {
+            "version": "0.1",
+            "status": "provisional",
+            "lambda": LAMBDA,
+            "points": {"sun": 10, "msun": 5},
+            "families": [
+                dict(id=fid, label=label, weight=w, metrics=[dict(key=k, weight=round(mw, 4), transform=t, anchor=a) for k, mw, t, a in metrics])
+                for fid, label, w, metrics in SCORE_FAMILIES
+            ],
+        },
+        "runs": sorted(runs, key=lambda r: -r["values"]["sun_msun"]),
+    }
+
+
+def main():
+    import pandas as pd
+    from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+
+    api = HfApi()
+    names = [n for n in api.list_repo_files(RESULTS_REPO, repo_type="dataset") if "/" not in n and n.endswith(".csv")]
+    rows = []
+    for name in names:
+        frame = pd.read_csv(hf_hub_download(RESULTS_REPO, name, repo_type="dataset"))
+        rows += frame.astype(object).where(frame.notna(), None).to_dict("records")
+    root = Path(snapshot_download(V2_REPO, repo_type="space", allow_patterns=["data/index.json", "data/*/summary.json", "data/*/run.json", "data/*/sample_size_curves.json"])) / "data"
+    v2 = json.loads((root / "index.json").read_text())
+    gpus = {g["id"]: g["label"] for g in v2["gpus"]["gpus"]}
+    for sub in v2["submissions"]:
+        # The summary has every field; the run record adds the evaluation time. Code commits in `details` stay out.
+        sub.update(json.loads((root / sub["path"] / "summary.json").read_text()))
+        sub["timestamp"] = json.loads((root / sub["path"] / "run.json").read_text()).get("timestamp")
+        sub["folder"] = root / sub["path"]
+    local = [json.loads(p.read_text()) | {"folder": p.parent} for p in sorted(BUNDLES.glob("*/summary.json"))]
+    replaced = {sub["submission_id"] for sub in local}
+    v2["submissions"] = [sub for sub in v2["submissions"] if sub["submission_id"] not in replaced] + local
+    for sub in v2["submissions"]:
+        sub["timing_gpu"] = gpus.get(sub.get("timing_gpu"), sub.get("timing_gpu"))
+    snapshot_download(V2_REPO, repo_type="space", allow_patterns=[f"data/{sub['path']}/structures.parquet" for sub in v2["submissions"] if "path" in sub and visibility(sub) == "public"])
+    for old in [*STRUCTURES.glob("*.json*"), *STATS.glob("*.json*"), *HULL.glob("*.json*")]:
+        old.unlink()
+    models = {k: v for k, v in json.loads(MODELS.read_text()).items() if not k.startswith("_")}
+    data = board(rows, v2, date.today().isoformat(), models)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    STATS.mkdir(parents=True, exist_ok=True)
+    (STATS / "fields.json").write_text(json.dumps(stats_fields(v2), ensure_ascii=False, separators=(",", ":")))
+    print(f"{len(data['runs'])} runs from {len(names)} files -> {OUT} ({OUT.stat().st_size / 1024:.0f} kB)")
+    files = sorted(STRUCTURES.glob("*.json.gz"))
+    print(f"{len(files)} structure files ({len(local)} local bundles) -> {STRUCTURES} ({sum(f.stat().st_size for f in files) / 1e6:.1f} MB)")
+    export_hulls([sub["folder"] / "structures.parquet" for sub in v2["submissions"] if visibility(sub) == "public"])
+
+
+if __name__ == "__main__":
+    main()

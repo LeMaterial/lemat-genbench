@@ -1,0 +1,7 @@
+node_modules/
+__pycache__/
+.pytest_cache/
+site/data/
+v2_runs/
+.ruff_cache/
+structure_types.json.gz
