@@ -18,7 +18,9 @@ Usage:
 
 import argparse
 import gc
+import gzip
 import json
+import math
 import os
 import sys
 import time
@@ -26,9 +28,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
 
+import numpy as np
 import psutil
 import torch
 import yaml
+from pymatgen.core import Structure
 from tqdm import tqdm
 
 # Add src to path for imports
@@ -163,9 +167,10 @@ def load_cif_files(input_path: str) -> List[str]:
         logger.info(f"Scanning directory for CIF files: {input_path}")
         cif_paths = []
 
-        # Find all .cif files in the directory (recursive)
-        for cif_file in input_path_obj.rglob("*.cif"):
-            cif_paths.append(str(cif_file))
+        # Find all .cif files, and .json files holding a pymatgen Structure.as_dict()
+        for cif_file in sorted(input_path_obj.rglob("*")):
+            if cif_file.suffix in (".cif", ".json") and cif_file.is_file():
+                cif_paths.append(str(cif_file))
 
         if not cif_paths:
             raise FileNotFoundError(f"No CIF files found in directory: {input_path}")
@@ -189,6 +194,18 @@ def load_cif_files(input_path: str) -> List[str]:
         return cif_paths
     else:
         raise FileNotFoundError(f"Path does not exist: {input_path}")
+
+
+def read_structure(path: Path) -> Structure:
+    """A submitted attempt: a CIF, or a pymatgen Structure.as_dict() in JSON."""
+    if path.suffix != ".json":
+        return Structure.from_file(path)
+    data = json.loads(path.read_text())
+    # Submitted JSON is untrusted: properties go through monty's decoder, which imports what they name.
+    data.pop("properties", None)
+    for site in data["sites"]:
+        site.pop("properties", None)
+    return Structure.from_dict(data)
 
 
 def load_structures_from_wycoff_csv(
@@ -404,14 +421,15 @@ def create_preprocessor_config(
 
 
 def run_validity_preprocessing_and_filtering(
-    structures, config: Dict[str, Any], monitor_memory: bool = False
+    structures, structure_sources, config: Dict[str, Any], monitor_memory: bool = False
 ):
     """Run validity preprocessing and generate benchmark result, then filter to valid structures only.
 
     Returns
     -------
     tuple
-        (validity_benchmark_result, valid_structures, validity_filtering_metadata)
+        (validity_benchmark_result, valid_structures, validity_filtering_metadata,
+        the validity preprocessor's result, holding every structure, valid or not)
     """
     # Log initial memory usage
     log_memory_usage("before validity processing", force_log=monitor_memory)
@@ -446,8 +464,6 @@ def run_validity_preprocessing_and_filtering(
         plausibility_check_symmetry=check_symmetry,
     )
 
-    # Create source IDs for tracking
-    structure_sources = [f"structure_{i}" for i in range(len(structures))]
     validity_preprocessor_result = validity_preprocessor.run(
         structures, structure_sources=structure_sources
     )
@@ -513,7 +529,15 @@ def run_validity_preprocessing_and_filtering(
     # Log final memory usage
     log_memory_usage("after validity filtering", force_log=monitor_memory)
 
-    return validity_benchmark_result, valid_structures, validity_filtering_metadata
+    return (
+        validity_benchmark_result,
+        valid_structures,
+        validity_filtering_metadata,
+        validity_preprocessor_result,
+    )
+
+
+LIVE_BATCH = 20  # Structures per MLIP batch when a run is followed: a few minutes' work.
 
 
 def run_remaining_preprocessors(
@@ -523,6 +547,7 @@ def run_remaining_preprocessors(
     run_name: str,
     monitor_memory: bool = False,
     generate_embedding_plots: bool = False,
+    on_batch=None,
 ):
     """Run remaining preprocessors on valid structures only.
 
@@ -640,6 +665,9 @@ def run_remaining_preprocessors(
             timeout=300,
             n_jobs=mlip_n_jobs,
         )
+        if on_batch:
+            mlip_preprocessor.batch_size = LIVE_BATCH
+            mlip_preprocessor.on_batch = on_batch
 
         # Add progress bar for structure processing
         logger.info(
@@ -655,13 +683,16 @@ def run_remaining_preprocessors(
 
         # Save embeddings if they were extracted
         if extract_embeddings and processed_structures:
-            save_embeddings_from_structures(
-                processed_structures,
-                config,
-                run_name,
-                generate_embedding_plots,
-                logger=logger,
-            )
+            try:
+                save_embeddings_from_structures(
+                    processed_structures,
+                    config,
+                    run_name,
+                    generate_embedding_plots,
+                    logger=logger,
+                )
+            except OSError as error:  # a full disk must not cost hours of finished MLIP work
+                logger.error(f"Could not save the embeddings: {error!r}")
 
         # Clean up after MLIP preprocessor (this is crucial for memory management)
         cleanup_after_preprocessor("multi_mlip", monitor_memory)
@@ -677,6 +708,7 @@ def run_remaining_benchmarks(
     benchmark_families: List[str],
     config: Dict[str, Any],
     monitor_memory: bool = False,
+    on_family=None,
 ):
     """Run remaining benchmark families on valid structures only.
 
@@ -803,6 +835,9 @@ def run_remaining_benchmarks(
                 # Clean up even if benchmark failed
                 cleanup_after_benchmark(family, monitor_memory)
 
+            if on_family:
+                on_family(results)
+
     # Log final memory usage
     log_memory_usage("after remaining benchmarks")
 
@@ -816,8 +851,13 @@ def save_results(
     run_name: str,
     config_name: str,
     n_total_structures: int,
+    n_loaded: int,
 ):
-    """Save benchmark results to JSON file."""
+    """Save benchmark results to JSON file.
+
+    n_total_structures counts every attempt, unreadable ones included; n_loaded only those
+    that loaded.
+    """
     # Create results directory
     results_dir = Path(__file__).parent.parent / "results_final"
     results_dir.mkdir(exist_ok=True)
@@ -839,7 +879,8 @@ def save_results(
             "run_name": run_name,
             "config_name": config_name,
             "timestamp": timestamp,
-            "n_structures": n_total_structures,  # Keep original structure count
+            "n_structures": n_total_structures,
+            "n_loaded": n_loaded,
             "benchmark_families": list(all_results.keys()),
             "validity_mandatory": True,  # Flag to indicate validity was mandatory
         },
@@ -853,6 +894,147 @@ def save_results(
 
     logger.info(f"💾 Results saved to: {filepath}")
     return filepath
+
+
+def plain(value):
+    """A JSON-safe copy of anything the pipeline hangs on a structure."""
+    if isinstance(value, Structure):
+        return {
+            "lattice": value.lattice.matrix.tolist(),
+            "species": [site.species_string for site in value],
+            "frac_coords": value.frac_coords.tolist(),
+        }
+    if isinstance(value, dict):
+        return {str(key): plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [plain(item) for item in value]
+    if hasattr(value, "tolist"):  # numpy arrays and scalars
+        return plain(value.tolist())
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def metric_columns(results, n_structures):
+    """Each metric's per-structure values, as family.evaluator.metric -> one value per structure."""
+    columns = {}
+    for family, result in results.items():
+        # A family that crashed is a plain {"error": ...} dict.
+        for evaluator, data in getattr(result, "evaluator_results", {}).items():
+            for metric, outcome in data["metric_results"].items():
+                key = f"{family}.{evaluator}.{metric}"
+                values = outcome.individual_values
+                if values is not None and not isinstance(values, dict) and len(values) == n_structures:
+                    columns[key] = values
+                # SUN also says which structures passed each of its stages.
+                for attribute, indices in vars(outcome).items():
+                    if attribute.endswith("_indices") and indices is not None and len(indices):
+                        members = set(indices)
+                        columns[f"{key}.{attribute}"] = [
+                            int(index in members) for index in range(n_structures)
+                        ]
+    return columns
+
+
+def build_records(
+    inputs, load_errors, validity_outcome, scored, results, preprocessor_results, finished=True
+):
+    """What is known about each input, and the embeddings, which are kept apart.
+
+    While a run is going (finished=False), a structure moves through waiting, valid and
+    relaxed; the stages it ends on are the same as for a finished run.
+    """
+    records = {
+        source: {"source": source, "stage": "unreadable", "error": error}
+        for source, error in load_errors.items()
+    }
+    for source, structure in inputs.items():
+        records[source] = {
+            "source": source,
+            "stage": "validity_failed" if validity_outcome else "waiting",
+            "formula": structure.composition.formula.replace(" ", ""),
+            "n_atoms": len(structure),
+            "input": plain(structure),
+            "properties": {},
+            "metrics": {},
+        }
+    embeddings = {}
+    if validity_outcome is None:
+        return records, embeddings
+
+    names = list(inputs)
+    for index, warning in zip(validity_outcome.failed_indices, validity_outcome.warnings):
+        records[names[index]]["error"] = warning
+
+    validated = validity_outcome.processed_structures
+    validity = {"validity": results["validity"]}
+    others = {f: r for f, r in results.items() if f != "validity"}
+    passed, processed = ("dropped", "scored") if finished else ("valid", "relaxed")
+    for group, families, stage in ((validated, validity, None), (scored, others, processed)):
+        columns = metric_columns(families, len(group))
+        for index, structure in enumerate(group):
+            properties = dict(structure.properties)
+            record = records[properties["original_source"]]
+            for key in list(properties):
+                if key.startswith(("node_embeddings_", "graph_embedding_")):
+                    embeddings[f"{record['source']}.{key}"] = properties.pop(key)
+            record["properties"] = plain(properties)
+            record["metrics"].update(
+                {key: plain(column[index]) for key, column in columns.items()}
+            )
+            record["stage"] = stage or (passed if properties.get("overall_valid") else "invalid")
+
+    # Each preprocessor reports failures as positions in the list it was given.
+    survivors = [
+        s.properties["original_source"]
+        for s in validated
+        if s.properties.get("overall_valid")
+    ]
+    for step, outcome in preprocessor_results.items():
+        failed = set(outcome.failed_indices)
+        for index in failed:
+            if records[survivors[index]]["stage"] == "dropped":
+                records[survivors[index]]["dropped_by"] = step
+        survivors = [s for i, s in enumerate(survivors) if i not in failed]
+    return records, embeddings
+
+
+def write_records(path, records):
+    """One JSON line per input, ordered by source. Readers never see a half-written file."""
+    temporary = path.with_name(f"{path.name}.tmp")
+    with gzip.open(temporary, "wt") as f:
+        for source in sorted(records):
+            f.write(json.dumps(records[source], allow_nan=False) + "\n")
+    os.replace(temporary, path)
+
+
+def save_structure_records(results_file, *state):
+    """Keep what was computed for each input, which the aggregate results discard.
+
+    Writes <results>.structures.jsonl.gz and the embeddings to <results>.embeddings.npz
+    as "<source>.<property>". A failure here must not cost the scores, so it is logged
+    and the run carries on.
+    """
+    try:
+        records, embeddings = build_records(*state)
+        path = results_file.with_suffix(".structures.jsonl.gz")
+        write_records(path, records)
+        np.savez_compressed(results_file.with_suffix(".embeddings.npz"), **embeddings)
+        logger.info(f"💾 Records for {len(records)} structures saved to: {path}")
+    except Exception as error:
+        logger.error(f"Could not write the per-structure records: {error!r}", exc_info=True)
+
+
+def save_live_records(path, *state):
+    """Rewrite a running job's records, so each structure can be followed as it advances."""
+    if path is None:
+        return
+    try:
+        write_records(path, build_records(*state, finished=False)[0])
+    except Exception as error:  # Following a run must never stop it.
+        logger.error(f"Could not update the live records: {error!r}", exc_info=True)
 
 
 def main():
@@ -873,6 +1055,11 @@ def main():
         help="Benchmark configuration name (e.g., comprehensive, validity)",
     )
     parser.add_argument("--name", required=True, help="Name for this benchmark run")
+    parser.add_argument(
+        "--live-records",
+        type=Path,
+        help="Keep this per-structure records file (.jsonl.gz) up to date as the run advances",
+    )
     parser.add_argument(
         "--families",
         nargs="+",
@@ -914,9 +1101,11 @@ def main():
         log_memory_usage("start of benchmark run", force_log=args.monitor_memory)
 
         # Load structures based on input type
+        load_errors = {}
         if args.csv:
             # Load structures from CSV
             structures = load_structures_from_wycoff_csv(args.csv)
+            sources = [f"structure_{i}" for i in range(len(structures))]
         else:
             # Load CIF files
             logger.info(f"Loading CIF files from: {args.cifs}")
@@ -926,16 +1115,16 @@ def main():
             # Load structures from CIF files
             logger.info("Converting CIF files to structures...")
             structures = []
+            sources = []
 
             # Add progress bar for structure loading
             with tqdm(cif_paths, desc="Loading CIF structures", unit="file") as pbar:
                 for cif_path in pbar:
                     try:
                         # Load CIF file using pymatgen
-                        from pymatgen.core import Structure
-
-                        structure = Structure.from_file(cif_path)
+                        structure = read_structure(Path(cif_path))
                         structures.append(structure)
+                        sources.append(Path(cif_path).name)
                         pbar.set_postfix(
                             {
                                 "loaded": len(structures),
@@ -944,6 +1133,7 @@ def main():
                         )
                     except Exception as e:
                         logger.warning(f"Failed to load {cif_path}: {str(e)}")
+                        load_errors[Path(cif_path).name] = str(e)
                         pbar.set_postfix(
                             {
                                 "loaded": len(structures),
@@ -954,8 +1144,10 @@ def main():
             if not structures:
                 raise ValueError("No valid structures loaded from CIF files")
 
-        n_total_structures = len(structures)
-        logger.info(f"✅ Loaded {n_total_structures} structures")
+        n_loaded = len(structures)
+        # Unreadable attempts count as failures: every rate is over all attempts.
+        n_total_structures = n_loaded + len(load_errors)
+        logger.info(f"✅ Loaded {n_loaded} of {n_total_structures} structures")
 
         # Load benchmark configuration
         logger.info(f"Loading benchmark configuration: {args.config}")
@@ -1010,12 +1202,25 @@ def main():
         clear_memory()
         log_memory_usage("after loading structures", force_log=args.monitor_memory)
 
+        inputs = dict(zip(sources, structures))
+
+        def live(*state):
+            save_live_records(args.live_records, inputs, load_errors, *state)
+
+        live(None, [], {}, {})
+
         # Step 1: Run validity processing and filtering
-        validity_result, valid_structures, validity_filtering_metadata = (
+        validity_result, valid_structures, validity_filtering_metadata, validity_outcome = (
             run_validity_preprocessing_and_filtering(
-                structures, config, args.monitor_memory
+                structures, sources, config, args.monitor_memory
             )
         )
+
+        validity_filtering_metadata["validity_rate"] = (
+            validity_filtering_metadata["valid_structures"] / n_total_structures
+        )
+        validity = {"validity": validity_result}
+        live(validity_outcome, [], validity, {})
 
         # Check if we have valid structures to continue
         if len(valid_structures) == 0:
@@ -1031,6 +1236,16 @@ def main():
                 args.name,
                 args.config,
                 n_total_structures,
+                n_loaded,
+            )
+            save_structure_records(
+                results_file,
+                inputs,
+                load_errors,
+                validity_outcome,
+                [],
+                validity,
+                {},
             )
 
             # Print summary
@@ -1060,11 +1275,23 @@ def main():
             args.name,
             args.monitor_memory,
             args.generate_embedding_plots,
+            on_batch=(lambda done: live(validity_outcome, done, validity, {}))
+            if args.live_records
+            else None,
         )
 
         # Step 4: Run remaining benchmarks on valid structures only
         remaining_benchmark_results = run_remaining_benchmarks(
-            processed_valid_structures, benchmark_families, config, args.monitor_memory
+            processed_valid_structures,
+            benchmark_families,
+            config,
+            args.monitor_memory,
+            on_family=lambda done: live(
+                validity_outcome,
+                processed_valid_structures,
+                {**validity, **done},
+                preprocessor_results,
+            ),
         )
 
         # Save results
@@ -1075,6 +1302,16 @@ def main():
             args.name,
             args.config,
             n_total_structures,
+            n_loaded,
+        )
+        save_structure_records(
+            results_file,
+            inputs,
+            load_errors,
+            validity_outcome,
+            processed_valid_structures,
+            {**validity, **remaining_benchmark_results},
+            preprocessor_results,
         )
 
         # Final cleanup

@@ -107,6 +107,11 @@ class BasePreprocessor(ABC):
         Number of parallel jobs to run.
     """
 
+    # Set on an instance to follow a long parallel run: on_batch receives the structures
+    # finished so far after each batch of batch_size. They stay in the parent process.
+    batch_size = None
+    on_batch = None
+
     def __init__(
         self,
         name: str | None = None,
@@ -298,7 +303,7 @@ class BasePreprocessor(ABC):
                 # Parallel computation
                 # Ensure batch_size is at least 1, and doesn't create more batches than structures or jobs
                 num_workers = min(self.config.n_jobs, n_input)
-                batch_size = max(
+                batch_size = self.batch_size or max(
                     1, (n_input + num_workers - 1) // num_workers
                 )  # Distribute as evenly as possible
 
@@ -340,6 +345,8 @@ class BasePreprocessor(ABC):
                                 batch_processed_structures_or_nones
                             )
                             pbar.update(1)
+                            if self.on_batch:
+                                self.on_batch([s for s in all_results_with_nones if s is not None])
 
             # Filter out Nones to get successfully processed structures
             final_processed_structures = [
