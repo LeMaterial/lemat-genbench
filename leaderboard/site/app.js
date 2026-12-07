@@ -2311,12 +2311,14 @@ function svCsv() {
   ]);
 }
 
+const svModelButton = "rounded-md px-2.5 py-1 font-semibold text-muted hover:text-ink aria-pressed:bg-brand-soft aria-pressed:text-brand-ink";
+
 function svGeomBar() {
   const models = SV.data.relaxed_geometry ?? [];
   if (!models.length) return "";
   const g = svGeom();
   const seg = (k, tip) =>
-    `<button type="button" data-act="geom" data-geom="${k}" aria-pressed="${g === k}" class="rounded-md px-2.5 py-1 font-semibold ${g === k ? "bg-brand-soft text-brand-ink" : "text-muted hover:text-ink"}"${tipAttr(tip)}>${GEOMETRY_LABEL[k]}</button>`;
+    `<button type="button" data-act="geom" data-geom="${k}" aria-pressed="${g === k}" class="${svModelButton}"${tipAttr(tip)}>${GEOMETRY_LABEL[k]}</button>`;
   return `<div id="sv-geom" role="group" aria-label="Cell shown" class="mt-3 inline-flex flex-wrap items-center rounded-lg border border-line-2 bg-raised p-0.5 text-[12px]">
       ${seg("raw", "As submitted")}
       <span class="ml-2 mr-1 text-muted">Relaxed by</span>
@@ -2326,6 +2328,7 @@ function svGeomBar() {
 
 function svDetail() {
   const panel = $("#sv-detail");
+  panel.style.removeProperty("--detail-height");
   SV.view?.destroy();
   SV.view = null;
   const i = SV.sel;
@@ -2494,7 +2497,7 @@ async function svAtoms(i) {
   try {
     s = (await svCells(g))(i);
   } catch (e) {
-    if (box.isConnected) note("text-bad", `Could not load the atoms: ${esc(e.message)}`);
+    if (SV.sel === i && svGeom() === g && box.isConnected) note("text-bad", `Could not load the atoms: ${esc(e.message)}`);
     return;
   }
   if (SV.sel !== i || svGeom() !== g || !box.isConnected) return;
@@ -2522,14 +2525,15 @@ async function svAtoms(i) {
           .join("")}
       </div>
     </div>`;
+  const canvas = box.querySelector("canvas");
   let view;
   try {
-    view = await crystalView(box.querySelector("canvas"), s, { repeat: SV.repeat, bonds: SV.bonds });
+    view = await crystalView(canvas, s, { repeat: SV.repeat, bonds: SV.bonds });
   } catch (e) {
-    if (box.isConnected) box.querySelector("[data-viewer] > div").innerHTML = `<p class="p-3 text-[13px] text-bad">Could not start the 3D view: ${esc(e.message)}</p>`;
+    if (canvas.isConnected) canvas.parentElement.innerHTML = `<p class="p-3 text-[13px] text-bad">Could not start the 3D view: ${esc(e.message)}</p>`;
     return;
   }
-  if (SV.sel !== i || svGeom() !== g || !box.isConnected) return view.destroy();
+  if (SV.sel !== i || svGeom() !== g || !canvas.isConnected) return view.destroy();
   SV.view = view;
 }
 
@@ -2732,7 +2736,7 @@ function svHullLine(w, me) {
 
 function svHullModels() {
   const seg = (m) =>
-    `<button type="button" data-act="hull" data-hull="${m}" aria-pressed="${SV.hull === m}" class="rounded-md px-2.5 py-1 font-semibold ${SV.hull === m ? "bg-brand-soft text-brand-ink" : "text-muted hover:text-ink"}"${tipAttr(`The hull of ${MODEL(m)}'s energies`)}>${MODEL(m)}</button>`;
+    `<button type="button" data-act="hull" data-hull="${m}" aria-pressed="${SV.hull === m}" class="${svModelButton}"${tipAttr(`The hull of ${MODEL(m)}'s energies`)}>${MODEL(m)}</button>`;
   return `<div id="sv-hull-model" role="group" aria-label="Energy model of the hull" class="inline-flex rounded-lg border border-line-2 bg-raised p-0.5 text-[12px]">${SV_MODELS.map(seg).join("")}</div>`;
 }
 
@@ -2751,7 +2755,7 @@ async function svHull(i) {
   try {
     phases = await svHullPhases(els, m);
   } catch (e) {
-    if (box.isConnected) note("text-bad", `Could not load the hull: ${esc(e.message)}`);
+    if (SV.sel === i && SV.hull === m && box.isConnected) note("text-bad", `Could not load the hull: ${esc(e.message)}`);
     return;
   }
   if (SV.sel !== i || SV.hull !== m || !box.isConnected) return;
@@ -2792,9 +2796,17 @@ async function svHull(i) {
     </div>`;
 }
 
-async function renderStructures(id, query) {
+async function renderStructures(id, query, keepScroll) {
   const r = RUN[id];
   if (!r?.structures?.url) return notFound();
+  let d = keepScroll ? SV.data : null;
+  const listScroll = d ? $("#sv-scroll").scrollTop : null;
+  const detail = d && $("#sv-detail");
+  const detailScroll = detail?.scrollTop;
+  const detailHeight = detail?.style.getPropertyValue("--detail-height");
+  const detailHeights = detailScroll
+    ? ["#sv-3d", "#sv-hull"].map((selector) => [selector, $(selector)?.getBoundingClientRect().height])
+    : [];
   setProto(r.protocol);
   svParse(query);
   SV.data = null;
@@ -2806,15 +2818,16 @@ async function renderStructures(id, query) {
     <h1 class="font-display text-3xl font-bold tracking-tight sm:text-4xl">${esc(r.model)} <span class="font-normal text-muted">structures</span></h1>
     <p class="mt-2 text-[15px] text-ink-2">${[esc(trainingText(r)), `protocol ${esc(r.protocol)}`, `${int(r.values.n)} attempts`, r.date ? `evaluated ${esc(r.date)}` : null, mode].filter(Boolean).join('<span class="px-1.5 text-muted" aria-hidden="true">·</span>')}</p>
   </header>`;
-  app.innerHTML = `${head()}<p id="sv-loading" class="py-16 text-center text-muted">Loading ${int(r.values.n)} attempts…</p>`;
-  let d;
-  try {
-    d = await getJson(`data/structures/${id}.json.gz`);
-  } catch (e) {
-    if (SV.id === id && $("#sv-loading")) $("#sv-loading").outerHTML = `<p class="py-16 text-center text-bad">Could not load the structures: ${esc(e.message)}</p>`;
-    return;
+  if (!d) {
+    app.innerHTML = `${head()}<p id="sv-loading" class="py-16 text-center text-muted">Loading ${int(r.values.n)} attempts…</p>`;
+    try {
+      d = await getJson(`data/structures/${id}.json.gz`);
+    } catch (e) {
+      if (SV.id === id && $("#sv-loading")) $("#sv-loading").outerHTML = `<p class="py-16 text-center text-bad">Could not load the structures: ${esc(e.message)}</p>`;
+      return;
+    }
+    if (!$("#sv-loading") || SV.id !== id) return;
   }
-  if (!$("#sv-loading") || SV.id !== id) return;
   const C = d.columns;
   d.failed ??= C.status.map((s) => d.statuses[s] !== "scored");
   d.elements ??= C.formula.map((f) => new Set(elementsOf(f)));
@@ -2858,7 +2871,7 @@ async function renderStructures(id, query) {
       </div>
       <div id="sv-scroll" class="relative h-[min(68vh,44rem)] overflow-y-auto xl:h-auto xl:min-h-0 xl:flex-1 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" tabindex="0" role="listbox" aria-label="Attempts"><div id="sv-rows" class="relative"></div></div>
     </section>
-    <aside id="sv-detail" class="fixed inset-x-0 bottom-0 z-40 max-h-[80vh] xl:block overflow-y-auto rounded-t-2xl border border-line-2 bg-surface p-4 shadow-2xl sm:p-5 xl:static xl:z-auto xl:max-h-none xl:rounded-2xl xl:border-line xl:shadow-none"></aside>
+    <aside id="sv-detail" class="fixed inset-x-0 bottom-0 z-40 max-h-[80vh] max-xl:h-(--detail-height) xl:block overflow-y-auto rounded-t-2xl border border-line-2 bg-surface p-4 shadow-2xl sm:p-5 xl:static xl:z-auto xl:max-h-none xl:rounded-2xl xl:border-line xl:shadow-none"></aside>
   </div>`;
 
   const debounce = (fn, ms = 120) => {
@@ -2884,8 +2897,18 @@ async function renderStructures(id, query) {
   const box = $("#sv-scroll");
   box.addEventListener("scroll", () => (svFrame ||= requestAnimationFrame(svDraw)));
   svUpdate({ keepScroll: true });
-  if (SV.sel != null && SV.pos[SV.sel] >= 0) svSelect(SV.sel, true);
+  if (listScroll != null) box.scrollTop = listScroll;
+  if (SV.sel != null && SV.pos[SV.sel] >= 0) svSelect(SV.sel, listScroll == null);
   else svSelect(null);
+  const panel = $("#sv-detail");
+  if (detailHeight && SV.sel != null) panel.style.setProperty("--detail-height", detailHeight);
+  if (detailScroll) {
+    for (const [selector, height] of detailHeights) {
+      const el = $(selector);
+      if (el && height) el.style.minHeight = `${height}px`;
+    }
+    panel.scrollTop = detailScroll;
+  }
 }
 
 // A chip shows only the attempts that have it; excluded ("!k", right-click or Shift-click), it hides them.
@@ -2949,17 +2972,23 @@ app.addEventListener("click", (e) => {
     const on = act === "bonds" ? SV.bonds : SV.repeat > 1;
     t.closest("button").setAttribute("aria-pressed", on);
     t.closest("button").className = svToggle(on);
-  } else if (act === "geom") {
-    SV.geom = t.closest("[data-geom]").dataset.geom;
-    svHash();
-    $("#sv-geom").outerHTML = svGeomBar();
-    const cif = $('#sv-detail [data-act="cif"]');
-    if (cif) cif.textContent = svCifLabel();
-    svAtoms(SV.sel);
-  } else if (act === "hull") {
-    SV.hull = t.closest("[data-hull]").dataset.hull;
-    $("#sv-hull-model").outerHTML = svHullModels();
-    svHull(SV.sel);
+  } else if (act === "geom" || act === "hull") {
+    const b = t.closest("button");
+    for (const option of $$("button", b.parentElement)) option.setAttribute("aria-pressed", option === b);
+    // Keep the drawer in place and reserve space if a plot or cell becomes a short message.
+    const panel = $("#sv-detail");
+    panel.style.setProperty("--detail-height", `${panel.getBoundingClientRect().height}px`);
+    const content = $(act === "geom" ? "#sv-3d" : "#sv-hull");
+    content.style.minHeight = `${content.getBoundingClientRect().height}px`;
+    if (act === "geom") {
+      SV.geom = b.dataset.geom;
+      svHash();
+      $('#sv-detail [data-act="cif"]').textContent = svCifLabel();
+      svAtoms(SV.sel);
+    } else {
+      SV.hull = b.dataset.hull;
+      svHull(SV.sel);
+    }
   } else if (act === "reset") SV.view?.reset();
   else if (act === "full") {
     const viewer = t.closest("[data-viewer]");
@@ -4014,12 +4043,22 @@ app.addEventListener("click", (e) => {
   const b = ST.active && e.target.closest("[data-st]");
   if (!b || b.disabled) return;
   const { st: key, v } = b.dataset;
+  const selector = `[data-st="${key}"][data-v="${v}"]`;
+  const index = $$(selector, app).indexOf(b);
+  const top = b.getBoundingClientRect().top;
+  const focused = document.activeElement === b;
   if (key === "f") ST.f = v;
   else if (key === "hide") ST.hide.has(v) ? ST.hide.delete(v) : ST.hide.add(v);
   else ST.o[key] = v;
   stDraw();
   if (key === "f") stHash();
-  $(`[data-st="${key}"][data-v="${v}"]`)?.focus({ preventScroll: true });
+  // Shared chart options can change the height of cards above the clicked control.
+  const replacement = $$(selector, app)[index];
+  if (replacement) {
+    if (focused && replacement !== b) replacement.focus({ preventScroll: true });
+    const delta = replacement.getBoundingClientRect().top - top;
+    if (delta) scrollBy(0, delta);
+  }
 });
 
 // The statistics tables as CSV.
@@ -4060,11 +4099,12 @@ addEventListener("resize", () => {
   stResize = setTimeout(() => ST.active && ST.A && stDraw(), 150);
 });
 
-function route() {
+function route({ keepScroll = false } = {}) {
   hideTip();
   const [path, query] = (location.hash.replace(/^#/, "") || "/").split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const page = parts[0] || "board";
+  const key = parts.join("/");
   SV.view?.destroy();
   SV.view = null;
   SV.active = page === "s";
@@ -4086,15 +4126,14 @@ function route() {
   else if (page === "s") {
     // A shared link's scores apply on arrival only: the Relaxed | Raw switch re-renders this page under the old hash.
     const scores = new URLSearchParams(query || "").get("scores");
-    if (parts.join("/") !== lastPage && ["raw", "relaxed"].includes(scores)) setRelax(scores === "relaxed");
-    renderStructures(parts[1], query);
+    if (key !== lastPage && ["raw", "relaxed"].includes(scores)) setRelax(scores === "relaxed");
+    renderStructures(parts[1], query, keepScroll && key === lastPage);
   }
   else if (page === "stats") return location.replace(`#/m/${parts[1]}${query ? `?${query}` : ""}`);
   else if (page === "compare") renderCompare(parts.slice(1));
   else if (page === "submit") renderSubmit();
   else if (page === "about") renderAbout();
   else notFound();
-  const key = parts.join("/");
   if (key !== lastPage) scrollTo(0, 0);
   lastPage = key;
   document.title = { board: "LeMat-GenBench", m: `${RUN[parts[1]]?.model ?? "Model"} · LeMat-GenBench`, s: `${RUN[parts[1]]?.model ?? "Model"} structures · LeMat-GenBench`, compare: "Compare · LeMat-GenBench", submit: "Submit · LeMat-GenBench", about: "About · LeMat-GenBench" }[page] ?? "LeMat-GenBench";
@@ -4135,7 +4174,7 @@ async function main() {
     setRelax(b.dataset.relax === "relaxed", true);
     const page = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
     if (!page || page === "board") renderBoard();
-    else route();
+    else route({ keepScroll: true });
   });
   syncProto();
   const exp = $("#exp");
@@ -4148,7 +4187,7 @@ async function main() {
     store.set("exp", S.exp);
     if (S.sort.key === "score" || S.sort.key === "sun_msun") S.sort = { key: rankKey(), dir: -1 };
     syncExp();
-    route();
+    route({ keepScroll: true });
   });
   syncExp();
   addEventListener("hashchange", route);
