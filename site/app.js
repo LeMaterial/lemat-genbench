@@ -2762,7 +2762,7 @@ const ATTEMPT_CLASSES = [
   ["unknown", "Unknown", "background:var(--track)", "Scored, but a flag needed to classify it is missing."],
   ["failed", "Invalid or failed", "", "Did not parse, failed validity, or was not scored."],
 ];
-const ST_DEFAULTS = { cell: "prim", hm: "orb", hh: "1", curve: "raw", el: "share", sg: "raw", tol: "0.1", scale: "sqrt", zoom: "all", hits: "0", ehull: "mean", form: "mean", rmsd: "orb" };
+const ST_DEFAULTS = { ty: "proto", tys: "orb", th: "0", cell: "prim", hm: "orb", hh: "1", curve: "raw", el: "share", sg: "raw", tol: "0.1", scale: "sqrt", zoom: "all", hits: "0", ehull: "mean", form: "mean", rmsd: "orb" };
 const ST = { id: null, vs: "", f: "scored", A: null, B: null, F: null, hide: new Set(), o: { ...ST_DEFAULTS }, active: false, token: 0, charts: [] };
 
 async function stLoad(id) {
@@ -3192,6 +3192,53 @@ function spaceGroupCard(rowsA, rowsB) {
   });
 }
 
+// The run's 15 most common structure types, by anonymous formula or Wyckoff prototype (labelled by build_data.py), with the
+// other run, the discovered structures and the training set on the same types.
+function typesCard(rowsA, rowsB) {
+  const { ty, tys, th } = ST.o;
+  const col = ty === "anon" ? "type_anon" : `type_${tys}`;
+  if (!ST.A.C[col]) return "";
+  const T = stTrain();
+  const ref = T?.[ty === "anon" ? "formula_types" : "prototypes"];
+  const tally = (d, rows) => {
+    const k = {};
+    let n = 0;
+    for (const i of rows) {
+      const x = d.C[col]?.[i];
+      if (x) (k[x] = (k[x] ?? 0) + 1), n++;
+    }
+    return { k, n };
+  };
+  const share = (t) => (x) => (t.n ? (t.k[x] ?? 0) / t.n : 0);
+  const a = tally(ST.A, rowsA);
+  const top = Object.entries(a.k).sort((x, y) => y[1] - x[1]).slice(0, 15).map(([x]) => x);
+  const series = stSeries({ share: share(a) }, null, ST.B && { share: share(tally(ST.B, rowsB)) }, ref && { share: share({ k: ref, n: T.n }) });
+  if (th === "1") {
+    const found = tally(ST.A, rowsA.filter((i) => ST.A.C.sun[i] === 1 || ST.A.C.msun[i] === 1));
+    if (found.n) series.splice(1, 0, { key: "found", label: `${stName(ST.A.r, ST.B?.r)}: SUN and mSUN`, color: "var(--c5)", share: share(found) });
+  }
+  const shown = series.filter((s) => !ST.hide.has(s.key));
+  const max = Math.max(0, ...top.flatMap((x) => shown.map((s) => s.share(x)))) || 1;
+  // The training set is a dashed outline on the run's own line, as over the histogram bars.
+  const train = shown.find((s) => s.outline);
+  const width = (s, x) => Math.max(0.5, (100 * s.share(x)) / max);
+  const bar = (s, x, first) =>
+    `<span class="flex items-center gap-2"${tipAttr(`${x}\n${[s, ...(first && train ? [train] : [])].map((t) => `${t.label}: ${pc(t.share(x))}%`).join("\n")}`)}><span class="relative flex h-3 shrink-0 items-center" style="width:75%"><span class="h-2 rounded-full" style="width:${width(s, x)}%;background:${s.color}"></span>${first && train ? `<span class="pointer-events-none absolute top-0 left-0 h-3 rounded-sm" style="width:${width(train, x)}%;border:1.5px dashed ${train.color}"></span>` : ""}</span><span class="num text-[12px] text-ink-2">${pc(s.share(x))}%${first && train ? ` <span class="text-muted">vs ${pc(train.share(x))}%</span>` : ""}</span></span>`;
+  const unseen = ref && a.n ? Object.entries(a.k).reduce((c, [x, v]) => c + (ref[x] ? 0 : v), 0) / a.n : null;
+  const which = tys === "raw" ? "raw structures" : `structures relaxed by ${MODEL(tys)}`;
+  return stCard({
+    title: "Structure types",
+    explain:
+      ty === "anon"
+        ? "The run's 15 most common anonymous formulas as shares of its structures, so ABC2 is any compound of three elements in a 1 to 1 to 2 ratio."
+        : `The run's 15 most common Wyckoff prototypes of the ${which} at 0.1 Å, as shares of those structures, so 225:a.b.c is space group 225 with one element on each of the a, b and c sites.`,
+    controls: `${stSeg("ty", [["proto", "Prototype"], ["anon", "Anonymous formula"]], "Structure type")}${ty === "proto" ? stSeg("tys", [["raw", "Raw"], ...ST.F.energy_models.map((m) => [m, MODEL(m)])], "Structures") : ""}${stSeg("th", [["0", "All"], ["1", "+ SUN, mSUN"]], "Discovered structures")}`,
+    body: `<div class="grid gap-x-6 gap-y-1.5 sm:grid-cols-[auto_1fr]">${top.map((x) => `<code class="text-[12px] text-ink-2">${esc(x)}</code><span class="flex flex-col gap-0.5">${shown.filter((s) => !s.outline).map((s, j) => bar(s, x, j === 0)).join("")}</span>`).join("")}</div>`,
+    note: `${int(Object.keys(a.k).length)} distinct types over ${int(a.n)} structures.${unseen == null ? "" : ` ${pc(unseen)}% of them have a type that is not in the ${esc(ST.A.r.group)} training set.`}`,
+    wide: true,
+  });
+}
+
 function energyCard(kind, rowsA, rowsB) {
   const isHull = kind === "ehull";
   const model = ST.o[isHull ? "ehull" : "form"];
@@ -3569,6 +3616,7 @@ function stDraw() {
   $("#st-dist").innerHTML = [
     elementsCard(rowsA, rowsB),
     spaceGroupCard(rowsA, rowsB),
+    typesCard(rowsA, rowsB),
     energyCard("ehull", rowsA, rowsB),
     energyCard("formation", rowsA, rowsB),
     hullCard(),
