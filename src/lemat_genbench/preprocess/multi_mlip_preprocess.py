@@ -320,7 +320,6 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
         try:
             # Create calculators locally to avoid pickling issues
             calculators = {}
-            mlip_results = {}
             for mlip_name in mlip_names:
                 try:
                     mlip_config = mlip_configs.get(mlip_name, {})
@@ -348,9 +347,10 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
                     logger.warning(
                         f"Failed to get calculator for {mlip_name}: {str(e)}"
                     )
-                    mlip_results[mlip_name] = {
-                        "error": f"{type(e).__name__}: failed to load calculator: {e}"
-                    }
+                    continue
+
+            # Storage for results from each MLIP
+            mlip_results = {}
 
             # Storage for scalar metrics for statistical analysis
             scalar_metrics = {

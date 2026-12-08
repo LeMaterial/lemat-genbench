@@ -332,7 +332,9 @@ def test_three_timeouts_record_zero_hull_contributors(model_calls):
     )
 
 
-def test_calculator_load_failure_reaches_coverage(model_calls):
+def test_calculator_load_failure_counts_as_missing(model_calls):
+    # A model whose calculator fails to load is logged by the stage and shows up
+    # in the coverage block as missing values, without an error reason.
     load, run = model_calls
     load.side_effect = [OSError("cannot open /private/model/weights"), Mock()]
     run.return_value = {"energy": -2.0}
@@ -342,9 +344,7 @@ def test_calculator_load_failure_reaches_coverage(model_calls):
     counts = mlip_coverage([processed], ["mace", "uma"], **flags(False, False))[
         "models"
     ]
-    assert counts["mace"]["model_errors"] == {
-        "OSError: failed to load calculator: cannot open <path>": 1
-    }
+    assert counts["mace"]["model_errors"] == {}
     assert counts["mace"]["energy"] == 0
     assert counts["uma"]["energy"] == 1
     assert counts["uma"]["model_errors"] == {}
