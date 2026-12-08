@@ -413,7 +413,7 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
                     logger.warning(
                         f"Error processing {structure.formula} with {mlip_name}: {str(e)}"
                     )
-                    mlip_results[mlip_name] = {"error": f"{type(e).__name__}: {e}"}
+                    mlip_results[mlip_name] = {"error": str(e)}
 
             # Store individual MLIP results
             for mlip_name, result in mlip_results.items():
@@ -562,7 +562,7 @@ def _process_single_mlip(
                     f"[{mlip_name}] Failed to relax structure {structure.formula}: {str(e)}"
                 )
                 results["relaxation_failed"] = True
-                results["relaxation_error"] = f"{type(e).__name__}: {e}"
+                results["relaxation_error"] = str(e)
 
         return results
 

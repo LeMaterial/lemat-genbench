@@ -354,10 +354,7 @@ def test_calculator_load_failure_counts_as_missing(model_calls):
     "failure,reason",
     [
         ({"error": "model failed\ntraceback"}, "model failed\ntraceback"),
-        (
-            RuntimeError("model failed\ntraceback"),
-            "RuntimeError: model failed\ntraceback",
-        ),
+        (RuntimeError("model failed\ntraceback"), "model failed\ntraceback"),
         (multi_mlip_preprocess.FunctionTimedOut(), "timeout"),
     ],
 )
