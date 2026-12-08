@@ -499,10 +499,14 @@ def get_energy_above_hull(
         structure_vector = one_hot_encode_composition(composition.elements).reshape(
             -1, 1
         )
+        matrix = _retrieve_matrix(hull_type, threshold)
+        if matrix.shape[0] != len(reference_df):
+            raise ValueError(
+                f"The composition matrix has {matrix.shape[0]} rows but the reference "
+                f"table has {len(reference_df)}"
+            )
         # Use the same mask as filter_df, preserving positional row alignment.
-        rows = np.flatnonzero(
-            (_retrieve_matrix(hull_type, threshold) @ (1 - structure_vector)) == 0
-        )
+        rows = np.flatnonzero((matrix @ (1 - structure_vector)) == 0)
 
         if rows.size == 0:
             raise ValueError(

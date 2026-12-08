@@ -124,6 +124,27 @@ def test_energy_above_hull_with_duplicate_reference_index(patched_hull_data):
     assert abs(value - expected) <= TOL
 
 
+def test_energy_above_hull_rejects_matrix_shorter_than_table(
+    patched_hull_data, monkeypatch
+):
+    """A matrix missing the last table row would silently drop that reference."""
+    _, matrix = patched_hull_data(
+        [
+            ({"Fe": 1}, -8.0),
+            ({"O": 2}, -9.8),
+            ({"Fe": 2, "O": 3}, -38.0),
+            ({"Fe": 3, "O": 4}, -60.0),
+        ]
+    )
+    monkeypatch.setattr(
+        reference_energies,
+        "_retrieve_matrix",
+        lambda hull_type="dft", threshold=0.001: matrix[:-1],
+    )
+    with pytest.raises(ValueError, match="composition matrix has 3 rows"):
+        get_energy_above_hull(-37.5, Composition("Fe2O3"), method="linprog")
+
+
 @pytest.mark.parametrize("fraction_sum", [1.0 - 1e-8, 1.0 + 1e-8, np.nan])
 def test_energy_above_hull_rejects_corrupted_fraction_row(
     patched_hull_data, fraction_sum
