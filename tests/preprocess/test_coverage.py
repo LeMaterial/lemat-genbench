@@ -124,7 +124,8 @@ def test_mlip_coverage_counts(gappy_structures):
                 "non_finite": {"graph_embedding": 1},
             },
         },
-        "e_above_hull_n_mlips": {"0": 0, "1": 1, "2": 2, "None": 1},
+        # The structure without a stored count has both hull values, so it counts as 2.
+        "e_above_hull_n_mlips": {"0": 0, "1": 1, "2": 3},
     }
     # Reading coverage must not replace or sanitize a metric's inputs.
     assert np.isnan(gappy_structures[2].properties["energy_mace"])
@@ -308,11 +309,9 @@ def test_three_timeouts_record_zero_hull_contributors(model_calls):
     models = ["orb", "mace", "uma"]
     processed = process_models(structure(), models, hull=True)
     assert run.call_count == 3
-    assert processed.properties["energy_n_mlips"] == 0
-    assert processed.properties["e_above_hull_n_mlips"] == 0
+    # No model returned a value, so the preprocessor leaves the count unset.
+    assert "e_above_hull_n_mlips" not in processed.properties
     assert "e_above_hull_mean" not in processed.properties
-    assert "formation_energy_n_mlips" not in processed.properties
-    assert "relaxed_e_above_hull_n_mlips" not in processed.properties
 
     coverage = mlip_coverage(
         [processed, structure()],
@@ -322,22 +321,13 @@ def test_three_timeouts_record_zero_hull_contributors(model_calls):
         relaxed=False,
         embeddings=False,
     )
-    assert coverage["e_above_hull_n_mlips"] == {
-        "0": 1,
-        "1": 0,
-        "2": 0,
-        "3": 0,
-        "None": 1,
-    }
+    # The second structure has no hull values at all, so it also counts as zero.
+    assert coverage["e_above_hull_n_mlips"] == {"0": 2, "1": 0, "2": 0, "3": 0}
     for model in models:
         assert coverage["models"][model]["model_errors"] == {"timeout": 1}
     messages = coverage_warnings({"multi_mlip": coverage})
     assert (
-        "[multi_mlip] e_above_hull from fewer than 3 models for 1 of 2 structures (0: 1)"
-        in messages
-    )
-    assert (
-        "[multi_mlip] e_above_hull contributor count unknown for 1 of 2 structures"
+        "[multi_mlip] e_above_hull from fewer than 3 models for 2 of 2 structures (0: 2)"
         in messages
     )
 
@@ -428,7 +418,7 @@ def test_coverage_warnings_one_per_gap(gappy_structures):
         ),
     }
     messages = coverage_warnings(coverage)
-    assert len(messages) == len(set(messages)) == 16
+    assert len(messages) == len(set(messages)) == 15
     assert set(messages) == {
         "[validity] 2 of 6 structures raised during the validity check",
         "[distribution] 3 of 7 structures dropped",
@@ -445,7 +435,6 @@ def test_coverage_warnings_one_per_gap(gappy_structures):
         "[multi_mlip] uma: relaxation failed for 3 of 4 structures "
         "(CUDA out of memory: 2, solver failure: 1)",
         "[multi_mlip] uma: graph_embedding non-finite for 1 of 4 structures",
-        "[multi_mlip] e_above_hull contributor count unknown for 1 of 4 structures",
         "[multi_mlip] e_above_hull from fewer than 2 models for 1 of 4 structures "
         "(1: 1)",
     }

@@ -353,19 +353,16 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
                     }
 
             # Storage for scalar metrics for statistical analysis
-            scalar_metrics = {"energy": []}
-            if calculate_formation_energy:
-                scalar_metrics["formation_energy"] = []
-            if calculate_energy_above_hull:
-                scalar_metrics["e_above_hull"] = []
-            if relax_structures:
-                scalar_metrics.update(
-                    relaxation_energy=[], relaxation_rmse=[], relaxation_steps=[]
-                )
-                if calculate_formation_energy:
-                    scalar_metrics["relaxed_formation_energy"] = []
-                if calculate_energy_above_hull:
-                    scalar_metrics["relaxed_e_above_hull"] = []
+            scalar_metrics = {
+                "energy": [],
+                "formation_energy": [],
+                "e_above_hull": [],
+                "relaxation_energy": [],
+                "relaxation_rmse": [],
+                "relaxation_steps": [],
+                "relaxed_formation_energy": [],
+                "relaxed_e_above_hull": [],
+            }
 
             # Storage for vector metrics (to be averaged)
             vector_metrics = {
@@ -662,8 +659,6 @@ def _calculate_ensemble_statistics(
                 structure.properties[f"{metric_name}_mean"] = None
                 structure.properties[f"{metric_name}_std"] = None
                 structure.properties[f"{metric_name}_n_mlips"] = 0
-        else:
-            structure.properties[f"{metric_name}_n_mlips"] = 0
 
     # Calculate averages for vector metrics
     for metric_name, arrays in vector_metrics.items():

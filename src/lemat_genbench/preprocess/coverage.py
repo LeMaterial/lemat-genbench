@@ -121,7 +121,15 @@ def mlip_coverage(
     if e_above_hull:
         histogram = dict.fromkeys(map(str, range(len(mlip_names) + 1)), 0)
         for structure in structures:
-            n_mlips = structure.properties.get("e_above_hull_n_mlips")
+            properties = structure.properties
+            if "e_above_hull_n_mlips" in properties:
+                n_mlips = properties["e_above_hull_n_mlips"]
+            else:
+                # Unset when no model returned a value, e.g. all of them timed out.
+                n_mlips = sum(
+                    properties.get(f"e_above_hull_{model}") is not None
+                    for model in mlip_names
+                )
             key = str(n_mlips)
             histogram[key] = histogram.get(key, 0) + 1
         coverage["e_above_hull_n_mlips"] = histogram
