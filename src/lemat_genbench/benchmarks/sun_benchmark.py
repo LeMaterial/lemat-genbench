@@ -41,6 +41,7 @@ class SUNBenchmark(BaseBenchmark):
         name: str = "SUNBenchmark",
         description: str | None = None,
         metadata: Dict[str, Any] | None = None,
+        use_reference_index: bool = False,
     ):
         """Initialize the SUN benchmark.
 
@@ -54,6 +55,8 @@ class SUNBenchmark(BaseBenchmark):
             HuggingFace dataset name to use as reference for novelty.
         reference_config : str, default="compatible_pbe"
             Configuration/subset of the reference dataset to use.
+        use_reference_index : bool, default=False
+            Opt into composition-indexed matching; the default uses upstream matching.
         fingerprint_method : str, default="bawl"
             Method to use for structure fingerprinting/comparison.
             Supports: "bawl", "short-bawl", "structure-matcher", "pdd"
@@ -85,6 +88,7 @@ class SUNBenchmark(BaseBenchmark):
             reference_dataset=reference_dataset,
             reference_config=reference_config,
             fingerprint_method=fingerprint_method,
+            use_reference_index=use_reference_index,
             cache_reference=cache_reference,
             max_reference_size=max_reference_size,
         )
@@ -107,6 +111,7 @@ class SUNBenchmark(BaseBenchmark):
                 reference_dataset=reference_dataset,
                 reference_config=reference_config,
                 fingerprint_method=fingerprint_method,
+                use_reference_index=use_reference_index,
                 cache_reference=cache_reference,
                 max_reference_size=max_reference_size,
             )

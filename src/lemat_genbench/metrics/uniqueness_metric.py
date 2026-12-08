@@ -12,6 +12,10 @@ from typing import Any, Dict, List
 from pymatgen.core import Structure
 from tqdm import tqdm
 
+from lemat_genbench.fingerprinting.reference_index import (
+    CompositionGroups,
+    pruning_is_exact,
+)
 from lemat_genbench.fingerprinting.utils import get_fingerprint, get_fingerprinter
 from lemat_genbench.metrics.base import BaseMetric, MetricConfig, MetricResult
 from lemat_genbench.utils.logging import logger
@@ -29,11 +33,14 @@ class UniquenessConfig(MetricConfig):
 
     Parameters
     ----------
+    use_reference_index : bool, default=False
+        Opt into composition-indexed matching; the default uses upstream matching.
     fingerprint_method : str, default="bawl"
         Method to use for structure fingerprinting. Currently supports "bawl".
     """
 
     fingerprint_method: str = "bawl"
+    use_reference_index: bool = False
 
 
 class UniquenessMetric(BaseMetric):
@@ -50,6 +57,8 @@ class UniquenessMetric(BaseMetric):
 
     Parameters
     ----------
+    use_reference_index : bool, default=False
+        Opt into composition-indexed matching; the default uses upstream matching.
     fingerprint_method : str, default="bawl"
         Method to use for structure fingerprinting.
     name : str, optional
@@ -69,6 +78,7 @@ class UniquenessMetric(BaseMetric):
         description: str | None = None,
         lower_is_better: bool = False,
         n_jobs: int = 1,
+        use_reference_index: bool = False,
     ):
         super().__init__(
             name=name or "Uniqueness",
@@ -84,10 +94,12 @@ class UniquenessMetric(BaseMetric):
             lower_is_better=self.config.lower_is_better,
             n_jobs=self.config.n_jobs,
             fingerprint_method=fingerprint_method,
+            use_reference_index=use_reference_index,
         )
 
         # Initialize fingerprinting method
         self._init_fingerprinter()
+        self._warned_legacy_fallback = False
 
     def _init_fingerprinter(self) -> None:
         """Initialize the fingerprinting method."""
@@ -98,6 +110,25 @@ class UniquenessMetric(BaseMetric):
                 f"Unknown fingerprint method: {self.config.fingerprint_method}. "
                 "Currently supported: 'bawl', 'short-bawl', 'structure-matcher'"
             ) from e
+
+    @property
+    def _use_reference_index(self) -> bool:
+        """Check whether the current matcher supports composition pruning."""
+        if (
+            not self.config.use_reference_index
+            or self.config.fingerprint_method.lower() != "structure-matcher"
+        ):
+            return False
+        if pruning_is_exact(self.fingerprinter):
+            return True
+        if not self._warned_legacy_fallback:
+            logger.warning(
+                f"{self.name}: using legacy matching because exact composition pruning "
+                "requires an inspectable PymatgenStructureSimilarity/StructureMatcher "
+                "with SpeciesComparator, allow_subset=False, and no ignored species."
+            )
+            self._warned_legacy_fallback = True
+        return False
 
     def _get_compute_attributes(self) -> Dict[str, Any]:
         """Get the attributes for the compute_structure method."""
@@ -126,6 +157,59 @@ class UniquenessMetric(BaseMetric):
         """
         # Use the common get_fingerprint function that checks for cached values
         return get_fingerprint(structure, fingerprinter)
+
+    def _compute_uniqueness_indexed(self, structures, compute_args):
+        """Count unique structures using indexed comparisons."""
+        fingerprinter = compute_args["fingerprinter"]
+        count_unique = 0
+        groups = CompositionGroups(structures)
+
+        individual_values = []
+        for i, structure1 in tqdm(
+            enumerate(structures),
+            total=len(structures),
+            disable=not self.verbose,
+        ):
+            is_unique = True
+            for j in groups.candidates(i):
+                is_equivalent = fingerprinter.is_equivalent(
+                    structure1, structures[j]
+                )
+                if is_equivalent:
+                    is_unique = False
+            if is_unique:
+                count_unique += 1
+
+        return count_unique, individual_values
+
+    def _compute_uniqueness_legacy(self, structures, compute_args):
+        """Count unique structures using legacy comparisons."""
+        fingerprinter = compute_args["fingerprinter"]
+        count_unique = 0
+
+        individual_values = []
+        for i, structure1 in tqdm(
+            enumerate(structures),
+            total=len(structures),
+            disable=not self.verbose,
+        ):
+            is_unique = True
+            # min_distance = float("inf")
+            for j, structure2 in enumerate(structures):
+                if i < j:
+                    is_equivalent = fingerprinter.is_equivalent(
+                        structure1, structure2
+                    )
+                    # similarity = fingerprinter.get_similarity_score(structure1, structure2)
+                    # distance = 1 - similarity
+                    # min_distance = min(min_distance, distance)
+                    if is_equivalent:
+                        is_unique = False
+            # individual_values.append(min_distance)
+            if is_unique:
+                count_unique += 1
+
+        return count_unique, individual_values
 
     def compute(
         self,
@@ -160,30 +244,14 @@ class UniquenessMetric(BaseMetric):
 
         try:
             if "structure-matcher" in self.config.fingerprint_method.lower():
-                fingerprinter = compute_args["fingerprinter"]
-                count_unique = 0
-
-                individual_values = []
-                for i, structure1 in tqdm(
-                    enumerate(structures),
-                    total=len(structures),
-                    disable=not self.verbose,
-                ):
-                    is_unique = True
-                    # min_distance = float("inf")
-                    for j, structure2 in enumerate(structures):
-                        if i < j:
-                            is_equivalent = fingerprinter.is_equivalent(
-                                structure1, structure2
-                            )
-                            # similarity = fingerprinter.get_similarity_score(structure1, structure2)
-                            # distance = 1 - similarity
-                            # min_distance = min(min_distance, distance)
-                            if is_equivalent:
-                                is_unique = False
-                    # individual_values.append(min_distance)
-                    if is_unique:
-                        count_unique += 1
+                if self._use_reference_index:
+                    count_unique, individual_values = self._compute_uniqueness_indexed(
+                        structures, compute_args
+                    )
+                else:
+                    count_unique, individual_values = self._compute_uniqueness_legacy(
+                        structures, compute_args
+                    )
 
                 return MetricResult(
                     metrics={

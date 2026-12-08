@@ -237,6 +237,16 @@ material_id,structure,other_metadata
 | `structure-matcher` | PyMatGen StructureMatcher comparison | Slow | High |
 | `pdd` | Packing density descriptor | Medium | Medium |
 
+By default, novelty, uniqueness and SUN use upstream's matching loops. With `structure-matcher`, set the
+top-level YAML option `use_reference_index: true` to prune comparisons by reduced composition when the matcher
+supports it. Reference rows with 10,000 or more sites stay eligible if they pass the legacy element subset filter.
+
+With indexed matching, novelty and SUN share the reference dataset, index and successful novelty answers
+within each process for the same dataset, configuration and size limit. `cache_reference=False` disables
+retention on the metric instance. To reload the shared index and recompute answers, call
+`lemat_genbench.fingerprinting.reference_index.clear_reference_caches()` before the next evaluation.
+Use a fresh metric instance if the previous one retained its reference data.
+
 ```bash
 # Use structure-matcher for better accuracy (slower)
 uv run scripts/run_benchmarks.py \

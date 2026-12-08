@@ -418,6 +418,7 @@ def run_preprocessors(structures, preprocessor_config: Dict[str, Any], monitor_m
 def run_benchmarks(structures, benchmark_families: List[str], config: Dict[str, Any], monitor_memory: bool = False):
     """Run specified benchmark families."""
     results = {}
+    use_reference_index = config.get("use_reference_index", False)
 
     # Log initial memory usage
     log_memory_usage("before benchmarks", force_log=monitor_memory)
@@ -455,6 +456,7 @@ def run_benchmarks(structures, benchmark_families: List[str], config: Dict[str, 
 
                 elif family == "novelty":
                     benchmark = NoveltyBenchmark(
+                        use_reference_index=use_reference_index,
                         reference_dataset=config.get(
                             "reference_dataset", "LeMaterial/LeMat-Bulk"
                         ),
@@ -466,6 +468,7 @@ def run_benchmarks(structures, benchmark_families: List[str], config: Dict[str, 
 
                 elif family == "uniqueness":
                     benchmark = UniquenessBenchmark(
+                        use_reference_index=use_reference_index,
                         fingerprint_method=config.get("fingerprint_method", "bawl"),
                     )
 
@@ -478,6 +481,7 @@ def run_benchmarks(structures, benchmark_families: List[str], config: Dict[str, 
 
                 elif family == "sun":
                     benchmark = SUNBenchmark(
+                        use_reference_index=use_reference_index,
                         stability_threshold=config.get("stability_threshold", 0.0),
                         metastability_threshold=config.get("metastability_threshold", 0.1),
                         reference_dataset=config.get(

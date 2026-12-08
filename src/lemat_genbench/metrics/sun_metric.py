@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 from pymatgen.core.structure import Structure
 
+from lemat_genbench.fingerprinting.reference_index import CompositionGroups
 from lemat_genbench.metrics.base import BaseMetric, MetricConfig, MetricResult
 from lemat_genbench.metrics.novelty_metric import NoveltyMetric
 from lemat_genbench.metrics.uniqueness_metric import UniquenessMetric
@@ -42,6 +43,8 @@ class SUNConfig(MetricConfig):
         HuggingFace dataset name to use as reference for novelty.
     reference_config : str, default="compatible_pbe"
         Configuration/subset of the reference dataset to use.
+    use_reference_index : bool, default=False
+        Opt into composition-indexed matching; the default uses upstream matching.
     fingerprint_method : str, default="bawl"
         Method to use for structure fingerprinting.
         Supports: "bawl", "short-bawl", "structure-matcher", "pdd"
@@ -58,6 +61,7 @@ class SUNConfig(MetricConfig):
     fingerprint_method: str = "bawl"
     cache_reference: bool = True
     max_reference_size: Optional[int] = None
+    use_reference_index: bool = False
 
 
 class SUNMetric(BaseMetric):
@@ -101,6 +105,8 @@ class SUNMetric(BaseMetric):
         HuggingFace dataset name to use as reference.
     reference_config : str, default="compatible_pbe"
         Configuration/subset of the reference dataset to use.
+    use_reference_index : bool, default=False
+        Opt into composition-indexed matching; the default uses upstream matching.
     fingerprint_method : str, default="bawl"
         Method to use for structure fingerprinting/comparison.
         Supports: "bawl", "short-bawl", "structure-matcher", "pdd"
@@ -132,6 +138,7 @@ class SUNMetric(BaseMetric):
         lower_is_better: bool = False,
         n_jobs: int = 1,
         verbose: bool = False,
+        use_reference_index: bool = False,
     ):
         super().__init__(
             name=name or "SUN",
@@ -152,6 +159,7 @@ class SUNMetric(BaseMetric):
             reference_dataset=reference_dataset,
             reference_config=reference_config,
             fingerprint_method=fingerprint_method,
+            use_reference_index=use_reference_index,
             cache_reference=cache_reference,
             max_reference_size=max_reference_size,
         )
@@ -159,6 +167,7 @@ class SUNMetric(BaseMetric):
         # Initialize sub-metrics
         self.uniqueness_metric = UniquenessMetric(
             fingerprint_method=fingerprint_method,
+            use_reference_index=use_reference_index,
             n_jobs=1,  # We'll handle parallelization at this level
         )
 
@@ -166,6 +175,7 @@ class SUNMetric(BaseMetric):
             reference_dataset=reference_dataset,
             reference_config=reference_config,
             fingerprint_method=fingerprint_method,
+            use_reference_index=use_reference_index,
             cache_reference=cache_reference,
             max_reference_size=max_reference_size,
             n_jobs=1,  # We'll handle parallelization at this level
@@ -366,6 +376,61 @@ class SUNMetric(BaseMetric):
         return stable_indices, metastable_indices
 
     def _compute_uniqueness_within_set(
+        self, structures: list[Structure]
+    ) -> List[int]:
+        """Find unique representatives using the configured matching path."""
+        if (
+            "structure-matcher" in self.config.fingerprint_method.lower()
+            and self.uniqueness_metric._use_reference_index
+        ):
+            return self._compute_uniqueness_within_set_indexed(structures)
+        return self._compute_uniqueness_within_set_legacy(structures)
+
+    def _compute_uniqueness_within_set_indexed(
+        self, structures: list[Structure]
+    ) -> List[int]:
+        """Compute uniqueness within a set of structures.
+
+        Parameters
+        ----------
+        structures : list[Structure]
+            Structures to check for uniqueness.
+
+        Returns
+        -------
+        List[int]
+            Indices (relative to input set) of unique structures.
+        """
+        if not structures:
+            return []
+
+        fingerprinter = self.uniqueness_metric.fingerprinter
+        unique_indices = []
+        groups = CompositionGroups(structures)
+
+        for i, structure1 in enumerate(structures):
+            is_unique = True
+            # Check against all previous structures to avoid duplicating earlier ones
+            for j in groups.candidates(i, earlier=True):
+                structure2 = structures[j]
+                try:
+                    is_equivalent = fingerprinter.is_equivalent(structure1, structure2)
+                    if is_equivalent:
+                        is_unique = False
+                        break
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to compare structures {i} and {j}: {str(e)}"
+                    )
+                    # Continue to next comparison on error
+                    continue
+
+            if is_unique:
+                unique_indices.append(i)
+
+        return unique_indices
+
+    def _compute_uniqueness_within_set_legacy(
         self, structures: list[Structure]
     ) -> List[int]:
         """Compute uniqueness within a set of structures.

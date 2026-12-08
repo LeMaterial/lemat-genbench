@@ -29,11 +29,14 @@ class UniquenessBenchmark(BaseBenchmark):
         description: str | None = None,
         metadata: Dict[str, Any] | None = None,
         n_jobs: int = 1,
+        use_reference_index: bool = False,
     ):
         """Initialize the uniqueness benchmark.
 
         Parameters
         ----------
+        use_reference_index : bool, default=False
+            Opt into composition-indexed matching; the default uses upstream matching.
         fingerprint_method : str, default="bawl"
             Method to use for structure fingerprinting.
         name : str
@@ -54,6 +57,7 @@ class UniquenessBenchmark(BaseBenchmark):
         # Initialize the uniqueness metric
         uniqueness_metric = UniquenessMetric(
             fingerprint_method=fingerprint_method,
+            use_reference_index=use_reference_index,
             n_jobs=n_jobs,
         )
 
