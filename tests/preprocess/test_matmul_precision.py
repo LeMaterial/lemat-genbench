@@ -54,7 +54,13 @@ def process(matmul_precision):
 
 
 @pytest.mark.parametrize("precision", ["highest", "high"])
-def test_precision_is_enforced_after_loading(seen_precision, precision):
+def test_precision_is_enforced_after_loading(seen_precision, monkeypatch, precision):
+    # The loader leaves a third value, so the requested one is only seen if it is set.
+    def load(mlip_name, mlip_config):
+        torch.set_float32_matmul_precision("medium")
+        return object()
+
+    monkeypatch.setattr(multi, "_get_or_create_calculator", load)
     process(precision)
     assert seen_precision == [precision]
 
@@ -62,6 +68,25 @@ def test_precision_is_enforced_after_loading(seen_precision, precision):
 def test_none_keeps_what_the_loaders_set(seen_precision):
     torch.set_float32_matmul_precision("highest")
     process(None)
+    assert seen_precision == ["high"]
+
+
+def test_omitted_argument_keeps_what_the_loaders_set(seen_precision):
+    torch.set_float32_matmul_precision("highest")
+    structure = Structure(
+        Lattice.cubic(3.0), ["Na", "Cl"], [[0, 0, 0], [0.5, 0.5, 0.5]]
+    )
+    MultiMLIPStabilityPreprocessor.process_structure(
+        structure,
+        mlip_names=["orb"],
+        mlip_configs={},
+        timeout=60,
+        relax_structures=False,
+        relaxation_config={},
+        calculate_formation_energy=False,
+        calculate_energy_above_hull=False,
+        extract_embeddings=False,
+    )
     assert seen_precision == ["high"]
 
 
