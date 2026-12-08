@@ -63,6 +63,7 @@ from lemat_genbench.preprocess.fingerprint_preprocess import FingerprintPreproce
 from lemat_genbench.preprocess.multi_mlip_preprocess import (
     MultiMLIPStabilityPreprocessor,
 )
+from lemat_genbench.preprocess.reference_energies import configure_hull_method
 from lemat_genbench.preprocess.validity_preprocess import ValidityPreprocessor
 from lemat_genbench.utils.logging import logger
 
@@ -669,6 +670,7 @@ def main():
         # Load configuration
         logger.info(f"Loading benchmark configuration: {args.config}")
         config = load_benchmark_config(args.config)
+        configure_hull_method(config)
 
         if args.fingerprint_method != "structure-matcher":
             config["fingerprint_method"] = args.fingerprint_method
