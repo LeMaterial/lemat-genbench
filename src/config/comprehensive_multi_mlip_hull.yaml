@@ -90,6 +90,9 @@ preprocessor_config:
   calculate_energy_above_hull: true  # This will use hull-specific calculations
   extract_embeddings: true
   timeout: 300
+  # Float32 matmul precision set after loading the models. null keeps whatever the loaders set
+  # (loading ORB turns TF32 on for all models). highest turns TF32 off and is recommended (see README).
+  matmul_precision: null
 
 # Reporting configuration
 reporting:

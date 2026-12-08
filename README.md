@@ -142,6 +142,11 @@ uv run scripts/run_benchmarks.py --cifs cif_folder --config comprehensive_multi_
 
 > ⚠️ **Note**: Energy above hull calculations may fail for charged species (e.g., Cs+, Br-) as phase diagrams expect neutral compounds.
 
+Loading ORB switches the whole process to TF32 matmuls, so MACE and UMA also run with TF32. `matmul_precision` under
+`preprocessor_config` sets the float32 matmul precision after the models are loaded. The default, `null`, keeps
+whatever the loaders set, as before. `highest` turns TF32 off and is recommended for new evaluations: with TF32 on,
+the force noise is close to the relaxation convergence threshold, so many relaxations stall until the step limit.
+
 ### 7. HHI (Herfindahl-Hirschman Index)
 - **Production HHI**: Measures supply risk based on concentration of element production sources
 - **Reserve HHI**: Measures long-term supply risk based on concentration of element reserves

@@ -10,7 +10,7 @@ import gc
 import multiprocessing
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import torch
@@ -144,6 +144,11 @@ def _initialize_worker_models(
     logger.info(f"✅ Model configuration ready for {len(mlip_names)} models")
 
 
+# Float32 matmul precision set after the models are loaded; None keeps what the loaders set.
+DEFAULT_MATMUL_PRECISION = None
+MATMUL_PRECISIONS = ("highest", "high", None)
+
+
 @dataclass
 class MultiMLIPStabilityPreprocessorConfig(PreprocessorConfig):
     """Configuration for the Multi-MLIP Stability Preprocessor.
@@ -166,6 +171,10 @@ class MultiMLIPStabilityPreprocessorConfig(PreprocessorConfig):
         Whether to extract embeddings
     timeout : int
         Timeout per structure per MLIP (seconds)
+    matmul_precision : str or None
+        Float32 matmul precision enforced after loading the models: "highest"
+        (TF32 off) or "high" (TF32 on). None (default) leaves whatever the model
+        loaders set; loading ORB sets "high" for the whole process.
     """
 
     mlip_names: List[str] = field(default_factory=lambda: ["orb", "mace", "uma"])
@@ -178,6 +187,7 @@ class MultiMLIPStabilityPreprocessorConfig(PreprocessorConfig):
     calculate_energy_above_hull: bool = True
     extract_embeddings: bool = True
     timeout: int = 300
+    matmul_precision: Optional[str] = DEFAULT_MATMUL_PRECISION
 
 
 class MultiMLIPStabilityPreprocessor(BasePreprocessor):
@@ -205,6 +215,10 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
         Whether to extract embeddings
     timeout : int
         Timeout per structure per MLIP (seconds)
+    matmul_precision : str or None
+        Float32 matmul precision enforced after loading the models: "highest"
+        (TF32 off) or "high" (TF32 on). None (default) leaves whatever the model
+        loaders set; loading ORB sets "high" for the whole process.
     name : str, optional
         Custom name for the preprocessor
     description : str, optional
@@ -226,7 +240,12 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
         name: str = None,
         description: str = None,
         n_jobs: int = 4,  # Use 4 cores to balance speed and memory
+        *,
+        matmul_precision: Optional[str] = DEFAULT_MATMUL_PRECISION,
     ):
+        if matmul_precision not in MATMUL_PRECISIONS:
+            raise ValueError("matmul_precision must be 'highest', 'high' or None")
+
         # Set defaults
         if mlip_names is None:
             mlip_names = ["orb", "mace", "uma"]
@@ -259,6 +278,7 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
             calculate_energy_above_hull=calculate_energy_above_hull,
             extract_embeddings=extract_embeddings,
             timeout=timeout,
+            matmul_precision=matmul_precision,
         )
 
         # Configure models (will be loaded in each worker process)
@@ -275,6 +295,7 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
             "calculate_formation_energy": self.config.calculate_formation_energy,
             "calculate_energy_above_hull": self.config.calculate_energy_above_hull,
             "extract_embeddings": self.config.extract_embeddings,
+            "matmul_precision": self.config.matmul_precision,
         }
 
     @staticmethod
@@ -288,6 +309,7 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
         calculate_formation_energy: bool,
         calculate_energy_above_hull: bool,
         extract_embeddings: bool,
+        matmul_precision: Optional[str] = DEFAULT_MATMUL_PRECISION,
     ) -> Structure:
         """Process a single structure using multiple MLIPs.
 
@@ -311,6 +333,9 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
             Whether to calculate energy above hull
         extract_embeddings : bool
             Whether to extract embeddings
+        matmul_precision : str or None
+            Float32 matmul precision to restore after obtaining all calculators;
+            None leaves the setting as the model loaders left it
 
         Returns
         -------
@@ -348,6 +373,10 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
                         f"Failed to get calculator for {mlip_name}: {str(e)}"
                     )
                     continue
+
+            # Model loaders (including ORB) may change this process-global setting.
+            if matmul_precision is not None:
+                torch.set_float32_matmul_precision(matmul_precision)
 
             # Storage for results from each MLIP
             mlip_results = {}
