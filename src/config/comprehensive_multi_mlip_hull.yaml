@@ -25,7 +25,7 @@ mmd_values_file: "data/lematbulk_mmd_values_15k.pkl"
 fingerprint_method: "structure-matcher"
 
 # Default false: upstream all-pairs matching.
-# True: composition index, same results, much faster (recommended).
+# True: composition index; the same matches with structure-matcher, much faster (recommended).
 use_reference_index: false
 
 # Novelty benchmark settings (using structure-matcher)
