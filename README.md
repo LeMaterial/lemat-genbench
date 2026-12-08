@@ -305,9 +305,17 @@ Results are saved to `results/` directory:
     "validity": { "..." },
     "distribution": { "..." },
     "diversity": { "..." }
-  }
+  },
+  "coverage": { "..." }
 }
 ```
+
+`coverage` counts what preprocessing could not compute: structures each preprocessor dropped and, per MLIP, how
+many structures have each value (energy, E_hull, embedding, relaxation) and, where the code records one, the reason
+for a missing value. Every gap is also logged as a warning.
+`run_info.provenance` records the loaded configuration after CLI overrides (including its version),
+the hull-method environment override, software versions, Git commit and local modification status, and hardware.
+Only `scripts/run_benchmarks.py` writes the coverage block and this run record.
 
 </details>
 
