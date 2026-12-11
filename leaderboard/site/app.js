@@ -66,6 +66,12 @@ const TIERS = {
   paper: ["paper, no checkpoint", "A paper describes the model, but no public checkpoint was found, so the samples cannot be regenerated."],
   samples: ["samples only", "No paper and no public checkpoint: only the submitted samples. Hidden unless Samples only is on under Show."],
 };
+// Protocol v2 runs carry these marks instead of the tiers, shown on the board and on the submit page.
+const MARKS = {
+  checked: ["⭐", "Checked", "LeMat-GenBench sampled the model itself, or a script or private image came with the structures and a rerun of a few batches matches them."],
+  open: ["🔓", "Open checkpoint", "Only structures were submitted, but the weights are public, so the structures can be regenerated."],
+  structures: ["🔒", "Structures only", "Only structures were submitted, and the weights are not public. The run is scored and ranked in the same way."],
+};
 const LINK_ICON = {
   Paper: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   Code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
@@ -84,6 +90,8 @@ const trainingText = (r) => (r.baseline ? BASELINE_LABEL[r.baseline] : r.trainin
 const fullName = (r) => `${r.model} (${trainingText(r)})${r.prerelaxed ? ", pre-relaxed" : ""}`;
 const protocolN = (r) => D.protocols[r.protocol] ?? D.standard_n;
 const nonstandard = (r) => r.values.n !== protocolN(r);
+// A protocol v2 run with fewer attempts than the protocol asks for is shown greyed and not ranked.
+const partial = (r) => r.protocol === "v2" && !r.baseline && r.values.n < protocolN(r);
 const PROTOCOL_TIP = {
   v1: "Protocol v1\n2,500 structures per run, submitted raw or pre-relaxed: the runs of the current leaderboard.",
   v2: "Protocol v2\n10,000 raw attempts per run, failures counted; the benchmark relaxes every structure.",
@@ -94,6 +102,12 @@ function counterpart(r, protocol) {
   return D.runs.filter((o) => o.protocol === protocol && o.model === r.model).sort((a, b) => cost(a) - cost(b))[0];
 }
 const kindOf = (r) => r.family ?? "unknown";
+const markOf = (r) => (r.protocol !== "v2" || r.baseline ? null : r.sampled_by === "benchmark" ? "checked" : r.checkpoint ? "open" : "structures");
+// A run's provenance as [label, meaning]: its mark under protocol v2, its tier under v1.
+const provenance = (r) => {
+  const k = markOf(r);
+  return k ? [`${MARKS[k][0]} ${MARKS[k][1]}`, MARKS[k][2]] : r.tier ? TIERS[r.tier] : null;
+};
 const rejection = (r) => (r.sampling?.n_drawn ? 1 - r.values.n / r.sampling.n_drawn : null);
 const shownCol = (k) => S.exp || !COL[k].experimental;
 
@@ -177,7 +191,7 @@ const chipCls = "cursor-help whitespace-nowrap rounded border px-1.5 py-px text-
 function flags(r) {
   const out = [];
   if (r.baseline) out.push({ text: { in: "dataset", out: "dataset, OOD", nonml: "non-ML" }[r.baseline], tip: BASELINE_TIP[r.baseline], baseline: true });
-  if (r.tier && r.tier !== "open")
+  if (!markOf(r) && r.tier && r.tier !== "open")
     out.push({
       text: { reproduced: "reproduced", paper: "no checkpoint", samples: "samples only" }[r.tier],
       tip: `Provenance: ${TIERS[r.tier][0]}\n${TIERS[r.tier][1]}`,
@@ -186,7 +200,7 @@ function flags(r) {
   const rej = rejection(r);
   if (rej > 0) out.push({ text: `filtered ${nf(100 * rej, 0)}%`, tip: `Rejection sampling\n${nf(100 * rej, 1)}% of the generated structures were discarded before submission: ${r.sampling.rejection_filter || "filter not described"}.` });
   if (nonstandard(r))
-    out.push({ text: `${int(r.values.n)} structures`, tip: `${int(r.values.n)} structures, not ${int(protocolN(r))}\nRates use this smaller count, so the margin of error is wider.` });
+    out.push({ text: `${int(r.values.n)} structures`, tip: `${int(r.values.n)} structures, not ${int(protocolN(r))}\n${partial(r) ? "Fewer attempts than protocol v2 asks for, so the run is shown greyed and not ranked." : "Rates use this smaller count, so the margin of error is wider."}` });
   if (r.prerelaxed) out.push({ text: "pre-relaxed", tip: "Pre-relaxed\nSubmitted after relaxation, under protocol v1. Protocol v2 submissions are raw." });
   return out;
 }
@@ -196,8 +210,11 @@ const rlChip = (r) =>
     ? `<span class="${chipCls} border-warn-ink/40 bg-warn-bg text-warn-ink"${tipAttr(`RL-tuned\n${r.post_training_note || "Method not disclosed."}\nTuned with a reward, often on the quantities this benchmark measures. Hide them with RL-tuned under Show.`)}>RL</span>`
     : "";
 
+// A v2 run's mark as its emoji, with the name and meaning on hover.
+const markIcon = (r, k = markOf(r)) => (k ? `<span class="cursor-help" aria-label="${MARKS[k][1]}"${tipAttr(`${MARKS[k][1]}\n${MARKS[k][2]}`)}>${MARKS[k][0]}</span>` : "");
+
 function markers(r, { paper = true } = {}) {
-  const out = [rlChip(r), ...flags(r).map((f) => `<span class="${chipCls} ${f.cls || "border-line-2 text-muted"}"${tipAttr(f.tip)}>${esc(f.text)}</span>`)];
+  const out = [markIcon(r), rlChip(r),...flags(r).map((f) => `<span class="${chipCls} ${f.cls || "border-line-2 text-muted"}"${tipAttr(f.tip)}>${esc(f.text)}</span>`)];
   if (r.paper && paper)
     out.push(`<a href="${esc(r.paper)}" target="_blank" rel="noopener" class="text-muted no-underline hover:text-brand-ink" data-tip="Paper\n${esc(r.paper)}" aria-label="paper">↗</a>`);
   return out.filter(Boolean).join(" ");
@@ -323,7 +340,7 @@ function peersOf(runs) {
   const groups = new Set(runs.map((r) => r.group));
   const g = groups.size === 1 ? [...groups][0] : null;
   // The board's switches apply here too; the runs being shown always count.
-  const pool = D.runs.filter((r) => !r.baseline && r.protocol === runs[0].protocol && (runs.includes(r) || passesSwitches(r)));
+  const pool = D.runs.filter((r) => !r.baseline && r.protocol === runs[0].protocol && (runs.includes(r) || (passesSwitches(r) && !partial(r))));
   const same = g && D.training_groups.slice(0, 2).includes(g) && pool.filter((r) => r.group === g).length >= 8;
   return {
     runs: pool.filter((r) => !same || r.group === g),
@@ -416,7 +433,7 @@ function syncRelax() {
 const perModel = (r, k) => (r.models?.[k] ? Object.entries(r.models[k]).map(([m, x]) => `${GEOMETRY_LABEL[m]} ${fmt(k, x)}`).join(" · ") : null);
 const countLine = (r, k) => `${int(r.counts[k])} of ${int(r.values.n)} structures${r.models?.[k] ? ", averaged over the energy models" : ""}`;
 
-const passesSwitches = (r) => (S.rl || r.post_training !== "rl") && (S.samples || r.tier !== "samples");
+const passesSwitches = (r) => (S.rl || r.post_training !== "rl") && (S.samples || r.tier !== "samples" || r.protocol === "v2");
 const inFilters = (r, skip) => (skip === "group" || S.group === "All" || r.group === S.group) && (skip === "kind" || S.kind === "All" || kindOf(r) === S.kind);
 const keep = (r, skip) => inFilters(r, skip) && passesSwitches(r);
 
@@ -437,7 +454,7 @@ function rankRuns(runs) {
 
 // The ranked cohort (filters and switches, not search) and the rows shown: matching models and baselines, sorted together.
 function boardRows() {
-  const { ranked, rank, tie } = rankRuns(onBoard().filter((r) => !r.baseline && keep(r)));
+  const { ranked, rank, tie } = rankRuns(onBoard().filter((r) => !r.baseline && !partial(r) && keep(r)));
   const q = S.q.trim().toLowerCase();
   const match = (r) => !q || `${r.model} ${trainingText(r)}`.toLowerCase().includes(q);
   const { key, dir } = S.sort;
@@ -449,7 +466,7 @@ function boardRows() {
     if (x == null || y == null) return (x == null) - (y == null);
     return dir * (x - y) || b.values[rk] - a.values[rk];
   };
-  const rows = [...ranked, ...(S.baselines ? onBoard().filter((r) => r.baseline) : [])].filter(match).sort(cmp);
+  const rows = [...ranked, ...onBoard().filter((r) => partial(r) && keep(r)), ...(S.baselines ? onBoard().filter((r) => r.baseline) : [])].filter(match).sort(cmp);
   const shown = new Set(rows.map((r) => r.id));
   return {
     ranked,
@@ -533,7 +550,7 @@ function modelCell(r, rank, ctx) {
     <div class="flex items-center gap-2.5">
       <button type="button" data-pick aria-pressed="false" aria-label="Compare ${esc(fullName(r))}" class="num h-5 w-5 shrink-0 text-right text-[13px] text-muted">${rank ?? ""}</button>
       <div class="min-w-0 max-w-[10.5rem] sm:max-w-[15rem] xl:w-64 xl:max-w-none xl:shrink-0">
-        <div class="flex flex-wrap items-center gap-x-1.5"><a href="#/m/${r.id}" class="${r.baseline ? "font-medium text-ink-2" : "font-semibold text-ink"} no-underline hover:text-brand-ink hover:underline">${esc(r.model)}</a>${rlChip(r)}</div>
+        <div class="flex flex-wrap items-center gap-x-1.5"><a href="#/m/${r.id}" class="${r.baseline ? "font-medium text-ink-2" : "font-semibold text-ink"} no-underline hover:text-brand-ink hover:underline">${esc(r.model)}</a>${markIcon(r)}${rlChip(r)}</div>
         ${line2 ? `<div class="text-[12px] leading-snug text-muted">${line2}</div>` : ""}
       </div>
     </div></td>`;
@@ -594,7 +611,7 @@ function renderBoard() {
     <button type="button" id="csv" class="text-[14px] font-semibold text-brand-ink hover:underline max-sm:hidden sm:ml-auto">Download this view (CSV)</button>
   </div>
 
-  <div class="mt-4 flex flex-wrap items-baseline gap-x-4 gap-y-1"><p id="caption" class="text-[13px] text-ink-2"></p><p class="text-[12px] text-muted max-sm:hidden">Click rows to compare up to ${PICK_MAX} models.</p></div>
+  <div class="mt-4 flex flex-wrap items-baseline gap-x-4 gap-y-1"><p id="caption" class="text-[13px] text-ink-2"></p><p id="marks-key" class="text-[12px] text-muted"></p><p class="text-[12px] text-muted max-sm:hidden">Click rows to compare up to ${PICK_MAX} models.</p></div>
   <div class="mt-2" id="score-legend">${familyLegend()}</div>
   <div class="mt-2 w-fit max-w-full overflow-x-auto rounded-xl border border-line bg-surface" id="table"></div>
 
@@ -695,7 +712,7 @@ function updateBoard() {
     yieldMax: Math.max(1e-9, ...ranked.map((r) => r.values.yield)),
   };
   const cells = (r) => keys.map((k) => (k === "score" ? scoreCell(r, ctx) : dataCell(r, k, ctx))).join("");
-  const body = (r) => `<tr data-row="${r.id}" class="cursor-pointer${r.baseline ? " baseline" : ""}">${modelCell(r, rank.get(r.id), ctx)}${cells(r)}</tr>`;
+  const body = (r) => `<tr data-row="${r.id}" class="cursor-pointer${r.baseline ? " baseline" : ""}${partial(r) ? " opacity-45" : ""}">${modelCell(r, rank.get(r.id), ctx)}${cells(r)}</tr>`;
   const span = keys.length + 1;
   const rs = groupOf.size ? 2 : 1;
   const modelSorted = S.sort.key === "model";
@@ -717,10 +734,12 @@ function updateBoard() {
   fitTable();
 
   const nBase = rows.filter((r) => r.baseline).length;
+  const nPartial = rows.filter(partial).length;
   $("#caption").innerHTML = [
     `<strong class="font-semibold text-ink">${esc(S.group === "All" ? "All training sets" : S.group)}${S.kind === "All" ? "" : ` · ${esc(kindText)}`}</strong>`,
     `${ranked.length} ranked${S.q.trim() ? `, ${rows.length - nBase} matching` : ""}`,
     nBase ? `${nBase} baselines, not ranked` : "",
+    nPartial ? `${nPartial} with fewer attempts, not ranked` : "",
     `ranked by ${COL[rk].label}`,
     "rates in %",
     S.sort.key === rk && S.sort.dir < 0 ? "" : `sorted by ${esc(modelSorted ? "model name" : COL[S.sort.key].label)} ${S.sort.dir < 0 ? "▾" : "▴"}`,
@@ -728,6 +747,7 @@ function updateBoard() {
     .filter(Boolean)
     .join(" · ");
 
+  $("#marks-key").innerHTML = S.proto === "v2" ? Object.keys(MARKS).map((k) => `${markIcon(null, k)} ${MARKS[k][1]}`).join(" · ") : "";
   $("#legend").innerHTML = legendCards();
   $("#cols").innerHTML = `<summary class="cursor-pointer px-5 py-3 font-display text-[15px] font-semibold">Columns of this view</summary>
     <dl class="grid gap-x-8 gap-y-3 border-t border-line px-5 py-4 text-[14px] md:grid-cols-2">${keys
@@ -773,10 +793,11 @@ function legendCards() {
       ${item("≈", "Too close to call with the row above: the gap is within the margin of error. Hover to see which row.")}
       ${item(`<span class="num">0.00 ≤ 0.2</span>`, "None found. The true rate is at most 0.2 (95% confidence).")}
       ${item(chip("RL", "border-warn-ink/40 bg-warn-bg text-warn-ink"), "Fine-tuned with reinforcement learning after pretraining. Hover to see how.")}
-      ${item(muted("no checkpoint"), "Has a paper, but the weights are not public. Rows without this tag have public weights.")}
-      ${item(muted("samples only"), "No paper and no public weights. Hidden unless you turn them on under Show.")}
+      ${S.proto === "v2" ? Object.keys(MARKS).map((k) => item(`${MARKS[k][0]} ${MARKS[k][1]}`, MARKS[k][2])).join("") : ""}
+      ${S.proto === "v1" ? item(muted("no checkpoint"), "Has a paper, but the weights are not public. Rows without this tag have public weights.") : ""}
+      ${S.proto === "v1" ? item(muted("samples only"), "No paper and no public weights. Hidden unless you turn them on under Show.") : ""}
       ${S.proto === "v1" ? item(muted("pre-relaxed"), "Relaxed before submission, so its relaxation RMSD can't be compared with raw runs.") : ""}
-      ${item(muted("1,000 structures"), "Fewer structures than the protocol asks for. Rates use this smaller count, so the margin of error is wider.")}
+      ${item(muted("1,000 structures"), S.proto === "v2" ? "Fewer attempts than protocol v2 asks for. Shown greyed and not ranked." : "Fewer structures than the protocol asks for. Rates use this smaller count, so the margin of error is wider.")}
       ${item(`<span class="block rounded px-1.5 text-ink-2 baseline-swatch">baseline</span>`, "Dataset samples and simple non-ML generators. Shown for reference, not ranked.")}
       ${S.exp ? item(FLASK, "Experimental: not an agreed benchmark number yet.") : ""}
     </ul></div>
@@ -835,7 +856,7 @@ function downloadCsv() {
     r.baseline,
     r.family,
     r.post_training,
-    r.tier ? TIERS[r.tier][0] : "",
+    provenance(r)?.[0] ?? "",
     r.protocol,
     r.prerelaxed,
     r.values.n,
@@ -928,8 +949,9 @@ function renderModel(id, query) {
   const peers = peersOf([r]);
   const others = peers.runs.filter((o) => o.id !== r.id);
   let rankText = "Baseline, not ranked";
-  if (!r.baseline) {
-    const { rank } = rankRuns(D.runs.filter((o) => !o.baseline && o.protocol === r.protocol && o.group === r.group && (o === r || passesSwitches(o))));
+  if (partial(r)) rankText = "Fewer attempts than protocol v2 asks for, so not ranked";
+  else if (!r.baseline) {
+    const { rank } = rankRuns(D.runs.filter((o) => !o.baseline && !partial(o) && o.protocol === r.protocol && o.group === r.group && (o === r || passesSwitches(o))));
     rankText = `${ordinal(rank.get(r.id))} of ${rank.size} ${r.group === "Other" ? "models with other training data" : `${r.group} models`}`;
     // The strips below may compare against every ranked model; say where it stands there too.
     const wide = peers.label !== `${r.group} models` && rankAmong(r, rankKey(), peers.runs);
@@ -955,6 +977,9 @@ function renderModel(id, query) {
   const issue = (title, lines) =>
     `https://github.com/LeMaterial/lemat-genbench/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(lines.join("\n"))}`;
   const runLines = [`Run: ${r.run_name}`, `Model: ${r.model} (${trainingText(r)})`];
+  // Protocol v2 runs LeMat-GenBench did not sample are checked through the script route.
+  const toSubmit = `<p>The model's authors can submit the script that made these structures from the Submit page. Once a rerun of a few batches matches, the run is marked ⭐ Checked.</p>
+           <a class="mt-3 inline-block rounded-lg border border-line-2 px-3 py-1.5 text-[13px] font-semibold no-underline hover:border-brand" href="#/submit">Go to the Submit page</a>`;
   const reproduce =
     r.tier === "reproduced"
       ? `<p>LeMat-GenBench sampled this model itself; the sampling settings are under Run details.</p>`
@@ -998,7 +1023,7 @@ function renderModel(id, query) {
     ? "in the structure viewer"
     : { anonymous: "anonymous", public: "public" }[r.structures?.visibility] ?? "not shown";
   const details = [
-    ["Provenance", r.tier ? `${TIERS[r.tier][0]}<br><span class="text-[13px] text-ink-2">${TIERS[r.tier][1]}</span>` : null],
+    ["Provenance", provenance(r) ? `${provenance(r)[0]}<br><span class="text-[13px] text-ink-2">${provenance(r)[1]}</span>` : null],
     ["Sampled by", r.sampled_by === "benchmark" ? "LeMat-GenBench" : r.sampled_by === "submitter" ? "the submitters" : `<span class="text-muted">not recorded</span>`],
     ["Post-training", post],
     ["Run ID", `<span class="break-all">${esc(r.run_name)}</span> <span class="text-muted">· protocol ${esc(r.protocol)}</span>`],
@@ -1130,11 +1155,11 @@ function renderModel(id, query) {
       ? ""
       : fold(
           "Run details",
-          esc(`${TIERS[r.tier][0]} · structures ${structuresText}`),
+          esc(`${provenance(r)[0]} · structures ${structuresText}`),
           `<dl class="grid grid-cols-[7.5rem_1fr] gap-x-4 gap-y-2 text-[14px] sm:grid-cols-[9rem_1fr]">${details
             .map(([k, val]) => `<dt class="text-muted">${k}</dt><dd>${val ?? '<span class="text-muted">not reported</span>'}</dd>`)
             .join("")}</dl>
-          <div class="mt-4 rounded-xl bg-raised p-4 text-[14px] text-ink-2"><h3 class="font-display text-[14px] font-semibold text-ink">Reproduce this run</h3>${reproduce}</div>`,
+          <div class="mt-4 rounded-xl bg-raised p-4 text-[14px] text-ink-2"><h3 class="font-display text-[14px] font-semibold text-ink">Reproduce this run</h3>${markOf(r) && markOf(r) !== "checked" ? toSubmit : reproduce}</div>`,
         )
   }`;
 
@@ -1605,13 +1630,7 @@ function renderSubmit() {
         <p>The script is either a Dockerfile, or <code>setup.sh</code> and <code>generate.sh</code> for a Linux machine with one GPU. <code>setup.sh</code> installs the environment and downloads the weights. <code>generate.sh</code> takes the number of attempts, the seed and the batch size, and writes <code>structures.csv</code> without network access. A Dockerfile performs the same steps in its build and its run command. Any rejection filter is applied inside the script.</p>
         <pre class="mt-3 overflow-x-auto rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[13px] text-ink">generate --n ${PROTOCOL_N} --seed 0 --batch-size 256 --out structures.csv</pre>
       </div>`;
-  // The provenance marks the board gives a run, by route and checkpoint.
-  const MARKS = [
-    ["⭐", "Checked", "A script or a private image was provided along with the structures. LeMat-GenBench reran a few batches, the rerun matches the submitted structures, and memory and GPU-hours are reported."],
-    ["🔓", "Open checkpoint", "Only structures were submitted, but the weights are public, so the structures can be regenerated."],
-    ["🔒", "Structures only", "Only structures were submitted, and the weights are not public. The run is scored and ranked in the same way."],
-  ];
-  // Marks that can sit next to any of the three above.
+  // Marks that can sit next to any of the three in MARKS.
   const EXTRA_MARKS = [
     ["✂️", "Filtered", "Generated structures were discarded before submission, and the run is then shown greyed and unranked."],
     ["⚛️", "MLIP in the loop", "The model calls an MLIP or DFT during generation, and the run is then ranked on relaxed scores but not on raw scores."],
@@ -1643,7 +1662,7 @@ function renderSubmit() {
   </section>
 
   <div class="mt-6">${card(`<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><h2 class="font-display text-xl font-semibold">How runs are marked</h2><p class="text-[13px] text-muted">All routes are scored on the same ${int(PROTOCOL_N)} raw attempts. The marks indicate how much of the run can be checked and how it was generated.</p></div>
-    <div class="mt-4 grid gap-3 sm:grid-cols-3">${MARKS.map(([m, title, text]) => `<div class="rounded-xl bg-raised p-4"><p class="flex items-center gap-2 font-display text-[15px] font-semibold"><span class="text-[20px] leading-none" aria-hidden="true">${m}</span>${title}</p><p class="mt-1.5 text-[13px] text-ink-2">${text}</p></div>`).join("")}</div>
+    <div class="mt-4 grid gap-3 sm:grid-cols-3">${Object.values(MARKS).map(([m, title, text]) => `<div class="rounded-xl bg-raised p-4"><p class="flex items-center gap-2 font-display text-[15px] font-semibold"><span class="text-[20px] leading-none" aria-hidden="true">${m}</span>${title}</p><p class="mt-1.5 text-[13px] text-ink-2">${text}</p></div>`).join("")}</div>
     <div class="mt-3 grid gap-3 sm:grid-cols-2">${EXTRA_MARKS.map(([m, title, text]) => `<p class="flex gap-2.5 rounded-xl border border-line px-4 py-3 text-[13px] text-ink-2"><span class="text-[16px] leading-tight" aria-hidden="true">${m}</span><span><span class="font-semibold text-ink">${title}.</span> ${text}</span></p>`).join("")}</div>`)}</div>
 
   <ol class="mt-6 grid gap-2 sm:grid-cols-3">${STEPS.map(
@@ -1821,7 +1840,9 @@ function renderAbout() {
 
     <h2 class="mt-10 font-display text-xl font-semibold">Provenance</h2>
     <div class="mt-3 space-y-3 text-[15px] text-ink-2">
-      <p>Each run has a provenance tier, from who generated the structures and what is public:</p>
+      <p>Protocol v2 runs carry one of three marks, from how the structures reached LeMat-GenBench.</p>
+      <dl class="space-y-2">${Object.values(MARKS).map(([m, title, text]) => `<div><dt class="font-semibold text-ink">${m} ${title}</dt><dd>${text}</dd></div>`).join("")}</dl>
+      <p>Protocol v1 runs keep the tiers they had on the current leaderboard. Each run has a provenance tier, from who generated the structures and what is public:</p>
       <dl class="space-y-2">${["reproduced", "open", "paper", "samples"].map((t) => `<div><dt class="font-semibold text-ink">${TIERS[t][0]}</dt><dd>${TIERS[t][1]}</dd></div>`).join("")}</dl>
       <p>Code without a paper or checkpoint does not lift a run out of “samples only”: the samples cannot be regenerated without retraining. Samples-only runs are hidden by default and shown with the “Samples-only runs” switch. A model with a public checkpoint can ask LeMat-GenBench to sample it, from the “Reproduce this run” box on its page; the result is then marked as sampled by LeMat-GenBench.</p>
       <p>Protocol v1 runs were submitted before the protocol recorded who sampled them. Most protocol v2 runs were sampled by LeMat-GenBench itself; each model page says how its structures were made. Paper, code and checkpoint links were curated from public sources.</p>
