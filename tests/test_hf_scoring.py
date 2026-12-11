@@ -728,11 +728,11 @@ def test_a_review_run_says_what_is_wrong_and_where(tmp_path, monkeypatch):
 
 def manifest(**changes):
     m = {
+        "route": "structures",
         "model_name": "M",
         "family": "diffusion",
         "training_set": "mp-20",
         "post_training": "none",
-        "n_attempts": 10_000,
         "rejection_sampling": False,
         "structures_visibility": "anonymous",
         "contact": "a@b.org",
@@ -745,7 +745,24 @@ def manifest(**changes):
 def test_manifest_rules_match_the_submission_form():
     problems = hf_scoring.manifest_problems
     assert problems(manifest()) == []
-    assert problems(manifest(paper_url="https://arxiv.org/abs/1", gpu="H100", gpu_hours=3.5, precision="bf16")) == []
+    assert (
+        problems(
+            manifest(
+                paper_url="https://arxiv.org/abs/1",
+                checkpoint_url="https://hf.co/x",
+                mlip_in_loop=True,
+            )
+        )
+        == []
+    )
+    assert problems(manifest(route=None)) == ["route is required"]
+    assert problems(manifest(route="script")) == ["recipe_url is required here"]
+    assert problems(manifest(route="script", recipe_url="https://github.com/a/b")) == []
+    assert problems(manifest(recipe_url="https://github.com/a/b")) == [
+        "recipe_url is allowed only with route: script"
+    ]
+    assert problems(manifest(family="other")) == ["family_note is required here"]
+    assert problems(manifest(gpu_hours=3.5)) == ["unknown field 'gpu_hours'"]
     assert problems(manifest(relaxed=True)) == ["unknown field 'relaxed'"]
     assert problems(manifest(model_name=None)) == ["model_name is required"]
     assert problems(manifest(model_name="  ")) == ["model_name has an invalid value"]
@@ -754,19 +771,15 @@ def test_manifest_rules_match_the_submission_form():
     assert problems(manifest(family="gan")) == ["family has an invalid value"]
     assert problems(manifest(paper_url="javascript:alert(1)")) == ["paper_url has an invalid value"]
     assert problems(manifest(contact="nobody")) == ["contact has an invalid value"]
-    assert problems(manifest(n_attempts=True)) == ["n_attempts has an invalid value"]
-    assert problems(manifest(n_attempts="10000")) == ["n_attempts has an invalid value"]
-    assert problems(manifest(gpu="x", gpu_hours=float("nan"))) == ["gpu_hours has an invalid value"]
-    assert problems(manifest(gpu_hours=2)) == ["gpu is required here"]
+    assert problems(manifest(n_attempts=10_000)) == ["unknown field 'n_attempts'"]
     assert problems(manifest(training_set="other")) == ["training_set_note is required here"]
     assert problems(manifest(post_training="rl")) == ["post_training_note is required here"]
     assert problems(manifest(rejection_sampling=True)) == ["n_drawn is required here", "rejection_filter is required here"]
-    drawn = manifest(rejection_sampling=True, n_drawn=9_000, rejection_filter="SMACT")
-    assert problems(drawn) == ["n_drawn is below n_attempts"]
+    assert problems(manifest(rejection_sampling=True, n_drawn=9_000, rejection_filter="SMACT")) == []
     assert problems(manifest(n_drawn=12_000)) == ["n_drawn is allowed only with rejection_sampling: true"]
     assert problems(manifest(attest_raw=False)) == ["attest_raw must be true"]
-    assert problems(manifest(reevaluation_request=True, checkpoint_url="https://hf.co/x")) == [
-        "reevaluation_request needs checkpoint_url and reproduce_command"
+    assert problems(manifest(reevaluation_request=True)) == [
+        "unknown field 'reevaluation_request'"
     ]
     assert problems(["model_name"]) == ["manifest.yaml must map field names to values"]
 
@@ -802,12 +815,13 @@ def test_an_oversized_attempt_is_refused(tmp_path, monkeypatch):
 
 
 V2_MANIFEST = """\
+route: script
+recipe_url: https://github.com/lab/recipe
 model_name: M
 family: diffusion
 training_set: other
 training_set_note: OMat24
 post_training: none
-n_attempts: 3
 rejection_sampling: false
 structures_visibility: anonymous
 contact: secret@example.com
@@ -822,26 +836,84 @@ def test_v2_upload_keeps_the_manifest_but_never_the_contact(tmp_path, monkeypatc
     (tmp_path / "structures.csv").write_text(structures_csv(['{"a": 1}', "", '{"b": 2}']))
     monkeypatch.setattr(hf_scoring, "download", lambda folder, name, revision=None: tmp_path / name)
     got = hf_scoring.inspect("f", "structures.csv", "new", v2=True)
-    assert (got["protocol"], got["expected"], got["n_cifs"], got["relaxed"]) == ("v2", 3, 3, False)
+    assert (got["protocol"], got["expected"], got["n_cifs"], got["relaxed"]) == ("v2", 10_000, 3, False)
     assert got["model"] == "M" and got["training"] == ["OMat24"] and "content_sha" in got
-    assert got["manifest"]["family"] == "diffusion" and "secret" not in json.dumps(got)
+    assert (
+        got["manifest"]["family"] == "diffusion"
+        and "secret" not in json.dumps(got)
+        and "recipe" not in json.dumps(got)
+    )
     assert "structures file must be" in hf_scoring.inspect("f", "data.csv", "new", v2=True)["error"]
     (tmp_path / "manifest.yaml").write_text(V2_MANIFEST.replace("attest_raw: true", "attest_raw: false"))
     refused = hf_scoring.inspect("f", "structures.csv", "new", v2=True)
     assert refused["error"] == "manifest: attest_raw must be true" and "content_sha" not in refused
+    rejection = "rejection_sampling: true\nn_drawn: 2\nrejection_filter: SMACT"
+    (tmp_path / "manifest.yaml").write_text(V2_MANIFEST.replace("rejection_sampling: false", rejection))
+    refused = hf_scoring.inspect("f", "structures.csv", "new", v2=True)
+    assert (
+        refused["error"] == "manifest: n_drawn is below the 3 attempts in the file"
+        and "content_sha" not in refused
+    )
+    (tmp_path / "manifest.yaml").write_text(V2_MANIFEST)
+    monkeypatch.setattr(hf_scoring, "V2_ATTEMPTS", 2)
+    refused = hf_scoring.inspect("f", "structures.csv", "new", v2=True)
+    assert (
+        refused["error"] == "3 attempts, more than the 2 protocol v2 allows"
+        and "content_sha" not in refused
+    )
 
 
-def test_v2_runs_are_counted_against_their_manifest_and_kept_apart_from_v1():
+def test_v2_runs_are_counted_against_10000_and_kept_apart_from_v1():
     v2 = entry("2026-03-01", "b", relaxed=False) | {"protocol": "v2", "expected": 10_000, "n_cifs": 10_000}
     subs = {
         "v1": entry("2026-01-01", "a", relaxed=False),
         "v2": v2,
-        "short": v2 | {"content_sha": "c", "timestamp": "2026-02-01", "expected": 500, "n_cifs": 499, "n_loaded": 400},
+        "short": v2
+        | {
+            "content_sha": "c",
+            "timestamp": "2026-02-01",
+            "n_cifs": 9_999,
+            "n_loaded": 400,
+        },
     }
     latest, flags = hf_scoring.flags_for(subs)
     assert latest == {"v1", "v2"}
     assert flags["v1"] == flags["v2"] == []
-    assert flags["short"] == ["499 attempts, expected 500", "n_attempts is 500, not 10,000", "only 400 of 499 attempts loaded"]
+    assert flags["short"] == [
+        "9999 attempts, expected 10000",
+        "only 400 of 9999 attempts loaded",
+    ]
+
+
+def test_a_short_v2_file_is_scored_with_its_missing_attempts_failed(
+    scoring_workspace, monkeypatch
+):
+    (scoring_workspace / "structures.csv").write_text(
+        structures_csv(['{"a": 1}', '{"b": 2}'])
+    )
+    attempts = hf_scoring.read_attempts(scoring_workspace / "structures.csv")
+    monkeypatch.setattr(
+        hf_scoring,
+        "download",
+        lambda folder, name, revision=None: scoring_workspace / name,
+    )
+    launched = "Job launched successfully with ID: 1"
+    monkeypatch.setattr(
+        hf_scoring, "run", lambda *command: launched if "launch" in command else ""
+    )
+    monkeypatch.setattr(hf_scoring, "V2_ATTEMPTS", 5)
+    monkeypatch.setenv("HF_SCORING_COMMIT", "fixture-code")
+    content = hf_scoring.attempts_digest(attempts)
+    with hf_scoring.state() as current:
+        current["submissions"]["f"] = entry("t", content=content) | {
+            "protocol": "v2",
+            "file": "structures.csv",
+            "status": "failed",
+        }
+    hf_scoring.launch("f")
+    job = hf_scoring.load()["submissions"]["f"]["job"]
+    written = sorted((hf_scoring.JOBS / job / "cifs").iterdir())
+    assert [p.stat().st_size > 0 for p in written] == [True, True, False, False, False]
     assert "not published" in hf_scoring.publish_plan(scored(protocol="v2"), None, True, {})[2]
 
 

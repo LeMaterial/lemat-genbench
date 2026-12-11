@@ -67,8 +67,12 @@ V2_FILES = ("structures.csv", "structures.csv.gz", "structures.zip")
 SIDE_FILES = ("metadata.json", "manifest.yaml")  # Every other file in a folder holds structures.
 # The manifest's fields, as (type or allowed values, required). The board's checker applies the same rules.
 MANIFEST = {
+    # script: LeMat-GenBench reruns a few batches to check the structures.
+    "route": (("script", "structures"), True),
+    "recipe_url": ("link", False),
     "model_name": ("text", True),
     "family": (("llm", "autoregressive", "diffusion", "flow", "other"), True),
+    "family_note": ("text", False),
     "training_set": (("mp-20", "alex-mp-20", "other"), True),
     "training_set_note": ("text", False),
     "post_training": (("none", "rl", "other"), True),
@@ -76,19 +80,10 @@ MANIFEST = {
     "paper_url": ("link", False),
     "code_url": ("link", False),
     "checkpoint_url": ("link", False),
-    "reproduce_command": ("text", False),
-    "reevaluation_request": ("bool", False),
-    "n_attempts": ("count", True),
-    "sampling_note": ("text", False),
     "rejection_sampling": ("bool", True),
     "n_drawn": ("count", False),
     "rejection_filter": ("text", False),
-    "gpu": ("text", False),
-    "n_gpus": ("count", False),
-    "gpu_hours": ("amount", False),
-    "batch_size": ("count", False),
-    "peak_vram_gb": ("amount", False),
-    "precision": (("fp32", "tf32", "bf16", "fp16", "mixed"), False),
+    "mlip_in_loop": ("bool", False),
     "structures_visibility": (("anonymous", "public"), True),  # public: shown in the board's structure viewer
     "contact": ("email", True),
     "attest_raw": ("bool", True),
@@ -322,14 +317,12 @@ def manifest_problems(m):
     def fits(kind, value):
         if not isinstance(kind, str):
             return value in kind
-        number = isinstance(value, (int, float)) and not isinstance(value, bool)
         return {
             "text": isinstance(value, str) and bool(value.strip()),
             "link": isinstance(value, str) and bool(MANIFEST_LINK.fullmatch(value.strip())),
             "email": isinstance(value, str) and bool(EMAIL.fullmatch(value.strip())),
             "bool": isinstance(value, bool),
-            "count": number and isinstance(value, int) and value > 0,
-            "amount": number and math.isfinite(value) and value >= 0,
+            "count": type(value) is int and value > 0,
         }[kind]
 
     for key, (kind, required) in MANIFEST.items():
@@ -340,12 +333,14 @@ def manifest_problems(m):
     if isinstance(m.get("model_name"), str) and len(m["model_name"].strip()) > MAX_MODEL_NAME:
         problems.append(f"model_name is longer than {MAX_MODEL_NAME} characters")
     rejection = m.get("rejection_sampling") is True
+    script = m.get("route") == "script"
     needed = {
+        "recipe_url": script,
+        "family_note": m.get("family") == "other",
         "training_set_note": m.get("training_set") == "other",
         "post_training_note": m.get("post_training") in ("rl", "other"),
         "n_drawn": rejection,
         "rejection_filter": rejection,
-        "gpu": m.get("gpu_hours") is not None,
     }
     problems += [f"{key} is required here" for key, need in needed.items() if need and m.get(key) is None]
     problems += [
@@ -353,12 +348,9 @@ def manifest_problems(m):
         for key in ("n_drawn", "rejection_filter")
         if not rejection and m.get(key) is not None
     ]
-    drawn, attempts = m.get("n_drawn"), m.get("n_attempts")
-    if rejection and fits("count", drawn) and fits("count", attempts) and drawn < attempts:
-        problems.append("n_drawn is below n_attempts")
+    if not script and m.get("recipe_url") is not None:
+        problems.append("recipe_url is allowed only with route: script")
     problems += [f"{key} must be true" for key in ("attest_raw", "attest_complete") if m.get(key) is False]
-    if m.get("reevaluation_request") is True and (m.get("checkpoint_url") is None or m.get("reproduce_command") is None):
-        problems.append("reevaluation_request needs checkpoint_url and reproduce_command")
     return problems
 
 
@@ -454,9 +446,10 @@ def inspect(folder, name, status, v2=False, *, revision=None):
             model=str(manifest.get("model_name", "")),
             relaxed=False,  # Raw only: the benchmark relaxes.
             training=[str(manifest.get("training_set_note" if other else "training_set", ""))],
-            expected=manifest.get("n_attempts"),
-            # contact is an email, so it is never stored; values YAML reads as dates become text.
-            manifest=json.loads(json.dumps({k: v for k, v in manifest.items() if k in MANIFEST and k != "contact"}, default=str)),
+            expected=V2_ATTEMPTS,
+            # contact is an email and recipe_url may point to a private image, so neither is stored.
+            # Values YAML reads as dates become text.
+            manifest=json.loads(json.dumps({k: v for k, v in manifest.items() if k in MANIFEST and k not in ("contact", "recipe_url")}, default=str)),
         )
         if problems:
             entry["error"] = "manifest: " + "; ".join(problems)
@@ -476,6 +469,17 @@ def inspect(folder, name, status, v2=False, *, revision=None):
         entry["error"] = f"not scorable as {'a structures file' if v2 else 'a CIF zip'}: {exc}"
         return entry
     entry["n_cifs"] = len(cifs)
+    if v2 and len(cifs) > V2_ATTEMPTS:
+        entry["error"] = (
+            f"{len(cifs):,} attempts, more than the {V2_ATTEMPTS:,} protocol v2 allows"
+        )
+        return entry
+    drawn = entry["manifest"].get("n_drawn") if v2 else None
+    if isinstance(drawn, int) and drawn < len(cifs):
+        entry["error"] = (
+            f"manifest: n_drawn is below the {len(cifs):,} attempts in the file"
+        )
+        return entry
     entry["content_sha"] = attempts_digest(cifs)
     return entry
 
@@ -1122,8 +1126,6 @@ def flags_for(submissions):
         expected = s.get("expected", EXPECTED_CIFS)
         if s.get("n_cifs") not in (None, expected):
             found.append(f"{s['n_cifs']} {unit}, expected {expected}")
-        if s.get("protocol") == "v2" and expected not in (None, V2_ATTEMPTS):
-            found.append(f"n_attempts is {expected}, not {V2_ATTEMPTS:,}")
         if s.get("n_loaded") not in (None, s.get("n_cifs")):
             found.append(f"only {s['n_loaded']} of {s['n_cifs']} {unit} loaded")
         found += map(plain_problem, s.get("problems", []))
@@ -1180,6 +1182,9 @@ def launch(folder):
         (job_dir / "cifs").mkdir(parents=True)
         # CSV attempts are Structure.as_dict() JSON; an empty attempt stays an empty file.
         suffix = ".json" if s["file"].endswith((".csv", ".csv.gz")) else ".cif"
+        # Protocol v2 scores out of 10,000: missing attempts are written empty, so they count as failed.
+        if s.get("protocol") == "v2":
+            attempts += [b""] * (V2_ATTEMPTS - len(attempts))
         for index, attempt in enumerate(attempts):
             (job_dir / "cifs" / f"{index:05d}{suffix}").write_bytes(attempt)
         script = job_dir / f"{job}.sh"

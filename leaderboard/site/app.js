@@ -1309,7 +1309,6 @@ function renderCompare(ids) {
 // ---------- submit page ----------
 
 const LIBS = {
-  yaml: ["https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js", () => window.jsyaml],
   zip: ["https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js", () => window.JSZip],
   csv: ["https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js", () => window.Papa],
 };
@@ -1330,52 +1329,50 @@ function lib(name) {
 
 const PROTOCOL_N = 10000;
 const FIELD_GROUPS = [
-  ["Model", "What the model is."],
-  ["Provenance", "Without a paper or a checkpoint the run is “samples only” and hidden by default."],
-  ["Sampling", "How the attempts were drawn."],
-  ["Compute", "Optional and self-reported."],
-  ["Publication", "The results and every field except your email are published with the run."],
+  ["Route", ""],
+  ["Model", ""],
+  ["Provenance", "With public weights in Checkpoint, a structures-only run is marked 🔓 Open checkpoint. Without them it is marked 🔒 Structures only. A run submitted with a script is marked ⭐ Checked in either case."],
+  ["Sampling", ""],
+  ["Publication", "The results and every field except the email and the recipe link are published with the run."],
   ["Attestations", "Both are required."],
 ];
 // when: [condition on the manifest, its description]; the field is shown and required when it holds, and with forbid, an error otherwise.
 const FIELDS = {
+  route: {
+    group: "Route", type: "enum", values: ["script", "structures"], required: true, label: "Route",
+    choices: {
+      script: ["Structures and a script", "The structures are submitted with the script that generated them. LeMat-GenBench reruns a few batches under its own seed, checks that they match the submitted structures and measures memory and GPU-hours. A private model may provide a private image that is used only for this check.", "⭐ Checked"],
+      structures: ["Structures only", "The structures are scored in the same way, but they cannot be checked against the model and no compute is reported.", "🔓 Open checkpoint or 🔒 Structures only"],
+    },
+  },
+  recipe_url: { group: "Route", type: "url", when: [(m) => m.route === "script", "with route: script"], forbid: true, label: "Recipe link", hint: "A public repository or archive, or a private repository or image shared with LeMat-GenBench. The link is never published.", placeholder: "https://github.com/…" },
   // The board's model column is sized for 25 characters and the RL chip (modelCell).
-  model_name: { group: "Model", type: "string", required: true, maxLength: 25, label: "Model name", meaning: "As the board shows it; up to 25 characters.", hint: "As the board will show it; up to 25 characters.", placeholder: "MyModel-v2" },
-  family: { group: "Model", type: "enum", values: ["llm", "autoregressive", "diffusion", "flow", "other"], labels: { llm: "LLM on crystal text", autoregressive: "Autoregressive (Wyckoff or symmetry tokens)", diffusion: "Diffusion", flow: "Flow (flow matching, interpolants)", other: "Other (GFlowNets and the rest)" }, required: true, label: "Family", meaning: "LLM on crystal text, other autoregressive (Wyckoff or symmetry tokens), diffusion, flow (flow matching, stochastic interpolants) or other (GFlowNets and the rest)." },
-  training_set: { group: "Model", type: "enum", values: ["mp-20", "alex-mp-20", "other"], labels: { "mp-20": "MP-20", "alex-mp-20": "Alex-MP-20", other: "Other" }, required: true, label: "Training set", meaning: "The model's training data." },
-  training_set_note: { group: "Model", type: "string", when: [(m) => m.training_set === "other", "with training_set: other"], label: "Training data", meaning: "Which data, with training_set: other.", placeholder: "which data" },
-  post_training: { group: "Model", type: "enum", values: ["none", "rl", "other"], labels: { none: "None", rl: "RL: tuned with a reward", other: "Other fine-tuning" }, required: true, label: "Post-training", meaning: "<code>rl</code>: tuned with a reward (PPO, GRPO, DPO on rewards…); <code>other</code>: any other fine-tuning after pretraining." },
-  post_training_note: { group: "Model", type: "string", when: [(m) => m.post_training === "rl" || m.post_training === "other", "unless post_training: none"], label: "Post-training method", meaning: "Method and reward, unless post_training is none.", placeholder: "GRPO, reward = −E_hull from an MLIP" },
+  model_name: { group: "Model", type: "string", required: true, maxLength: 25, label: "Model name", hint: "As the board will show it; up to 25 characters.", placeholder: "MyModel-v2" },
+  family: { group: "Model", type: "enum", values: ["llm", "autoregressive", "diffusion", "flow", "other"], labels: { llm: "LLM on crystal text", autoregressive: "Autoregressive (Wyckoff or symmetry tokens)", diffusion: "Diffusion", flow: "Flow (flow matching, interpolants)", other: "Other" }, required: true, label: "Family" },
+  family_note: { group: "Model", type: "string", when: [(m) => m.family === "other", "with family: other"], label: "Model type", placeholder: "which kind of model" },
+  training_set: { group: "Model", type: "enum", values: ["mp-20", "alex-mp-20", "other"], labels: { "mp-20": "MP-20", "alex-mp-20": "Alex-MP-20", other: "Other" }, required: true, label: "Training set" },
+  training_set_note: { group: "Model", type: "string", when: [(m) => m.training_set === "other", "with training_set: other"], label: "Training data", placeholder: "which data" },
+  post_training: { group: "Model", type: "enum", values: ["none", "rl", "other"], labels: { none: "None", rl: "RL: tuned with a reward", other: "Other" }, required: true, label: "Post-training" },
+  post_training_note: { group: "Model", type: "string", when: [(m) => ["rl", "other"].includes(m.post_training), "with post_training: rl or other"], label: "Post-training method", placeholder: "what was done" },
   paper_url: { group: "Provenance", type: "url", label: "Paper", placeholder: "https://arxiv.org/abs/…" },
   code_url: { group: "Provenance", type: "url", label: "Code", placeholder: "https://github.com/…" },
-  checkpoint_url: { group: "Provenance", type: "url", label: "Checkpoint", meaning: "Public weights the samples came from.", hint: "Public weights the samples came from.", placeholder: "https://huggingface.co/…" },
-  reproduce_command: { group: "Provenance", type: "string", label: "Reproduce command", meaning: "The command that regenerates the samples from the checkpoint.", hint: "Regenerates the samples from the checkpoint.", placeholder: "python sample.py --n 10000 --seed 0" },
-  reevaluation_request: { group: "Provenance", type: "bool", label: "Ask LeMat-GenBench to sample the checkpoint itself", short: "Re-evaluation request", hint: "Needs the checkpoint and the command; the run is then marked as sampled by LeMat-GenBench.", meaning: "Needs checkpoint_url and reproduce_command. The run is then marked as sampled by LeMat-GenBench." },
-  n_attempts: { group: "Sampling", type: "int", required: true, label: "Attempts", hint: `Rows in the structures file; the protocol asks for ${int(PROTOCOL_N)}.`, meaning: `Rows in the structures file; ${int(PROTOCOL_N)} by protocol, other values are flagged on the row with their count.` },
-  sampling_note: { group: "Sampling", type: "string", label: "Sampling settings", meaning: "Temperature, steps, guidance, conditioning.", hint: "Temperature, steps, guidance, conditioning.", placeholder: "T = 1.0, 1,000 steps" },
-  rejection_sampling: { group: "Sampling", type: "bool", required: true, label: "Some generated structures were discarded before submission (rejection sampling)", short: "Rejection sampling", meaning: "Whether any generated structure was discarded before submission." },
-  n_drawn: { group: "Sampling", type: "int", when: [(m) => m.rejection_sampling === true, "with rejection_sampling: true"], forbid: true, label: "Structures generated in total", hint: "Every generated structure, kept or discarded.", meaning: "With rejection: at least n_attempts." },
-  rejection_filter: { group: "Sampling", type: "string", when: [(m) => m.rejection_sampling === true, "with rejection_sampling: true"], forbid: true, label: "Rejection filter", hint: "What was discarded and how.", meaning: "With rejection: what was discarded and how.", placeholder: "SMACT charge balance" },
-  gpu: { group: "Compute", type: "string", requiredWith: "gpu_hours", label: "GPU", placeholder: "H100 80GB" },
-  n_gpus: { group: "Compute", type: "int", label: "GPUs" },
-  gpu_hours: { group: "Compute", type: "number", label: "GPU-hours", hint: "For all generations.", meaning: "Total for all generations, n_drawn or n_attempts; needs gpu." },
-  batch_size: { group: "Compute", type: "int", label: "Batch size" },
-  peak_vram_gb: { group: "Compute", type: "number", label: "Peak memory (GB)", meaning: "Peak torch.cuda.max_memory_allocated per GPU while sampling, in GB.", hint: "Peak torch.cuda.max_memory_allocated per GPU while sampling, in GB." },
-  precision: { group: "Compute", type: "enum", values: ["fp32", "tf32", "bf16", "fp16", "mixed"], label: "Precision" },
+  checkpoint_url: { group: "Provenance", type: "url", label: "Checkpoint", hint: "Public weights the samples came from.", placeholder: "https://huggingface.co/…" },
+  rejection_sampling: { group: "Sampling", type: "bool", required: true, label: "Some generated structures were discarded before submission (rejection sampling)", short: "Rejection sampling" },
+  n_drawn: { group: "Sampling", type: "int", when: [(m) => m.rejection_sampling === true, "with rejection_sampling: true"], forbid: true, label: "Structures generated in total", hint: "Every generated structure, kept or discarded. The structures file contains the kept ones." },
+  rejection_filter: { group: "Sampling", type: "string", when: [(m) => m.rejection_sampling === true, "with rejection_sampling: true"], forbid: true, label: "Rejection filter", hint: "What was discarded and how.", placeholder: "SMACT charge balance" },
+  mlip_in_loop: { group: "Sampling", type: "bool", short: "MLIP in the loop", label: "The model calls an MLIP or DFT during generation, for example for relaxation or guidance inside the sampling loop." },
   structures_visibility: {
     group: "Publication", type: "enum", values: ["anonymous", "public"], required: true, label: "Structures",
-    meaning: "<code>anonymous</code> (default): used for scoring and audit only, never shown. <code>public</code>: you agree to have the structures and the outcome of each attempt shown, under the model's name, in the leaderboard's structure viewer.",
     choices: {
       anonymous: ["Anonymous", "Used for scoring and audit only. The structures are never shown."],
       public: ["Shown in the structure viewer", "I agree to have these structures and the outcome of each attempt shown, under the model's name, in the leaderboard's structure viewer."],
     },
   },
-  contact: { group: "Publication", type: "email", required: true, label: "Contact email", meaning: "Never written into a result or shown.", hint: "Never shown or written into a result.", placeholder: "you@example.org" },
-  attest_raw: { group: "Attestations", type: "bool", required: true, mustBeTrue: true, short: "The raw-structures statement", label: "The structures are as the model generated them: no MLIP or DFT relaxation, no deduplication." },
+  contact: { group: "Publication", type: "email", required: true, label: "Contact email", hint: "Never shown or written into a result.", placeholder: "you@example.org" },
+  attest_raw: { group: "Attestations", type: "bool", required: true, mustBeTrue: true, short: "The raw-structures statement", label: "The structures are as generated by the model, with no MLIP or DFT relaxation after generation and no deduplication." },
   attest_complete: { group: "Attestations", type: "bool", required: true, mustBeTrue: true, short: "The completeness statement", label: "Every attempt is in the file, failures included, apart from a disclosed rejection filter." },
 };
-const V1_FIELDS = { relaxed: "Drop it; submissions are raw and the benchmark relaxes them", model_checkpoint: "Use checkpoint_url and reproduce_command", gpu_seconds_per_1000: "Use gpu_hours", timing_gpu: "Use gpu" };
-const TYPE_LABEL = { string: "text", enum: "one of", url: "link", email: "email", int: "integer", number: "number ≥ 0", bool: "true/false" };
+const V1_FIELDS = { relaxed: "Drop it; submissions are raw and the benchmark relaxes them", model_checkpoint: "Use checkpoint_url" };
 
 // The manifest the form describes; hidden conditional fields are left out.
 function formManifest(form) {
@@ -1391,7 +1388,7 @@ function formManifest(form) {
       }
       const v = el.value.trim();
       if (!v) continue;
-      m[k] = (f.type === "int" && /^\d+$/.test(v)) || (f.type === "number" && v !== "" && Number.isFinite(Number(v))) ? Number(v) : v;
+      m[k] = f.type === "int" && /^\d+$/.test(v) ? Number(v) : v;
     }
     return m;
   };
@@ -1430,7 +1427,6 @@ function checkManifest(m, push) {
     if (v == null) {
       if (f.required) bad(`${k} is required.`);
       else if (cond) bad(`${k} is required ${f.when[1]}.`);
-      else if (f.requiredWith && m[f.requiredWith] != null) bad(`${k} is required with ${f.requiredWith}.`);
       continue;
     }
     if (f.forbid && !cond) {
@@ -1445,21 +1441,10 @@ function checkManifest(m, push) {
       else if (f.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim())) bad(`${k} must be an email address.`);
     } else if (f.type === "enum" && !f.values.includes(v)) bad(`${k} must be one of ${f.values.join(", ")}; got “${v}”.`);
     else if (f.type === "int" && !(Number.isInteger(v) && v > 0)) bad(`${k} must be a positive whole number, without separators.`);
-    else if (f.type === "number" && !(typeof v === "number" && Number.isFinite(v) && v >= 0)) bad(`${k} must be a finite number, not negative.`);
     else if (f.type === "bool" && typeof v !== "boolean") bad(`${k} must be true or false.`);
     else if (f.mustBeTrue && v !== true) bad(`${k} must be true. ${f.label}`);
   }
-  if (m.reevaluation_request === true && (m.checkpoint_url == null || m.reproduce_command == null))
-    push("bad", "reevaluation_request needs checkpoint_url and reproduce_command, so LeMat-GenBench can sample the checkpoint.", "reevaluation_request");
-  const n = Number.isInteger(m.n_attempts) ? m.n_attempts : null;
-  if (n != null && Number.isInteger(m.n_drawn) && m.rejection_sampling === true) {
-    if (m.n_drawn < n) push("bad", `n_drawn (${int(m.n_drawn)}) is below n_attempts (${int(n)}); it counts every generated structure, kept or not.`, "n_drawn");
-    else if (m.n_drawn === n) push("warn", "n_drawn equals n_attempts, so no structure was discarded: set rejection_sampling to false.");
-    else push("warn", `Rejection sampling discarded ${nf(100 * (1 - n / m.n_drawn), 1)}% of the generated structures. The run will carry a “filtered ${nf(100 * (1 - n / m.n_drawn), 0)}%” chip.`);
-  }
-  if (n != null) push(n === PROTOCOL_N ? "ok" : "warn", n === PROTOCOL_N ? `n_attempts is ${int(PROTOCOL_N)}, as protocol v2 asks.` : `n_attempts is ${int(n)}, not ${int(PROTOCOL_N)}. The row will show its structure count, and its interval is wider.`);
-  if (m.paper_url == null && m.checkpoint_url == null) push("warn", "No paper_url and no checkpoint_url: the run will be “samples only” and hidden by default.");
-  else push("ok", `Provenance: ${m.checkpoint_url != null ? (m.reevaluation_request === true ? "open checkpoint, re-evaluation requested" : "open checkpoint") : "paper, no checkpoint"}.`);
+  push("ok", m.route === "script" ? "The run will be marked ⭐ Checked once the rerun matches." : m.checkpoint_url != null ? "The run will be marked 🔓 Open checkpoint." : "The run will be marked 🔒 Structures only.");
   if (m.structures_visibility === "anonymous" || m.structures_visibility === "public")
     push("ok", m.structures_visibility === "public" ? "You agree to have the structures shown in the leaderboard's structure viewer, with the outcome of each attempt." : "Structures stay anonymous: used for scoring and audit only.");
 }
@@ -1540,37 +1525,33 @@ async function checkStructures(file, push, progress) {
   return data.length;
 }
 
-// Checks the chosen files; without a manifest.yaml among them, the manifest written in step 2. Returns the number of problems.
+// Checks the chosen structures file against the manifest written in step 2. Returns the number of problems.
 let checkRun = 0;
-async function runCheck(files, formYaml) {
+async function runCheck(files, manifest) {
   const run = ++checkRun;
   const out = $("#check-out");
   const items = [];
   const push = (level, text) => items.push({ level, text });
   const progress = (text) => run === checkRun && (out.innerHTML = `<p class="text-[14px] text-muted">${esc(text)}</p>`);
   progress("Checking…");
-  const manifestFile = files.find((f) => /^manifest\.ya?ml$/.test(f.name));
   try {
-    const structureFiles = files.filter((f) => f !== manifestFile);
-    const yaml = await lib("yaml");
-    let manifest = null;
+    const structureFiles = files;
     // The form's problems are listed next to the form, so here they count as one.
     let formBad = 0;
-    if (manifestFile?.name === "manifest.yml") push("bad", "Name the manifest manifest.yaml.");
-    try {
-      manifest = yaml.load(manifestFile ? await manifestFile.text() : formYaml, { schema: yaml.CORE_SCHEMA });
-      checkManifest(manifest, manifestFile ? push : (level, text) => (level === "bad" ? formBad++ : push(level, text)));
-    } catch (e) {
-      push("bad", `manifest.yaml is not valid YAML: ${e.reason || e.message}.`);
-    }
-    if (!manifestFile) push(formBad ? "bad" : "ok", formBad ? `The manifest in step 2 has ${plural(formBad, "field", "fields")} to complete or fix.` : "Manifest: the one written in step 2.");
+    checkManifest(manifest, (level, text) => (level === "bad" ? formBad++ : push(level, text)));
+    push(formBad ? "bad" : "ok", formBad ? `The manifest in step 2 has ${plural(formBad, "field", "fields")} to complete or fix.` : "Manifest: the one written in step 2.");
     let count = null;
     if (!structureFiles.length) push("bad", "Choose a structures file: structures.csv, structures.csv.gz or structures.zip.");
     else if (structureFiles.length > 1) push("bad", `A submission has exactly one structures file; ${structureFiles.length} other files were chosen.`);
     else count = await checkStructures(structureFiles[0], push, progress);
-    if (count != null && Number.isInteger(manifest?.n_attempts)) {
-      if (count === manifest.n_attempts) push("ok", `${int(count)} attempts, matching n_attempts.`);
-      else push("bad", `The structures file holds ${int(count)} attempts but n_attempts is ${int(manifest.n_attempts)}; they must match.`);
+    if (count != null) {
+      if (count === PROTOCOL_N) push("ok", `${int(PROTOCOL_N)} attempts, as protocol v2 requires.`);
+      else if (count < PROTOCOL_N) push("warn", `The structures file contains ${int(count)} attempts. Protocol v2 scores every run out of ${int(PROTOCOL_N)}, so the ${plural(PROTOCOL_N - count, "missing attempt counts", "missing attempts count")} as failed.`);
+      else push("bad", `The structures file contains ${int(count)} attempts. Protocol v2 takes at most ${int(PROTOCOL_N)}, so this file would be rejected. Submit the first ${int(PROTOCOL_N)} attempts as generated, not a selection.`);
+      const drawn = manifest?.rejection_sampling === true && Number.isInteger(manifest.n_drawn) ? manifest.n_drawn : null;
+      if (drawn != null && drawn < count) push("bad", `Structures generated in total (${int(drawn)}) is below the number of attempts in the structures file (${int(count)}). It counts every generated structure, kept or discarded.`);
+      else if (drawn === count) push("warn", "Structures generated in total equals the number of attempts in the structures file, so no structure was discarded. Untick rejection sampling.");
+      else if (drawn != null) push("warn", `Rejection sampling discarded ${nf(100 * (1 - count / drawn), 1)}% of the generated structures. The run will carry a ✂️ mark and will be shown greyed and unranked.`);
     }
   } catch (e) {
     push("bad", `The check could not run: ${e.message}.`);
@@ -1583,7 +1564,7 @@ async function runCheck(files, formYaml) {
     bad
       ? `<p class="font-display text-[15px] font-semibold text-bad">✕ ${plural(bad, "problem", "problems")} to fix</p>`
       : `<div class="rounded-xl bg-brand-soft p-4"><p class="font-display text-[16px] font-semibold text-good">✓ Ready to submit</p>
-        <p class="mt-1 text-[14px] text-ink">${manifestFile ? "Keep the structures file and manifest.yaml" : "Download manifest.yaml from step 2 and keep it with the structures file"}. Uploads open on this page with protocol v2.</p></div>`
+        <p class="mt-1 text-[14px] text-ink">Download manifest.yaml from step 2 and keep it with the structures file. Uploads open on this page with protocol v2.</p></div>`
   }
     <ul class="mt-3 space-y-1.5 text-[14px]">${items
       .sort((a, b) => order[a.level] - order[b.level])
@@ -1592,51 +1573,57 @@ async function runCheck(files, formYaml) {
   return bad;
 }
 
-const SNIPPET = `import csv, json
-
-# outputs: the model's ${int(PROTOCOL_N)} attempts, None where one failed
-with open("structures.csv", "w", newline="") as f:
-    w = csv.writer(f)
-    w.writerow(["structure"])
-    for s in outputs:
-        w.writerow([json.dumps(s.as_dict()) if s is not None else ""])`;
-
 function renderSubmit() {
   const ctl = "mt-1 w-full rounded-lg border border-line-2 bg-surface px-2.5 py-1.5 text-[14px] font-normal text-ink outline-none placeholder:text-muted focus:border-brand aria-invalid:border-bad";
   const hint = (f) => (f.hint ? `<span class="mt-1 block text-[12px] font-normal text-muted">${esc(f.hint)}</span>` : "");
-  const star = (f) => (f.required ? ' <span class="text-bad" aria-hidden="true">*</span>' : "");
+  const star = (f) => (f.required || f.when ? ' <span class="text-bad" aria-hidden="true">*</span>' : "");
   const control = (k, f) => {
     if (f.type === "enum") {
       const first = `<option value="">${f.required ? "Choose…" : "Not given"}</option>`;
       return `<select name="${k}" class="${ctl}">${first}${f.values.map((v) => `<option value="${v}">${esc(f.labels?.[v] ?? v)}</option>`).join("")}</select>`;
     }
     const type = { url: "url", email: "email", int: "number", number: "number" }[f.type] ?? "text";
-    const extra = f.type === "int" ? ' min="1" step="1"' : f.type === "number" ? ' min="0" step="any"' : "";
-    return `<input name="${k}" type="${type}"${extra}${k === "n_attempts" ? ` value="${PROTOCOL_N}"` : ""}${f.maxLength ? ` maxlength="${f.maxLength}"` : ""}${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ""} class="${ctl}">`;
+    const extra = f.type === "int" ? ' min="1" step="1"' : "";
+    return `<input name="${k}" type="${type}"${extra}${f.maxLength ? ` maxlength="${f.maxLength}"` : ""}${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ""} class="${ctl}">`;
   };
   // A choice that is also a consent: each option says what it means, the first is the default.
   const choice = (k, f) =>
-    `<div data-field class="text-[13px] font-semibold text-ink-2 sm:col-span-2">${esc(f.label)}${star(f)}<div class="mt-1 grid gap-2 sm:grid-cols-2">${f.values
+    `<div data-field class="text-[13px] font-semibold text-ink-2 sm:col-span-2">${f.label === f.group ? "" : `${esc(f.label)}${star(f)}`}<div class="mt-1 grid gap-2 sm:grid-cols-2">${f.values
       .map(
-        (v, i) => `<label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line-2 p-3 font-normal has-[:checked]:border-brand has-[:checked]:bg-brand-soft"><input type="radio" name="${k}" value="${v}"${i ? "" : " checked"} class="mt-1 shrink-0 accent-brand"><span><span class="font-semibold text-ink">${esc(f.choices[v][0])}</span><br><span class="text-[13px] text-ink-2">${esc(f.choices[v][1])}</span></span></label>`,
+        (v, i) => `<label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line-2 p-3 font-normal has-[:checked]:border-brand has-[:checked]:bg-brand-soft"><input type="radio" name="${k}" value="${v}"${i ? "" : " checked"} class="mt-1 shrink-0 accent-brand"><span><span class="font-semibold text-ink">${esc(f.choices[v][0])}</span><br><span class="text-[13px] text-ink-2">${esc(f.choices[v][1])}</span>${f.choices[v][2] ? `<span class="mt-2 block text-[12px] font-semibold text-brand-ink">Marked ${esc(f.choices[v][2])}</span>` : ""}</span></label>`,
       )
       .join("")}</div></div>`;
-  const wide = ["post_training_note", "rejection_filter", "reproduce_command", "sampling_note", "training_set_note"];
+  const wide = ["family_note", "post_training_note", "recipe_url", "rejection_filter", "training_set_note"];
   const field = (k, f) =>
     f.choices
       ? choice(k, f)
       : f.type === "bool"
       ? `<label data-field class="flex cursor-pointer items-start gap-2.5 text-[14px] text-ink sm:col-span-2"><input type="checkbox" name="${k}" class="mt-1 size-4 shrink-0 accent-brand"><span>${esc(f.label)}${star(f)}${hint(f)}</span></label>`
       : `<label data-field class="block text-[13px] font-semibold text-ink-2${wide.includes(k) ? " sm:col-span-2" : ""}">${esc(f.label)}${star(f)}${control(k, f)}${hint(f)}</label>`;
+  // What the linked script must do, shown under the Route choice while it is script.
+  const RECIPE = `<div id="recipe-note" class="mt-3 rounded-xl bg-raised p-4 text-[13px] text-ink-2">
+        <p>The script is either a Dockerfile, or <code>setup.sh</code> and <code>generate.sh</code> for a Linux machine with one GPU. <code>setup.sh</code> installs the environment and downloads the weights. <code>generate.sh</code> takes the number of attempts, the seed and the batch size, and writes <code>structures.csv</code> without network access. A Dockerfile performs the same steps in its build and its run command. Any rejection filter is applied inside the script.</p>
+        <pre class="mt-3 overflow-x-auto rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[13px] text-ink">generate --n ${PROTOCOL_N} --seed 0 --batch-size 256 --out structures.csv</pre>
+      </div>`;
+  // The provenance marks the board gives a run, by route and checkpoint.
+  const MARKS = [
+    ["⭐", "Checked", "A script or a private image was provided along with the structures. LeMat-GenBench reran a few batches, the rerun matches the submitted structures, and memory and GPU-hours are reported."],
+    ["🔓", "Open checkpoint", "Only structures were submitted, but the weights are public, so the structures can be regenerated."],
+    ["🔒", "Structures only", "Only structures were submitted, and the weights are not public. The run is scored and ranked in the same way."],
+  ];
+  // Marks that can sit next to any of the three above.
+  const EXTRA_MARKS = [
+    ["✂️", "Filtered", "Generated structures were discarded before submission, and the run is then shown greyed and unranked."],
+    ["⚛️", "MLIP in the loop", "The model calls an MLIP or DFT during generation, and the run is then ranked on relaxed scores but not on raw scores."],
+  ];
   const fieldsets = FIELD_GROUPS.map(
-    ([g, note]) => `<fieldset class="border-t border-line pt-5 first:border-0 first:pt-0">
+    ([g, note]) => `<fieldset class="min-w-0 border-t border-line pt-5 first:border-0 first:pt-0">
       <legend class="font-display text-[15px] font-semibold">${g}</legend>${note ? `<p class="text-[13px] text-muted">${note}</p>` : ""}
       <div class="mt-3 grid gap-x-4 gap-y-3.5 sm:grid-cols-2">${Object.entries(FIELDS)
         .filter(([, f]) => f.group === g)
         .map(([k, f]) => field(k, f))
-        .join("")}</div></fieldset>`,
+        .join("")}</div>${g === "Route" ? RECIPE : ""}</fieldset>`,
   ).join("");
-  const rule = (f) => (f.required ? "yes" : f.when ? `${f.forbid ? "only " : ""}${f.when[1].replace(/(\w+): (\w+)/, "<code>$1: $2</code>")}` : f.requiredWith ? `with <code>${f.requiredWith}</code>` : "no");
   const btn = "rounded-lg border border-line-2 px-3 py-1 text-[13px] font-semibold hover:border-brand";
   const STEPS = [
     ["Generate", `${int(PROTOCOL_N)} raw attempts in one file`],
@@ -1651,9 +1638,13 @@ function renderSubmit() {
   <section class="max-w-3xl pt-8 sm:pt-12">
     <p class="text-[15px] font-semibold text-brand-ink">Submit</p>
     <h1 class="mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl">Submit a model</h1>
-    <p class="mt-3 text-[16px] text-ink-2">A submission is two files: the structures your model generated and a manifest that describes the run. This page writes the manifest and checks both, in your browser; nothing is uploaded.</p>
+    <p class="mt-3 text-[16px] text-ink-2">A submission consists of the ${int(PROTOCOL_N)} raw attempts generated by the model and a manifest that describes the run. This page writes the manifest and checks both files in the browser. No file is uploaded.</p>
     <p class="mt-3 inline-block rounded-lg bg-warn-bg px-3 py-1.5 text-[14px] font-semibold text-warn-ink">Uploads are not open yet: they open here with protocol v2.</p>
   </section>
+
+  <div class="mt-6">${card(`<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><h2 class="font-display text-xl font-semibold">How runs are marked</h2><p class="text-[13px] text-muted">All routes are scored on the same ${int(PROTOCOL_N)} raw attempts. The marks indicate how much of the run can be checked and how it was generated.</p></div>
+    <div class="mt-4 grid gap-3 sm:grid-cols-3">${MARKS.map(([m, title, text]) => `<div class="rounded-xl bg-raised p-4"><p class="flex items-center gap-2 font-display text-[15px] font-semibold"><span class="text-[20px] leading-none" aria-hidden="true">${m}</span>${title}</p><p class="mt-1.5 text-[13px] text-ink-2">${text}</p></div>`).join("")}</div>
+    <div class="mt-3 grid gap-3 sm:grid-cols-2">${EXTRA_MARKS.map(([m, title, text]) => `<p class="flex gap-2.5 rounded-xl border border-line px-4 py-3 text-[13px] text-ink-2"><span class="text-[16px] leading-tight" aria-hidden="true">${m}</span><span><span class="font-semibold text-ink">${title}.</span> ${text}</span></p>`).join("")}</div>`)}</div>
 
   <ol class="mt-6 grid gap-2 sm:grid-cols-3">${STEPS.map(
     ([title, sub], i) => `<li><button type="button" data-goto="${i + 1}" class="flex w-full items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-left hover:border-brand">${badge(i)}
@@ -1662,30 +1653,24 @@ function renderSubmit() {
 
   ${step(
     0,
-    `<div class="mt-4 grid gap-6 lg:grid-cols-2">
-      <ul class="space-y-3 text-[14px] text-ink-2">
-        <li><strong class="text-ink">Every attempt, as generated.</strong> No MLIP or DFT relaxation, no deduplication, no filtering except a rejection filter you disclose in step 2. The benchmark relaxes every structure with ORB, MACE and UMA.</li>
+    `<ul class="mt-4 space-y-3 text-[14px] text-ink-2">
+        <li><strong class="text-ink">Every attempt, as generated.</strong> No MLIP or DFT relaxation, no deduplication, no filtering (if a rejection filter is used, specify it in step 2). The benchmark relaxes every structure with ORB, MACE and UMA.</li>
         <li><strong class="text-ink">Failures stay in.</strong> An attempt that produced nothing, or something that does not parse, is an empty cell or an empty <code>.cif</code>. It counts as a failed attempt.</li>
+        <li><strong class="text-ink">Exactly ${int(PROTOCOL_N)} rows.</strong> A file with fewer is scored out of ${int(PROTOCOL_N)}, so the missing rows count as failed attempts. A file with more is rejected.</li>
         <li><strong class="text-ink">One file</strong>, one of:
           <ul class="mt-1 list-disc space-y-0.5 pl-5">
             <li><code class="text-ink">structures.csv</code>: a <code>structure</code> column holding one pymatgen <code>Structure.as_dict()</code> as JSON per row, and an optional <code>id</code> column;</li>
             <li><code class="text-ink">structures.csv.gz</code>: the same, gzipped;</li>
             <li><code class="text-ink">structures.zip</code>: only <code>.cif</code> files, one structure each.</li>
           </ul></li>
-      </ul>
-      <div class="min-w-0">
-        <div class="flex items-center justify-between gap-3"><p class="text-[13px] font-semibold text-ink-2">Writing structures.csv with pymatgen</p><button type="button" id="copy-snippet" class="${btn}">Copy</button></div>
-        <pre class="mt-2 overflow-x-auto rounded-lg bg-raised p-4 font-mono text-[13px] leading-relaxed text-ink">${esc(SNIPPET)}</pre>
-        <p class="mt-3 text-[13px] text-muted">Protocol v1 runs had ${int(D.protocols.v1)} structures, some pre-relaxed. Changes are listed at the bottom of this page.</p>
-      </div>
-    </div>`,
+      </ul>`,
   )}
 
   ${step(
     1,
     `<p class="mt-1 text-[14px] text-ink-2">Fill in the form; <code>manifest.yaml</code> is written as you type. <span class="text-bad">*</span> marks a required field.</p>
     <div class="mt-5 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]">
-      <form id="manifest-form" class="space-y-6" novalidate>${fieldsets}</form>
+      <form id="manifest-form" class="min-w-0 space-y-6" novalidate>${fieldsets}</form>
       <aside class="space-y-4 lg:sticky lg:top-20">
         <div id="form-status" class="rounded-xl border border-line p-4" aria-live="polite"></div>
         <div class="rounded-xl border border-line p-4">
@@ -1699,46 +1684,13 @@ function renderSubmit() {
 
   ${step(
     2,
-    `<p class="mt-1 text-[14px] text-ink-2">Choose the structures file. Add a <code>manifest.yaml</code> to check one you wrote yourself; otherwise the manifest from step 2 is checked.</p>
+    `<p class="mt-1 text-[14px] text-ink-2">Choose the structures file.</p>
     <label id="drop" class="mt-4 flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-line-2 px-4 py-8 text-center text-[14px] text-ink-2 hover:border-brand">
-      <span class="font-semibold text-ink">Drop files here or choose them</span>
-      <span class="text-[13px] text-muted">structures.csv, structures.csv.gz or structures.zip, and optionally manifest.yaml · read in this browser only</span>
-      <input id="files" type="file" multiple accept=".yaml,.yml,.csv,.gz,.zip" class="sr-only">
+      <span class="font-semibold text-ink">Drop the structures file here or choose it</span>
+      <span class="text-[13px] text-muted">structures.csv, structures.csv.gz or structures.zip · read in this browser only</span>
+      <input id="files" type="file" accept=".csv,.gz,.zip" class="sr-only">
     </label>
     <div id="check-out" class="mt-4" aria-live="polite"></div>`,
-  )}
-
-  ${fold(
-    "All manifest fields",
-    "for writing manifest.yaml by hand",
-    `<p class="text-[14px] text-ink-2">Omit the optional fields you do not use. A text field, when given, must not be empty, and any other key is an error. The submission's identifier and the ≠ mark are assigned when it is received.</p>
-    <div class="mt-3 overflow-x-auto"><table class="w-full min-w-[40rem] text-[14px]">
-      <thead><tr class="text-left text-[12px] text-muted"><th class="pb-1.5 pr-4 font-semibold">Field</th><th class="pb-1.5 pr-4 font-semibold">Type</th><th class="pb-1.5 pr-4 font-semibold">Required</th><th class="pb-1.5 font-semibold">Meaning</th></tr></thead>
-      ${FIELD_GROUPS.map(
-        ([g]) => `<tbody><tr><th colspan="4" class="pt-4 pb-1 text-left font-display text-[13px] font-semibold text-ink">${g}</th></tr>${Object.entries(FIELDS)
-          .filter(([, f]) => f.group === g)
-          .map(
-            ([k, f]) => `<tr class="border-t border-line align-top"><td class="py-2 pr-4"><code class="font-semibold text-ink">${k}</code></td>
-            <td class="py-2 pr-4 text-ink-2">${f.type === "enum" ? f.values.map((v) => `<code>${v}</code>`).join(", ") : TYPE_LABEL[f.type]}</td>
-            <td class="py-2 pr-4 text-ink-2">${f.mustBeTrue ? "yes, <code>true</code>" : rule(f)}</td>
-            <td class="py-2 text-ink-2">${f.meaning ?? (f.type === "bool" ? esc(f.label) : "")}</td></tr>`,
-          )
-          .join("")}</tbody>`,
-      ).join("")}</table></div>`,
-  )}
-  ${fold(
-    "Coming from protocol v1?",
-    "what changed",
-    `<table class="w-full text-[14px]"><tbody>${[
-      [`${int(D.protocols.v1)} structures`, `${int(PROTOCOL_N)} attempts, failures counted`],
-      ["<code>relaxed</code> flag", "removed: raw only, the benchmark relaxes"],
-      ["<code>model_checkpoint</code>", "<code>checkpoint_url</code> and <code>reproduce_command</code>"],
-      ["<code>gpu_seconds_per_1000</code>, <code>timing_gpu</code>", "<code>gpu_hours</code>, <code>gpu</code> and the other compute fields"],
-      ["everything public", "structures anonymous unless shown with consent"],
-      ["—", "<code>family</code>, <code>post_training</code>, rejection disclosure, attestations"],
-    ]
-      .map(([a, b]) => `<tr class="border-t border-line align-top first:border-0"><td class="py-1.5 pr-4 text-muted">${a}</td><td class="py-1.5 text-ink-2">${b}</td></tr>`)
-      .join("")}</tbody></table>`,
   )}`;
 
   const form = $("#manifest-form");
@@ -1754,12 +1706,15 @@ function renderSubmit() {
   const check = (chosen) => {
     files = chosen;
     stepStatus(2, "Checking…");
-    runCheck(files, yamlText()).then((bad) => bad != null && stepStatus(2, bad ? `<span class="text-bad">${plural(bad, "problem", "problems")} to fix</span>` : "Ready to submit", !bad));
+    runCheck(files, manifest).then((bad) => bad != null && stepStatus(2, bad ? `<span class="text-bad">${plural(bad, "problem", "problems")} to fix</span>` : "Ready to submit", !bad));
   };
   const name = (k) => esc(FIELDS[k]?.short ?? FIELDS[k]?.label ?? k);
   let yamlText;
+  let manifest;
   const update = () => {
     const m = formManifest(form);
+    manifest = m;
+    $("#recipe-note").hidden = m.route !== "script";
     yamlText = () => manifestYaml(m);
     $("#manifest-out").textContent = yamlText();
     const items = [];
@@ -1785,8 +1740,8 @@ function renderSubmit() {
     stepStatus(1, bad.length ? `${plural(bad.length, "field", "fields")} to go` : "Manifest complete", !bad.length);
   };
   form.addEventListener("input", update);
-  // A check made with the form's manifest is redone when the form changes.
-  form.addEventListener("change", () => (update(), files && !files.some((f) => /^manifest\.ya?ml$/.test(f.name)) && check(files)));
+  // A check is redone when the form changes.
+  form.addEventListener("change", () => (update(), files && check(files)));
   update();
   $("#form-status").addEventListener("click", (e) => {
     const k = e.target.closest("[data-focus]")?.dataset.focus;
@@ -1796,7 +1751,6 @@ function renderSubmit() {
     (el.closest?.("[data-field]") ?? el[0]).scrollIntoView({ behavior: "smooth", block: "center" });
   });
   for (const b of $$("[data-goto]")) b.addEventListener("click", () => $(`#step-${b.dataset.goto}`).scrollIntoView({ behavior: "smooth" }));
-  copyOnClick($("#copy-snippet"), () => SNIPPET);
   copyOnClick($("#copy-manifest"), () => yamlText());
   $("#save-manifest").addEventListener("click", () => {
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([yamlText()], { type: "text/yaml" })), download: "manifest.yaml" });
