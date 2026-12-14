@@ -620,7 +620,9 @@ def drift(df, train):
 
     KL(run || training) on space groups at 0.1 Å, distinct elements per structure (5 or more pooled) and element presence,
     and their sum. Relaxed space groups take the mean over the energy models, arity and elements do not change on relaxation."""
-    sg = lambda c: kl([Counter(df[c].dropna().astype(int)).get(g, 0) for g in range(1, 231)], train["space_group"])
+    def sg(c):
+        return kl([Counter(df[c].dropna().astype(int)).get(g, 0) for g in range(1, 231)], train["space_group"])
+
     els = [set(re.findall(r"[A-Z][a-z]?", f)) for f in df.reduced_formula.dropna()]
     arity, present = Counter(min(len(e), 5) for e in els), Counter(x for e in els for x in e)
     names = sorted(set(present) | set(train["elements"]))
