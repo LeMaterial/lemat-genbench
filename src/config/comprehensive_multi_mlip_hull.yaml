@@ -68,6 +68,9 @@ stability_settings:
 
 # Preprocessor configuration for multi-MLIP hull calculations
 preprocessor_config:
+  # The hull is computed with pymatgen's PhaseDiagram by default. linprog gives the same values
+  # (to about 1e-13 eV/atom) in milliseconds, without timeouts on many-element structures (see README).
+  # hull_method: linprog
   model_name: multi_mlip
   mlip_configs:
     orb:

@@ -140,6 +140,12 @@ uv run scripts/run_benchmarks.py --cifs cif_folder --config comprehensive_multi_
 - **Relaxation Stability**: RMSE between original and relaxed atomic positions
 - **Ensemble Statistics**: Mean and standard deviation across MLIP predictions for uncertainty quantification
 
+The default is pymatgen's PhaseDiagram, as before. For new evaluations, we recommend setting `hull_method: linprog`
+under `preprocessor_config` (or `LEMAT_HULL_METHOD=linprog`, or `method="linprog"` on `get_energy_above_hull` in Python).
+This solves the same hull as a linear program, giving the same values to about 1e-13 eV/atom in milliseconds and
+avoiding the timeouts that drop all of a model's values for structures with many elements. When present, the YAML
+key sets the environment variable for the run.
+
 > ⚠️ **Note**: Energy above hull calculations may fail for charged species (e.g., Cs+, Br-) as phase diagrams expect neutral compounds.
 
 ### 7. HHI (Herfindahl-Hirschman Index)

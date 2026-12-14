@@ -54,6 +54,7 @@ from lemat_genbench.preprocess.fingerprint_preprocess import FingerprintPreproce
 from lemat_genbench.preprocess.multi_mlip_preprocess import (
     MultiMLIPStabilityPreprocessor,
 )
+from lemat_genbench.preprocess.reference_energies import configure_hull_method
 from lemat_genbench.preprocess.validity_preprocess import ValidityPreprocessor
 from lemat_genbench.utils.logging import logger
 
@@ -1003,6 +1004,7 @@ def main():
         # Load benchmark configuration
         logger.info(f"Loading benchmark configuration: {args.config}")
         config = load_benchmark_config(args.config)
+        configure_hull_method(config)
 
         # Add fingerprint method to config (use config file value as default, override with command line if provided)
         if (
