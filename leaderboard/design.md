@@ -67,13 +67,31 @@ pretrained-only ranking; search does not change ranks.
 
 ## 3. Ranking and the experimental switch
 
-- **Default ranking: SUN + mSUN**, as a share of all attempts, the same
+- **Overview and Discovery rank by SUN + mSUN**, as a share of all attempts, the same
   quantity the public leaderboard sorts by (MSUN+SUN). Its 95% interval is
   binomial, $\pm 1.96\sqrt{p(1-p)/n}$. When nothing was counted ($p = 0$)
   the cell shows "≤" and the one-sided Wilson bound $z^2/(n + z^2)$ (0.15% at
   2,500) instead of a zero-width interval. Two adjacent ranked rows are
   marked ≈ when $|p_1 - p_2| < 1.96\sqrt{\mathrm{SE}_1^2 + \mathrm{SE}_2^2}$;
   the tooltip names the row it is tied to.
+- **Rank by**, above the filters, changes what orders the table: SUN + mSUN
+  (default), SUN only, speed-adjusted and the overall score. The last two are
+  hand-made and carry the flask, with a line under the control saying so. The
+  choice is in the URL (`&rank=`) and remembered per browser. A run without a
+  value for the chosen ranking is listed but not ranked; a ranking the protocol
+  has no values for is not offered (v1 recorded no times). Model and compare
+  pages keep SUN + mSUN as their headline.
+- **Speed-adjusted** $= (\mathrm{SUN} + \mathrm{mSUN}) / (1 + t/10)$, with $t$
+  the GPU-hours per 10,000 structures. Minutes cost almost nothing and 10 hours
+  cost half. The 10 is picked by hand (`SPEED_ANCHOR` in `build_data.py`);
+  benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size.
+- **Radar**, beside the title on wide screens and above the table on narrow
+  ones: the top five of the current ranking, or the picked rows. Eight axes,
+  each on a fixed 0 to 1 scale with better outward, so a model's shape does not
+  depend on the others drawn: SUN + mSUN, valid, unique, novel, low energy
+  (energy grade), like known data (1 − JS distance), symmetries (space-group
+  coverage) and fast ($1/(1 + t/10)$). A missing value is a gap; an axis no run
+  measures is dropped. The compare page draws the same radar.
 - **The ranking metric leads every view**, right after the model, so the rank
   is always explained by a number on screen. Cells hold numbers only (no bars
   or percentile shading, since rows are already in order), so the table is as
@@ -83,8 +101,8 @@ pretrained-only ranking; search does not change ranks.
 - **Overview** shows SUN and mSUN, then one headline per family, grouped
   under the tab it comes from: valid, unique and novel (whole submission),
   E above hull (energy), JS distance (distribution) and space-group coverage
-  (diversity). Overview has no description line. The intro
-  above the filters already defines SUN + mSUN.
+  (diversity). View descriptions appear below the search bar. Overview leaves
+  that description empty.
 - **Comparing.** Clicking a row picks it (up to five, lettered A to E in pick
   order, each with its own colour, checked pairwise for colour-vision
   deficiency); the rank number is the keyboard toggle. Picks survive sorting
@@ -93,8 +111,9 @@ pretrained-only ranking; search does not change ranks.
   with ≈ where neighbours are within their 95% interval, and the best value
   per metric in bold.
 - **Experimental switch** (off by default, remembered per browser). When on:
-  - the provisional score v0.1 (column, ranking, Points view, score cards on
-    model and compare pages) and the quality grades;
+  - the provisional score v0.1 (column, Points view, score cards on model and
+    compare pages) and the quality and speed grades. It does not change the
+    board's order, which Rank by sets;
   - new metrics as their data lands: space-group JS distance to LeMat-Bulk,
     space-group retention after relaxation, the relaxed view (section 4).
 - Every experimental column is marked with a flask glyph in its header and
@@ -110,7 +129,7 @@ try it without the board endorsing it.
   the benchmark with ORB, MACE and UMA). A run whose count differs from its
   protocol's shows "N structures" on its second line.
 - **Protocol switch.** A "v2 | v1" control in the header, next to
-  Experimental, picks the protocol the board shows; v2 by default, the choice
+  Experimental and without the word "Protocol", picks the protocol the board shows; v2 by default, the choice
   remembered per browser and carried in the board URL (`&protocol=v1`). Each
   protocol is ranked on its own and never mixed: board, comparison strips,
   ranks and compare pages all stay within one protocol. A model page follows
@@ -119,11 +138,11 @@ try it without the board endorsing it.
   none). No per-row protocol chip is needed, since a table holds one protocol.
 - A line under the intro states the protocol shown, with any caveat on its
   results (protocol v2 is provisional: the hull references were not relaxed).
-- **Relaxed view (v2).** Validity, uniqueness, novelty, distribution and
-  diversity are computed twice: on the submitted structures and on the
-  structures after relaxation. A "Structures: as submitted | after relaxation"
-  switch appears on those views. Relaxed values are the mean over the three
-  MLIPs; the tooltip gives each. Stability and SUN always use relaxed energies.
+- **Relaxed view (v2).** Validity, uniqueness, novelty, JS distance and
+  selected diversity metrics are computed on the submitted structures and on
+  the structures after relaxation. Relaxed values are the mean over the three
+  MLIPs, with individual values in the tooltip. MMD and Fréchet distance use
+  the submitted structures in both modes.
 - **Pre-relaxed detection.** A v2 run whose structures barely move under
   relaxation (median RMSD near zero for all three MLIPs) is flagged "looks
   pre-relaxed" for review; the flag is shown on the model page.
@@ -146,8 +165,8 @@ rest of the disclosure:
 
 A run that used rejection sampling gets a `filtered` chip with the rejection
 rate. Protocol v1 runs show "not reported; protocol v1 runs predate these
-fields". A cost column (GPU-hours per 10,000 attempts, A100-equivalent) joins
-the experimental set once enough v2 runs report compute.
+fields". The speed-adjusted ranking (section 3) uses unified NVIDIA L4 (24 GB)
+GPU-hours measured at tuned max batch size for benchmark runs (`local/compute.json`).
 
 ## 6. Structures: anonymous by default
 
@@ -211,6 +230,7 @@ New run fields:
 ```
 family, post_training, post_training_note,
 paper, code, checkpoint, sampled_by, tier, protocol,
+fid_complete (v2),
 sampling: {n_drawn, rejection_filter, note},
 compute: {gpu, n_gpus, gpu_hours, batch_size, peak_vram_gb, precision},
 structures: {visibility, url}
@@ -220,8 +240,10 @@ Columns gain `experimental: true` where it applies.
 
 Views (`VIEWS` in `build_data.py`; the ranking metric is prepended by the
 board): Overview (SUN + mSUN, SUN, mSUN; with Experimental, score and quality
-too), Discovery, Energy, Distribution, Diversity, Supply risk, and Points
-(Experimental). Discovery groups its columns under "Whole submission" (valid,
+too), Discovery, Energy, Distribution, Drift (Experimental), Diversity, Supply
+risk, Points (Experimental) and Compute. Drift is the KL divergence of a run
+from its own training set on space groups, elements per structure and element
+presence, and their sum; runs trained on other data show —. Discovery groups its columns under "Whole submission" (valid,
 unique, novel: separate checks on every structure), "Stable" (stable → unique
 → SUN) and "Metastable" (0 < E above hull ≤ 0.1 eV/atom → unique → mSUN);
 stable structures are not counted as metastable. Secondary numbers (validity
@@ -255,3 +277,5 @@ without sign-off.
    today are listed in the tooltip of the board's Samples only toggle.
 3. Family taxonomy above.
 4. RL-tuned runs: flagged and filterable, ranked with the others by default.
+5. Speed-adjusted ranking: the formula, its 10-hour anchor, and whether it goes
+   public before all models are timed on one GPU.

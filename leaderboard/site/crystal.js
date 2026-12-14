@@ -127,7 +127,9 @@ function model({ lattice, species, frac }, repeat) {
 }
 
 // Ball-and-stick WebGL view of a structure. Drag to rotate, right-drag to pan, wheel or pinch to
-// zoom, double-click to reset; hovering an atom shows its element and fractional position.
+// zoom, double-click to reset; the focused canvas also accepts arrow keys to rotate, Shift+arrow
+// keys to pan, +/- to zoom, and Home or R to reset. Hovering an atom shows its element and
+// fractional position.
 // Resolves once three.js is loaded; throws if WebGL is not available.
 export async function crystalView(canvas, structure, { repeat = 1, bonds = true } = {}) {
   const [THREE, { OrbitControls }] = await loadThree();
@@ -291,9 +293,46 @@ export async function crystalView(canvas, structure, { repeat = 1, bonds = true 
     dirty = true;
   };
 
+  // OrbitControls 0.170 exposes these operations as underscored methods. The import is pinned in
+  // index.html, so keep the mapping here explicit instead of relying on its optional key listener.
+  const control = (name, ...args) => {
+    const fn = controls[`_${name}`];
+    if (typeof fn !== "function") return false;
+    fn.apply(controls, args);
+    return true;
+  };
+
+  // Keep the 3D view usable without a pointing device. OrbitControls deliberately does not
+  // listen to window key events here: the structure list has its own Arrow-key navigation, so
+  // keyboard input belongs to whichever control currently has focus.
+  function keyboard(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const rotate = 0.1;
+    const pan = Math.max(8, canvas.clientWidth * 0.04);
+    let handled = true;
+    if (e.shiftKey && e.key === "ArrowLeft") control("pan", -pan, 0);
+    else if (e.shiftKey && e.key === "ArrowRight") control("pan", pan, 0);
+    else if (e.shiftKey && e.key === "ArrowUp") control("pan", 0, -pan);
+    else if (e.shiftKey && e.key === "ArrowDown") control("pan", 0, pan);
+    else if (e.key === "ArrowLeft") control("rotateLeft", rotate);
+    else if (e.key === "ArrowRight") control("rotateLeft", -rotate);
+    else if (e.key === "ArrowUp") control("rotateUp", rotate);
+    else if (e.key === "ArrowDown") control("rotateUp", -rotate);
+    else if (e.key === "+" || e.key === "=") control("dollyIn", 1 / 1.15);
+    else if (e.key === "-" || e.key === "_") control("dollyOut", 1 / 1.15);
+    else if (e.key === "Home" || e.key.toLowerCase() === "r") reset();
+    else handled = false;
+    if (!handled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    controls.update();
+    dirty = true;
+  }
+
   canvas.addEventListener("pointermove", hover);
   canvas.addEventListener("pointerleave", leave);
   canvas.addEventListener("dblclick", reset);
+  canvas.addEventListener("keydown", keyboard);
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   build(repeat);
@@ -334,6 +373,7 @@ export async function crystalView(canvas, structure, { repeat = 1, bonds = true 
       canvas.removeEventListener("pointermove", hover);
       canvas.removeEventListener("pointerleave", leave);
       canvas.removeEventListener("dblclick", reset);
+      canvas.removeEventListener("keydown", keyboard);
       for (const o of group.children) (o.isInstancedMesh ? o.dispose() : o.geometry.dispose());
       for (const x of [sphere, tube, solid, lineMat, halo.material]) x.dispose();
       renderer.dispose();

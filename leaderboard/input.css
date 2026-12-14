@@ -6,6 +6,7 @@
    light on #ffffff, dark on #16171d (adjacent-pair CVD separation and contrast). */
 :root {
   color-scheme: light;
+  --site-header-height: 3.5rem;
   --bg: #f6f5fa;
   --surface: #ffffff;
   --raised: #fbfaff;
@@ -125,6 +126,7 @@
   --color-brand: var(--brand);
   --color-brand-ink: var(--brand-ink);
   --color-brand-soft: var(--brand-soft);
+  --color-on-brand: light-dark(#fff, var(--surface));
   --color-peer: var(--peer);
   --color-warn-bg: var(--warn-bg);
   --color-warn-ink: var(--warn-ink);
@@ -132,9 +134,16 @@
   --color-good: var(--good-ink);
 }
 
+@utility site-container {
+  @apply mx-auto w-full px-4 sm:px-6 min-[90rem]:px-16;
+  max-width: var(--site-max-width, 112rem);
+}
+
 @layer base {
+  html { scroll-padding-top: var(--site-header-height); }
   body {
     background: var(--bg);
+    background: light-dark(#fffaf7, #18141e);
     color: var(--ink);
     font-feature-settings: "tnum" 0;
   }
@@ -147,6 +156,7 @@
 }
 
 @layer components {
+  #app:is([data-page="submit"], [data-page="about"]) { --site-max-width: 80rem; }
   .num { font-variant-numeric: tabular-nums; }
   .gradient-text {
     background: linear-gradient(90deg, var(--g1), var(--g2) 35%, var(--g3) 75%, var(--g4));
@@ -155,6 +165,18 @@
     color: transparent;
   }
   .gradient-rule { background: linear-gradient(90deg, #5e33e9, #6937e3, #7b3cd9, #8f43ce, #ac4cbe, #c052b3, #c654b0); }
+  .link-icon {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    vertical-align: -0.15em;
+    object-fit: contain;
+  }
+  .link-icon-github {
+    background: var(--link-icon-color, var(--ink));
+    mask: url("./icons/github.svg") center / contain no-repeat;
+  }
   .hatch {
     background-image: repeating-linear-gradient(135deg, var(--lost) 0 2px, transparent 2px 5px);
     box-shadow: inset 0 0 0 1px var(--lost);
