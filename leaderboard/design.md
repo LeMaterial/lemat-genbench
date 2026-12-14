@@ -93,6 +93,10 @@ pretrained-only ranking; search does not change ranks.
   (energy grade), like known data (1 − JS distance), symmetries (space-group
   coverage) and fast ($1/(1 + t/10)$). A missing value is a gap; an axis no run
   measures is dropped. The compare page draws the same radar.
+- **Column names** are right-aligned with their numbers, on one line when there is
+  room and on two balanced lines when there isn't. The flask stays with the first
+  word, the direction arrow with the last, and a unit is the second line.
+- The footer's **Question?** link opens the discussions of the public Space.
 - **Phones and tablets**: below 64rem the header is one bar, with the links and
   the version, Relaxed | Raw and Experimental switches behind a menu button. On
   phones the table drops the ± from its cells (the model page has it) so three

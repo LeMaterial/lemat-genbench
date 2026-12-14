@@ -588,12 +588,21 @@ function headerCell(key, ctx, rowspan = 1) {
   const aria = active ? ` aria-sort="${S.sort.dir < 0 ? "descending" : "ascending"}"` : "";
   // Rates are percentages (said in the caption) and scores have no unit; only physical units show.
   const unit = ["eV/atom", "Å", "GB"].includes(c.unit) ? c.unit : "";
-  // The caret shows the sort, or on hover the order a first click gives (best first).
+  // The caret shows the sort, or on hover the order a first click gives (best first). It hangs in the cell's padding.
   const caret = active ? (S.sort.dir < 0 ? "▾" : "▴") : c.dir < 0 ? "▴" : "▾";
   const direction = arrow(c.dir);
+  // A name takes one line, or two when its column is narrow: it can break only at its most balanced space.
+  // Short names stay whole, and so do names with a unit, which is their second line.
+  const words = c.label.split(" ");
+  const halves = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(" "), words.slice(i + 1).join(" ")]);
+  const longest = (lines) => Math.max(...lines.map((line) => line.length));
+  const lines = unit || c.label.length < 10 || !halves.length ? [c.label] : halves.reduce((a, b) => (longest(b) <= longest(a) ? b : a));
+  const name = lines
+    .map((line, i) => `<span class="relative inline-block whitespace-nowrap">${i ? "" : `<span aria-hidden="true" class="absolute inset-y-0 right-full mr-px flex items-center text-[11px] ${active ? "" : "invisible text-muted group-hover:visible"}">${caret}</span>${c.experimental ? `${FLASK} ` : ""}`}${esc(line)}${i === lines.length - 1 && direction ? `<span aria-hidden="true" class="text-muted">&nbsp;${direction}</span><span class="sr-only"> ${directionLabel(c.dir)}</span>` : ""}</span>`)
+    .join(" ");
   return `<th scope="col"${rowspan > 1 ? ` rowspan="${rowspan}"` : ""} class="border-b border-line-2 px-2 py-1.5 text-right align-bottom sm:py-2.5${sortedCls(key)}${ctx.groupStart.has(key) ? " border-l border-l-line" : ""}"${aria}${f ? ` style="box-shadow:inset 0 3px 0 ${famColor(f)}"` : ""}>
-    <button type="button" data-sort="${key}" data-tipcol="${key}" class="group inline-flex flex-col items-end text-[13px] font-semibold leading-tight ${active ? "text-brand-ink" : "text-ink-2 hover:text-ink"}">
-      <span class="max-w-[7.5rem] text-balance${active ? "" : " max-sm:w-max"}"><span aria-hidden="true" class="mr-0.5 text-[11px] ${active ? "" : "invisible text-muted group-hover:visible"}">${caret}</span>${c.experimental ? `${FLASK} ` : ""}${esc(c.label)}${direction ? `<span aria-hidden="true" class="text-muted">&nbsp;${direction}</span><span class="sr-only"> ${directionLabel(c.dir)}</span>` : ""}</span>
+    <button type="button" data-sort="${key}" data-tipcol="${key}" class="group inline-flex flex-col items-end text-right text-[13px] font-semibold leading-tight ${active ? "text-brand-ink" : "text-ink-2 hover:text-ink"}">
+      <span>${name}</span>
       ${unit ? `<span class="text-[11px] font-normal text-muted">${unit}</span>` : ""}
     </button></th>`;
 }
@@ -646,7 +655,7 @@ function modelCell(r, rank, ctx) {
   return `<td class="sticky left-0 z-10 border-r border-line px-3 py-2 max-sm:pl-1.5 max-sm:pr-2">
     <div class="flex items-center gap-2.5 max-sm:gap-2">
       <button type="button" data-pick aria-pressed="false" aria-label="Compare ${esc(fullName(r))}" class="num h-5 w-5 shrink-0 text-right text-[13px] text-muted max-sm:w-4">${rank ?? (r.baseline ? "" : "—")}</button>
-      <div class="min-w-0 max-sm:w-[6.75rem] sm:max-w-[15rem] xl:w-64 xl:max-w-none xl:shrink-0">
+      <div class="min-w-0 max-sm:w-[6.75rem] sm:max-w-[15rem] xl:w-48 xl:max-w-none xl:shrink-0 2xl:w-64">
         <div class="flex flex-wrap items-center gap-x-1.5 max-sm:gap-x-1 max-sm:text-[13px] max-sm:leading-snug"><a href="#/m/${r.id}" class="wrap-anywhere max-sm:text-[14px] ${r.baseline ? "font-medium text-ink-2" : "font-semibold text-ink"} no-underline hover:text-brand-ink hover:underline">${esc(r.model)}</a>${markIcon(r)}${rlChip(r)}</div>
         ${line2 ? `<div class="text-[12px] leading-snug text-muted max-sm:line-clamp-2">${line2}</div>` : ""}
       </div>
@@ -891,7 +900,7 @@ function updateBoard() {
     .join("");
   table.innerHTML = `<table class="board border-separate border-spacing-0 text-[14px] max-sm:[&_tbody_td]:border-b max-sm:[&_tbody_td]:border-b-line xl:w-full">
     <thead><tr>
-      <th scope="col"${rs > 1 ? ` rowspan="${rs}"` : ""} class="sticky left-0 z-20 border-r border-b border-line border-b-line-2 px-3 py-1.5 text-left align-bottom max-sm:pl-1.5 max-sm:pr-2 sm:py-2.5 xl:w-80"${modelSorted ? ` aria-sort="${S.sort.dir < 0 ? "descending" : "ascending"}"` : ""}>
+      <th scope="col"${rs > 1 ? ` rowspan="${rs}"` : ""} class="sticky left-0 z-20 border-r border-b border-line border-b-line-2 px-3 py-1.5 text-left align-bottom max-sm:pl-1.5 max-sm:pr-2 sm:py-2.5 2xl:w-80"${modelSorted ? ` aria-sort="${S.sort.dir < 0 ? "descending" : "ascending"}"` : ""}>
         <div class="flex items-center gap-2.5 text-[13px] font-semibold max-sm:gap-2"><span class="w-5 text-right text-muted max-sm:w-4">#</span><button type="button" data-sort="model" class="${modelSorted ? "text-brand-ink" : "text-ink-2 hover:text-ink"}">Model${modelSorted ? (S.sort.dir < 0 ? " ▾" : " ▴") : ""}</button></div></th>
       ${firstRow}
     </tr>${rs > 1 ? `<tr>${keys.filter((k) => groupOf.has(k)).map((k) => headerCell(k, ctx)).join("")}</tr>` : ""}</thead>
