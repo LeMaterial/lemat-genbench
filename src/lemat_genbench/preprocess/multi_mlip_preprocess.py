@@ -552,6 +552,9 @@ def _process_single_mlip(
                 results["relaxation_steps"] = relaxation_result.metadata.get(
                     "relaxation_steps", None
                 )
+                results["relaxation_converged"] = relaxation_result.metadata.get(
+                    "relaxation_converged", None
+                )
 
                 logger.debug(
                     f"[{mlip_name}] Relaxation RMSE: {rmse:.3f} Å for {structure.formula}"
@@ -615,6 +618,7 @@ def _store_mlip_properties(
         "relaxation_energy",
         "relaxation_rmse",
         "relaxation_steps",
+        "relaxation_converged",
         "relaxed_formation_energy",
         "relaxed_e_above_hull",
     ]

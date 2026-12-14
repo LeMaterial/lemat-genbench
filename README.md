@@ -153,6 +153,10 @@ Loading ORB switches the whole process to TF32 matmuls, so MACE and UMA also run
 whatever the loaders set, as before. `highest` turns TF32 off and is recommended for new evaluations: with TF32 on,
 the force noise is close to the relaxation convergence threshold, so many relaxations stall until the step limit.
 
+`relaxation_config` sets the force threshold and the step limit, 0.02 eV/Å and 50 steps by default. The records keep
+`relaxation_steps` and `relaxation_converged` for each model. `leaderboard_v2` is the configuration for protocol v2: up to
+150 steps, `hull_method: linprog` and `matmul_precision: highest`. Its scores do not compare with v1's.
+
 ### 7. HHI (Herfindahl-Hirschman Index)
 - **Production HHI**: Measures supply risk based on concentration of element production sources
 - **Reserve HHI**: Measures long-term supply risk based on concentration of element reserves
