@@ -251,9 +251,11 @@ Columns gain `experimental: true` where it applies.
 Views (`VIEWS` in `build_data.py`; the ranking metric is prepended by the
 board): Overview (SUN + mSUN, SUN, mSUN; with Experimental, score and quality
 too), Discovery, Energy, Distribution, Drift (Experimental), Diversity, Supply
-risk, Points (Experimental) and Compute. Drift is the KL divergence of a run
-from its own training set on space groups, elements per structure and element
-presence, and their sum; runs trained on other data show —. Discovery groups its columns under "Whole submission" (valid,
+risk, Points (Experimental) and Compute. Drift is the share of a run's SUN +
+mSUN lost to space groups, element counts and elements it fills above its own
+training set (training share plus 2 binomial sigmas, judged on all the run's
+structures), with the SUN + mSUN left after each check in small grey. Runs
+trained on other data show —. Discovery groups its columns under "Whole submission" (valid,
 unique, novel: separate checks on every structure), "Stable" (stable → unique
 → SUN) and "Metastable" (0 < E above hull ≤ 0.1 eV/atom → unique → mSUN);
 stable structures are not counted as metastable. Secondary numbers (validity

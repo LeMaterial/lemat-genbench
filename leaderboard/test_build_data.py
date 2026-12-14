@@ -117,19 +117,48 @@ def test_missing_geometry_has_no_prototype(cell):
     assert prototype(cell) == ""
 
 
-def test_drift_grows_as_a_run_leaves_its_training_set():
-    train = {"space_group": [0] * 224 + [1000] + [0] * 5, "n_elements": [0, 1000], "elements": {"Na": 1000, "Cl": 1000}}
+def test_drift_takes_credit_from_discoveries_in_overfilled_bins():
+    train = {
+        "space_group": [0] * 224 + [1000] + [0] * 5,
+        "n_elements": [0, 1000],
+        "elements": {"Na": 1000, "Cl": 1000},
+    }
 
-    def run(relaxed_group, formula):
-        groups = {f"relaxed_space_group_number_symprec0p1_{m}": [relaxed_group] * 50 for m in build_data.ENERGY_MODELS}
-        return drift(pd.DataFrame({"reduced_formula": [formula] * 50, "space_group_number_symprec0p1": [225] * 50, **groups}), train)
+    def run(relaxed_group, formula, found=True):
+        flags = {
+            f"{k}_{m}": [found] * 50
+            for k in ("relaxed_sun", "relaxed_msun")
+            for m in build_data.ENERGY_MODELS
+        }
+        groups = {
+            f"relaxed_space_group_number_symprec0p1_{m}": [relaxed_group] * 50
+            for m in build_data.ENERGY_MODELS
+        }
+        df = pd.DataFrame(
+            {
+                "reduced_formula": [formula] * 50,
+                "space_group_number_symprec0p1": [225] * 50,
+                "raw_sun": [found] * 50,
+                "raw_msun": [False] * 50,
+                **flags,
+                **groups,
+            }
+        )
+        return drift(df, train)
 
-    same, moved = run(225, "NaCl"), run(1, "NaFeO2")
-    assert same["raw"] == same["relaxed"] == pytest.approx(dict.fromkeys(same["raw"], 0), abs=0.25)  # the added counts
-    assert moved["raw"]["drift_space_group"] == same["raw"]["drift_space_group"]
-    for key in ("drift_space_group", "drift_arity", "drift_elements"):
-        assert moved["relaxed"][key] > same["relaxed"][key] + 1
-    assert moved["relaxed"]["drift"] == pytest.approx(sum(v for k, v in moved["relaxed"].items() if k != "drift"), abs=0.002)
+    assert run(225, "NaCl") == {
+        mode: dict.fromkeys(("drift_space_group", "drift_arity", "drift_elements"), 0.0)
+        for mode in ("raw", "relaxed")
+    }
+    moved = run(1, "NaFeO2")
+    # An empty training bin has a band of 2 sqrt(1/50 * 1/50) = 0.04 at 50 structures, so a discovery there keeps 4%
+    assert moved["relaxed"] == {
+        "drift_space_group": -96.0,
+        "drift_arity": -96.0,
+        "drift_elements": -58.7,
+    }
+    assert moved["raw"]["drift_space_group"] == 0.0
+    assert run(1, "NaFeO2", found=False)["relaxed"]["drift_space_group"] is None
 
 
 def test_valid_cell_has_a_prototype():

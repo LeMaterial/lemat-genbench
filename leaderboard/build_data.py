@@ -193,10 +193,9 @@ DERIVED = {
     "speed_score": ("Speed-adjusted", "pts", 1, "compute", 2, f"SUN + mSUN percentage × speed grade. The grade is 1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}), so a model that needs {SPEED_ANCHOR} GPU-hours keeps half of its SUN + mSUN. Benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size. Runs without a recorded time get no value."),
     "grade_speed": ("Speed grade", "0–1", 1, "compute", 2, f"1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}): 1 at no time, ½ at {SPEED_ANCHOR} GPU-hours."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
-    "drift": ("Drift", "nats", -1, "distribution", 2, "Sum of the space group, arity and element drifts. Each is the KL divergence of the set from the model's own training set, MP-20 or Alex-MP-20. Computed by the board, not part of the score."),
-    "drift_space_group": ("Space group drift", "nats", -1, "distribution", 2, "KL divergence from the training set's space groups at 0.1 Å, with one count added to every training group so an empty one costs a finite amount. Relaxed scores take the mean over the three energy models."),
-    "drift_arity": ("Arity drift", "nats", -1, "distribution", 2, "KL divergence from the training set's number of distinct elements per structure, 1 to 4 and 5 or more. The same in both modes."),
-    "drift_elements": ("Element drift", "nats", -1, "distribution", 2, "KL divergence from how often each element appears in the training set, counted once per structure. The same in both modes."),
+    "drift_space_group": ("Space groups", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to space groups at 0.1 Å that the run fills above its training set. A group is over-filled when the run's share of it, counted over all the run's structures, is above the training share plus 2 binomial sigmas. A SUN or mSUN structure in a group filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
+    "drift_arity": ("Element count", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to numbers of distinct elements per structure (1 to 4, and 5 or more) that the run fills above its training set, with the same band as space groups."),
+    "drift_elements": ("Elements", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to elements the run uses more often than its training set, with the same band as space groups. A structure's loss is the mean over its elements."),
     "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board, not part of the score."),
     "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board, not part of the score."),
 }
@@ -212,8 +211,8 @@ VIEWS = [
      ["ehull", "ehull_ensemble_std", "rmsd", "grade_energy"]),
     ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
      ["js", "mmd", "fid", "grade_distribution"]),
-    ("drift", "Drift", "Distances between the set and the model's own training data, MP-20 or Alex-MP-20. Lower is closer. Not part of the score, and runs trained on other data show —.",
-     ["drift", "drift_space_group", "drift_arity", "drift_elements"]),
+    ("drift", "Drift", "How much of each run's SUN + mSUN is lost because it crowds into space groups, element counts or elements more than its own training data (MP-20 or Alex-MP-20). The small grey number is the SUN + mSUN left after each check. Not part of the score, and runs trained on other data show —.",
+     ["drift_space_group", "drift_arity", "drift_elements"]),
     ("diversity", "Diversity", "Coverage of elements and space groups and the spread of cell sizes.",
      ["element", "space_group", "site", "size", "formula_types", "prototypes", "grade_diversity"]),
     ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
@@ -609,32 +608,77 @@ def hull_references(formulas):
     return {f"hull_refs_{m}": [None if e is None else hull_systems(m).get(e, 0) for e in systems] for m in ENERGY_MODELS}
 
 
-def kl(p, q):
-    """KL(p || q) in nats with one more count in every bin of q, so a bin q never fills costs a finite amount."""
-    n, m = sum(p), sum(q) + len(q)
-    return sum(a / n * math.log(a / n * m / (b + 1)) for a, b in zip(p, q) if a)
-
-
 def drift(df, train):
-    """Drift of a run from its training set (an entry of training_sets.json) in nats, raw and relaxed.
-
-    KL(run || training) on space groups at 0.1 Å, distinct elements per structure (5 or more pooled) and element presence,
-    and their sum. Relaxed space groups take the mean over the energy models, arity and elements do not change on relaxation."""
-    def sg(c):
-        return kl([Counter(df[c].dropna().astype(int)).get(g, 0) for g in range(1, 231)], train["space_group"])
-
-    els = [set(re.findall(r"[A-Z][a-z]?", f)) for f in df.reduced_formula.dropna()]
-    arity, present = Counter(min(len(e), 5) for e in els), Counter(x for e in els for x in e)
-    names = sorted(set(present) | set(train["elements"]))
-    shared = {
-        "drift_arity": kl([arity[k] for k in range(1, 6)], [*train["n_elements"][:4], sum(train["n_elements"][4:])]),
-        "drift_elements": kl([present[x] for x in names], [train["elements"].get(x, 0) for x in names]),
+    """Percent of a run's SUN + mSUN lost in bins it fills above its training set's band, raw and relaxed."""
+    ref = {
+        "space_group": dict(enumerate(train["space_group"], 1)),
+        "arity": dict(
+            enumerate([*train["n_elements"][:4], sum(train["n_elements"][4:])], 1)
+        ),
+        "elements": train["elements"],
     }
-    relaxed = [c for c in (f"relaxed_space_group_number_symprec0p1_{m}" for m in ENERGY_MODELS) if c in df]
-    out = {"raw": {"drift_space_group": sg("space_group_number_symprec0p1" if "space_group_number_symprec0p1" in df else "space_group_number"), **shared}}
-    if relaxed:
-        out["relaxed"] = {"drift_space_group": sum(map(sg, relaxed)) / len(relaxed), **shared}
-    return {mode: {k: round(x, 3) for k, x in {**v, "drift": sum(v.values())}.items()} for mode, v in out.items()}
+    ref = {k: {x: c / sum(v.values()) for x, c in v.items()} for k, v in ref.items()}
+    els = [
+        sorted(set(re.findall(r"[A-Z][a-z]?", f))) if isinstance(f, str) else None
+        for f in df.reduced_formula
+    ]
+
+    def found(sun, msun):
+        return (df[sun].fillna(False) | df[msun].fillna(False)).astype(bool)
+
+    def lost(sg, disc):
+        """Credit lost to each check on one geometry, and its number of discoveries."""
+        rows = [
+            (int(g), e, d) for g, e, d, ok in zip(sg, els, disc, sg.notna()) if ok and e
+        ]
+        bins = {
+            "space_group": [[g] for g, _, _ in rows],
+            "arity": [[min(len(e), 5)] for _, e, _ in rows],
+            "elements": [e for _, e, _ in rows],
+        }
+        out = {}
+        for k, b in bins.items():
+            share = Counter(x for xs in b for x in xs)
+            n, total = len(b), sum(share.values())
+            band = {
+                x: (t := ref[k].get(x, 0)) + 2 * math.sqrt(max(t, 1 / n) * (1 - t) / n)
+                for x in share
+            }  # 2 binomial sigmas at the run's size
+            out[k] = sum(
+                1 - sum(min(1, band[x] * total / share[x]) for x in xs) / len(xs)
+                for xs, (_, _, d) in zip(b, rows)
+                if d
+            )
+        return out, int(disc.sum())
+
+    def pct(parts):
+        n = sum(d for _, d in parts)
+        return {
+            f"drift_{k}": (-round(100 * sum(p[k] for p, _ in parts) / n, 1) or 0.0)
+            if n
+            else None
+            for k in ref
+        }  # or 0.0 turns -0.0 into 0.0
+
+    sg = (
+        "space_group_number_symprec0p1"
+        if "space_group_number_symprec0p1" in df
+        else "space_group_number"
+    )
+    out = {"raw": pct([lost(df[sg], found("raw_sun", "raw_msun"))])}
+    relaxed = [
+        lost(
+            df[f"relaxed_space_group_number_symprec0p1_{m}"],
+            found(f"relaxed_sun_{m}", f"relaxed_msun_{m}"),
+        )
+        for m in ENERGY_MODELS
+        if f"relaxed_space_group_number_symprec0p1_{m}" in df
+    ]
+    if (
+        relaxed
+    ):  # pooled over the energy models, as the relaxed SUN + mSUN is their mean
+        out["relaxed"] = pct(relaxed)
+    return out
 
 
 def package_geometry(df, sid):
@@ -961,10 +1005,9 @@ PLAIN = {
     "points_lost": "Yield points lost to imperfect quality.",
     "speed_score": "The main ranking with slow models marked down: a fast model keeps its SUN + mSUN, a slow one loses part of it.",
     "grade_speed": "How fast the model samples, from 0 to 1.",
-    "drift": "How far the structures moved from the data the model was trained on.",
-    "drift_space_group": "How far the crystal symmetries moved from the training data.",
-    "drift_arity": "How far the number of elements per structure moved from the training data.",
-    "drift_elements": "How far the choice of elements moved from the training data.",
+    "drift_space_group": "The part of the discoveries lost because the model crowds into symmetries more than its training data does.",
+    "drift_arity": "The part of the discoveries lost because the model crowds into element counts more than its training data does.",
+    "drift_elements": "The part of the discoveries lost because the model uses elements more often than its training data does.",
     "n": "How many structures were submitted.",
     "gpu_hours": "How long sampling 10,000 structures took on a GPU.",
     "batch": "How many structures were generated at once.",
@@ -984,7 +1027,7 @@ def columns(fields):
         cols.append(dict(key=key, label=label, unit=unit, dir=direction, group=group, digits=digits, kind=kind, def_=definition))
     for c in cols:
         # Whether the column changes with the v2 Raw | Relaxed switch, and whether its relaxed value is provisional.
-        c["relaxed"] = ("mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_hhi", "grade_speed", "drift_arity", "drift_elements"))
+        c["relaxed"] = ("mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_hhi", "grade_speed"))
                         else "none" if c["key"] in ("unique_in_stable", "unique_in_metastable") else "raw")
         c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional")) or c["key"] in ("score", "yield", "speed_score") or c["key"].startswith("points_")
         c["experimental"] = c["key"] in DERIVED and c["key"] != "n"

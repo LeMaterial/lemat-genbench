@@ -627,7 +627,9 @@ function dataCell(r, key, ctx) {
     .filter(Boolean)
     .join("\n");
   if (ranking) return `<td class="whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${rankValue(r, key, above)}</td>`;
-  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${fmt(key, v)}</td>`;
+  // A drift penalty also shows the SUN + mSUN left after it, small and grey like the ranking value's interval.
+  const left = key.startsWith("drift_") && v != null ? `<span class="ml-1 inline-block w-11 text-left text-[12px] text-muted max-sm:hidden">${nf(r.values.sun_msun * (1 + v / 100))}</span>` : "";
+  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${fmt(key, v)}${left}</td>`;
 }
 
 function gradeTip(r, f) {
