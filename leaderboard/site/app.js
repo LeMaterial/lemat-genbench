@@ -216,6 +216,22 @@ $("#theme").addEventListener("click", () => {
   } catch {}
 });
 
+// ---------- menu (below lg, where the header has no room for its links) ----------
+
+function setMenu(open) {
+  $("#nav").toggleAttribute("data-open", open);
+  $("#menu").setAttribute("aria-expanded", open);
+}
+$("#menu").addEventListener("click", () => setMenu(!$("#nav").hasAttribute("data-open")));
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("body > header") || e.target.closest("header a")) setMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !$("#nav").hasAttribute("data-open")) return;
+  setMenu(false);
+  $("#menu").focus();
+});
+
 // ---------- shared marks ----------
 
 const chipCls = "cursor-help whitespace-nowrap rounded border px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide";
@@ -577,14 +593,14 @@ function headerCell(key, ctx, rowspan = 1) {
   const direction = arrow(c.dir);
   return `<th scope="col"${rowspan > 1 ? ` rowspan="${rowspan}"` : ""} class="border-b border-line-2 px-2 py-1.5 text-right align-bottom sm:py-2.5${sortedCls(key)}${ctx.groupStart.has(key) ? " border-l border-l-line" : ""}"${aria}${f ? ` style="box-shadow:inset 0 3px 0 ${famColor(f)}"` : ""}>
     <button type="button" data-sort="${key}" data-tipcol="${key}" class="group inline-flex flex-col items-end text-[13px] font-semibold leading-tight ${active ? "text-brand-ink" : "text-ink-2 hover:text-ink"}">
-      <span class="max-w-[7.5rem] text-balance"><span aria-hidden="true" class="mr-0.5 text-[11px] ${active ? "" : "invisible text-muted group-hover:visible"}">${caret}</span>${c.experimental ? `${FLASK} ` : ""}${esc(c.label)}${direction ? `<span aria-hidden="true" class="text-muted">&nbsp;${direction}</span><span class="sr-only"> ${directionLabel(c.dir)}</span>` : ""}</span>
+      <span class="max-w-[7.5rem] text-balance${active ? "" : " max-sm:w-max"}"><span aria-hidden="true" class="mr-0.5 text-[11px] ${active ? "" : "invisible text-muted group-hover:visible"}">${caret}</span>${c.experimental ? `${FLASK} ` : ""}${esc(c.label)}${direction ? `<span aria-hidden="true" class="text-muted">&nbsp;${direction}</span><span class="sr-only"> ${directionLabel(c.dir)}</span>` : ""}</span>
       ${unit ? `<span class="text-[11px] font-normal text-muted">${unit}</span>` : ""}
     </button></th>`;
 }
 
 // The ranking metric is bold. Show an interval only for rates and the score.
 const rankValue = (r, key, above) =>
-  `<span class="inline-flex items-baseline justify-end gap-1">${above ? `<span class="text-muted">≈</span>` : ""}<strong class="num font-display text-[15px] font-semibold">${fmt(key, r.values[key])}</strong>${Number.isFinite(halfWidth(r, key)) ? `<span class="num w-11 text-left text-[12px] text-muted">${pm(r, key, 1)}</span>` : ""}</span>`;
+  `<span class="inline-flex items-baseline justify-end gap-1">${above ? `<span class="text-muted">≈</span>` : ""}<strong class="num font-display text-[15px] font-semibold">${fmt(key, r.values[key])}</strong>${Number.isFinite(halfWidth(r, key)) ? `<span class="num w-11 text-left text-[12px] text-muted max-sm:hidden">${pm(r, key, 1)}</span>` : ""}</span>`;
 
 function dataCell(r, key, ctx) {
   const c = COL[key];
@@ -627,12 +643,12 @@ function scoreCell(r, ctx) {
 // RL chip fit on one line. Below xl it shrinks with the table, so the table fits without scrolling.
 function modelCell(r, rank, ctx) {
   const line2 = conditions(r, ctx.training && !r.baseline);
-  return `<td class="sticky left-0 z-10 border-r border-line px-3 py-2">
-    <div class="flex items-center gap-2.5">
-      <button type="button" data-pick aria-pressed="false" aria-label="Compare ${esc(fullName(r))}" class="num h-5 w-5 shrink-0 text-right text-[13px] text-muted">${rank ?? (r.baseline ? "" : "—")}</button>
-      <div class="min-w-0 max-w-[10.5rem] sm:max-w-[15rem] xl:w-64 xl:max-w-none xl:shrink-0">
-        <div class="flex flex-wrap items-center gap-x-1.5"><a href="#/m/${r.id}" class="${r.baseline ? "font-medium text-ink-2" : "font-semibold text-ink"} no-underline hover:text-brand-ink hover:underline">${esc(r.model)}</a>${markIcon(r)}${rlChip(r)}</div>
-        ${line2 ? `<div class="text-[12px] leading-snug text-muted">${line2}</div>` : ""}
+  return `<td class="sticky left-0 z-10 border-r border-line px-3 py-2 max-sm:pl-1.5 max-sm:pr-2">
+    <div class="flex items-center gap-2.5 max-sm:gap-2">
+      <button type="button" data-pick aria-pressed="false" aria-label="Compare ${esc(fullName(r))}" class="num h-5 w-5 shrink-0 text-right text-[13px] text-muted max-sm:w-4">${rank ?? (r.baseline ? "" : "—")}</button>
+      <div class="min-w-0 max-sm:w-[6.75rem] sm:max-w-[15rem] xl:w-64 xl:max-w-none xl:shrink-0">
+        <div class="flex flex-wrap items-center gap-x-1.5 max-sm:gap-x-1 max-sm:text-[13px] max-sm:leading-snug"><a href="#/m/${r.id}" class="wrap-anywhere max-sm:text-[14px] ${r.baseline ? "font-medium text-ink-2" : "font-semibold text-ink"} no-underline hover:text-brand-ink hover:underline">${esc(r.model)}</a>${markIcon(r)}${rlChip(r)}</div>
+        ${line2 ? `<div class="text-[12px] leading-snug text-muted max-sm:line-clamp-2">${line2}</div>` : ""}
       </div>
     </div></td>`;
 }
@@ -646,7 +662,7 @@ function renderBoard() {
   const toggle = (id, icon, label, tip) =>
     `<label id="${id}-label" class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-dashed border-line-2 px-3 py-1 text-[14px] font-semibold text-muted hover:border-brand has-[:checked]:border-solid has-[:checked]:border-brand has-[:checked]:bg-brand-soft has-[:checked]:text-brand-ink has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand"${tipAttr(tip)}><input type="checkbox" id="${id}" class="sr-only"><svg viewBox="0 0 24 24" class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg>${label} <span class="num font-normal text-muted" data-count></span></label>`;
   app.innerHTML = `
-  <div class="grid gap-x-10 gap-y-6 pt-6 sm:pt-12 lg:grid-cols-[minmax(0,1fr)_25rem]">
+  <div class="grid gap-x-10 gap-y-6 pt-6 sm:pt-12 lg:grid-cols-[minmax(0,1fr)_25rem] xl:grid-cols-[minmax(0,1fr)_36rem] 2xl:grid-cols-[minmax(0,1fr)_40rem]">
   <div class="min-w-0">
   <section class="pb-5">
     <h1 class="font-display text-4xl font-bold tracking-tight sm:text-5xl">LeMat-<span class="gradient-text">GenBench</span></h1>
@@ -708,9 +724,9 @@ function renderBoard() {
   </div>
   <p id="view-desc" class="mt-3 text-[14px] text-ink-2" hidden></p>
 
-  <div class="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 sm:mt-4"><p id="caption" class="text-[13px] text-ink-2"></p><p id="marks-key" class="text-[12px] text-muted"></p><p class="text-[12px] text-muted"><span class="sm:hidden">Tap rows to compare.</span><span class="hidden sm:inline">Click rows to compare up to ${PICK_MAX} models.</span></p><p id="table-scroll-hint" class="text-[12px] text-muted sm:hidden" hidden>Swipe for more metrics.</p></div>
+  <div class="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 sm:mt-4"><p id="caption" class="text-[13px] text-ink-2"></p><p id="marks-key" class="text-[12px] text-muted empty:hidden"></p><p class="text-[12px] text-muted"><span class="sm:hidden">Tap rows to compare.</span><span class="hidden sm:inline">Click rows to compare up to ${PICK_MAX} models.</span></p><p id="table-scroll-hint" class="text-[12px] text-muted sm:hidden" hidden>Swipe for more metrics.</p></div>
   <div class="mt-2" id="score-legend">${familyLegend()}</div>
-  <div class="mt-2 w-fit max-w-full overflow-x-auto rounded-xl border border-line bg-surface max-sm:max-h-[min(62dvh,32rem)] xl:w-full" id="table" role="region" aria-label="Leaderboard results"></div>
+  <div class="mt-2 w-fit max-w-full overflow-x-auto rounded-xl border border-line bg-surface max-sm:max-h-[80dvh] xl:w-full" id="table" role="region" aria-label="Leaderboard results"></div>
 
   <div class="mt-6 grid gap-4 md:grid-cols-2" id="legend"></div>
   </div>
@@ -873,10 +889,10 @@ function updateBoard() {
       return `<th scope="colgroup" colspan="${g.columns.filter((x) => keys.includes(x)).length}" class="border-b border-l border-line px-2 pt-1.5 pb-1 text-center text-[11px] font-semibold uppercase tracking-wider text-muted sm:pt-2.5"><span class="cursor-help"${tipAttr(`${g.label}\n${g.tip}`)}>${esc(g.label)}</span></th>`;
     })
     .join("");
-  table.innerHTML = `<table class="board border-separate border-spacing-0 text-[14px] xl:w-full">
+  table.innerHTML = `<table class="board border-separate border-spacing-0 text-[14px] max-sm:[&_tbody_td]:border-b max-sm:[&_tbody_td]:border-b-line xl:w-full">
     <thead><tr>
-      <th scope="col"${rs > 1 ? ` rowspan="${rs}"` : ""} class="sticky left-0 z-20 border-r border-b border-line border-b-line-2 px-3 py-1.5 text-left align-bottom sm:py-2.5 xl:w-80"${modelSorted ? ` aria-sort="${S.sort.dir < 0 ? "descending" : "ascending"}"` : ""}>
-        <div class="flex items-center gap-2.5 text-[13px] font-semibold"><span class="w-5 text-right text-muted">#</span><button type="button" data-sort="model" class="${modelSorted ? "text-brand-ink" : "text-ink-2 hover:text-ink"}">Model${modelSorted ? (S.sort.dir < 0 ? " ▾" : " ▴") : ""}</button></div></th>
+      <th scope="col"${rs > 1 ? ` rowspan="${rs}"` : ""} class="sticky left-0 z-20 border-r border-b border-line border-b-line-2 px-3 py-1.5 text-left align-bottom max-sm:pl-1.5 max-sm:pr-2 sm:py-2.5 xl:w-80"${modelSorted ? ` aria-sort="${S.sort.dir < 0 ? "descending" : "ascending"}"` : ""}>
+        <div class="flex items-center gap-2.5 text-[13px] font-semibold max-sm:gap-2"><span class="w-5 text-right text-muted max-sm:w-4">#</span><button type="button" data-sort="model" class="${modelSorted ? "text-brand-ink" : "text-ink-2 hover:text-ink"}">Model${modelSorted ? (S.sort.dir < 0 ? " ▾" : " ▴") : ""}</button></div></th>
       ${firstRow}
     </tr>${rs > 1 ? `<tr>${keys.filter((k) => groupOf.has(k)).map((k) => headerCell(k, ctx)).join("")}</tr>` : ""}</thead>
     <tbody>${rows.map(body).join("") || `<tr><td colspan="${span}" class="px-4 py-6 text-center text-muted">No model matches.</td></tr>`}</tbody></table>`;
@@ -968,10 +984,11 @@ function renderProfile() {
   const runs = picked.length ? picked : ranked.slice(0, PICK_MAX);
   $("#profile").innerHTML = `<h2 class="font-display text-lg font-semibold">${picked.length ? "Your picks" : `${COL[rk].experimental ? `${FLASK} ` : ""}Top ${runs.length}: ${esc(COL[rk].label)}`}</h2>
     <p class="text-[13px] text-muted">${picked.length ? "Further out is better on every axis." : "Further out is better. Click rows in the table to draw other models."}</p>
-    ${runs.length ? radar(runs.map((run, i) => ({ run, color: pickColor(i) }))) : `<p class="py-16 text-center text-[14px] text-muted">No ranked model matches the filters.</p>`}
-    <ul class="mt-1 space-y-1 text-[14px]">${runs
-      .map((r, i) => `<li class="flex items-center gap-2"><span class="h-0.5 w-5 shrink-0 rounded-full" style="background:${pickColor(i)}"></span><a href="#/m/${r.id}" class="min-w-0 truncate font-semibold text-ink no-underline hover:underline">${esc(r.model)}</a><span class="truncate text-[12px] text-muted">${esc(trainingText(r))}</span><span class="num ml-auto shrink-0 text-ink-2"${tipAttr(COL[rk].label)}>${fmt(rk, r.values[rk])}</span><span class="num w-7 shrink-0 text-right text-[12px] text-muted">${rank.has(r.id) ? `#${rank.get(r.id)}` : "—"}</span></li>`)
-      .join("")}</ul>`;
+    ${runs.length ? "" : `<p class="py-16 text-center text-[14px] text-muted">No ranked model matches the filters.</p>`}
+    <div class="mt-2 items-center gap-5 sm:flex lg:block xl:flex"><div class="min-w-0 flex-1">${runs.length ? radar(runs.map((run, i) => ({ run, color: pickColor(i) }))) : ""}</div>
+    <ul class="space-y-2 text-[14px] max-sm:mt-2 sm:w-48 sm:shrink-0 lg:mt-2 lg:w-auto xl:mt-0 xl:w-48">${runs
+      .map((r, i) => `<li class="flex items-center gap-2"><span class="h-0.5 w-5 shrink-0 rounded-full" style="background:${pickColor(i)}"></span><span class="min-w-0 leading-tight lg:flex lg:items-baseline lg:gap-2 xl:block"><a href="#/m/${r.id}" class="block truncate font-semibold text-ink no-underline hover:underline">${esc(r.model)}</a><span class="block truncate text-[12px] text-muted">${esc(trainingText(r))}</span></span><span class="num ml-auto shrink-0 text-ink-2"${tipAttr(COL[rk].label)}>${fmt(rk, r.values[rk])}</span><span class="num w-7 shrink-0 text-right text-[12px] text-muted">${rank.has(r.id) ? `#${rank.get(r.id)}` : "—"}</span></li>`)
+      .join("")}</ul></div>`;
 }
 
 // The header row sticks under the site header, unless the table has to scroll sideways:

@@ -86,12 +86,18 @@ pretrained-only ranking; search does not change ranks.
   cost half. The 10 is picked by hand (`SPEED_ANCHOR` in `build_data.py`);
   benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size.
 - **Radar**, beside the title on wide screens and above the table on narrow
-  ones: the top five of the current ranking, or the picked rows. Eight axes,
+  ones: the top five of the current ranking, or the picked rows, listed beside
+  it so the card is no taller than the filters. Eight axes,
   each on a fixed 0 to 1 scale with better outward, so a model's shape does not
   depend on the others drawn: SUN + mSUN, valid, unique, novel, low energy
   (energy grade), like known data (1 − JS distance), symmetries (space-group
   coverage) and fast ($1/(1 + t/10)$). A missing value is a gap; an axis no run
   measures is dropped. The compare page draws the same radar.
+- **Phones and tablets**: below 64rem the header is one bar, with the links and
+  the version, Relaxed | Raw and Experimental switches behind a menu button. On
+  phones the table drops the ± from its cells (the model page has it) so three
+  metrics fit beside the names, and scrolls in a box of 80% of the screen so its
+  header row stays visible.
 - **The ranking metric leads every view**, right after the model, so the rank
   is always explained by a number on screen. Cells hold numbers only (no bars
   or percentile shading, since rows are already in order), so the table is as

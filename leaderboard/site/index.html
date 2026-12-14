@@ -21,36 +21,45 @@
     <div class="site-container flex items-center gap-3 py-2.5">
       <a href="#/" class="flex shrink-0 items-center gap-2.5 no-underline" aria-label="LeMat-GenBench leaderboard">
         <img src="mark.png" alt="" class="h-8 w-auto">
-        <span class="hidden whitespace-nowrap font-display text-[17px] font-semibold tracking-tight text-ink sm:inline">LeMat-<span class="gradient-text">GenBench</span></span>
+        <span class="whitespace-nowrap font-display text-[17px] font-semibold tracking-tight text-ink">LeMat-<span class="gradient-text">GenBench</span></span>
       </a>
-      <nav aria-label="Main" class="ml-auto flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1.5 text-sm font-semibold max-sm:[&>*]:ml-0 sm:gap-x-1" id="nav">
-        <a href="#/" data-nav="board" class="rounded-md px-2 py-1.5 text-ink-2 no-underline hover:bg-track sm:px-2.5"><span class="sm:hidden">Board</span><span class="hidden sm:inline">Leaderboard</span></a>
-        <a href="#/submit" data-nav="submit" class="rounded-md px-2 py-1.5 text-ink-2 no-underline hover:bg-track sm:px-2.5">Submit</a>
-        <a href="#/about" data-nav="about" class="rounded-md px-2 py-1.5 text-ink-2 no-underline hover:bg-track sm:px-2.5">About</a>
-        <div class="inline-flex items-center sm:gap-x-1" role="group" aria-label="GenBench resources">
-          <a href="https://arxiv.org/abs/2512.04562" target="_blank" rel="noopener noreferrer" aria-label="Paper on arXiv" data-tip="GenBench paper on arXiv" class="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1.5 text-ink-2 no-underline hover:bg-track sm:px-2.5">
-            <img src="icons/arxiv.png" width="16" height="16" alt="" class="link-icon"><span class="hidden sm:inline">Paper</span>
+      <nav aria-label="Main" class="font-semibold max-lg:absolute max-lg:inset-x-0 max-lg:top-full max-lg:hidden max-lg:max-h-[calc(100dvh-var(--site-header-height))] max-lg:flex-col max-lg:gap-1 max-lg:overflow-y-auto max-lg:border-b max-lg:border-line max-lg:bg-surface max-lg:px-4 max-lg:py-3 max-lg:shadow-lg max-lg:data-open:flex sm:max-lg:px-6 lg:ml-auto lg:flex lg:items-center lg:gap-x-1 lg:text-sm" id="nav">
+        <a href="#/" data-nav="board" class="rounded-md px-2.5 py-2.5 text-ink-2 no-underline hover:bg-track lg:py-1.5">Leaderboard</a>
+        <a href="#/submit" data-nav="submit" class="rounded-md px-2.5 py-2.5 text-ink-2 no-underline hover:bg-track lg:py-1.5">Submit</a>
+        <a href="#/about" data-nav="about" class="rounded-md px-2.5 py-2.5 text-ink-2 no-underline hover:bg-track lg:py-1.5">About</a>
+        <div class="flex gap-1 max-lg:flex-col lg:items-center" role="group" aria-label="GenBench resources">
+          <a href="https://arxiv.org/abs/2512.04562" target="_blank" rel="noopener noreferrer" aria-label="Paper on arXiv" data-tip="GenBench paper on arXiv" class="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-2.5 text-ink-2 no-underline hover:bg-track lg:py-1.5">
+            <img src="icons/arxiv.png" width="16" height="16" alt="" class="link-icon">Paper
           </a>
-          <a href="https://github.com/LeMaterial/lemat-genbench" target="_blank" rel="noopener noreferrer" aria-label="Code on GitHub" data-tip="GenBench code on GitHub" class="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1.5 text-ink-2 no-underline hover:bg-track sm:px-2.5">
-            <span class="link-icon link-icon-github" aria-hidden="true"></span><span class="hidden sm:inline">Code</span>
+          <a href="https://github.com/LeMaterial/lemat-genbench" target="_blank" rel="noopener noreferrer" aria-label="Code on GitHub" data-tip="GenBench code on GitHub" class="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-2.5 text-ink-2 no-underline hover:bg-track lg:py-1.5">
+            <span class="link-icon link-icon-github" aria-hidden="true"></span>Code
           </a>
         </div>
+        <div class="flex min-h-11 items-center justify-between px-2.5 text-ink-2 max-lg:mt-1 max-lg:border-t max-lg:border-line max-lg:pt-1 lg:contents max-lg:[&_button]:px-3 max-lg:[&_button]:py-1.5"><span class="lg:hidden">Benchmark version</span>
         <div id="proto" role="group" aria-label="Benchmark version" class="ml-1 inline-flex items-center gap-0.5 rounded-md border border-line-2 p-0.5 text-[13px] font-semibold" data-tip="Benchmark version&#10;v2: 10,000 raw attempts per run, relaxed by the benchmark.&#10;v1: 2,500 structures, raw or pre-relaxed: the runs of the current leaderboard.&#10;Each version is ranked on its own.">
           <button type="button" data-proto="v2" aria-pressed="true" class="rounded px-1.5 py-0.5">v2</button>
           <button type="button" data-proto="v1" aria-pressed="false" class="rounded px-1.5 py-0.5">v1</button>
         </div>
+        </div>
+        <div class="flex min-h-11 items-center justify-between px-2.5 text-ink-2 max-lg:has-[>.hidden]:hidden lg:contents max-lg:[&_button]:px-3 max-lg:[&_button]:py-1.5"><span class="lg:hidden">Structures scored</span>
         <div id="relax" role="group" aria-label="Structures scored" class="ml-1 inline-flex items-center gap-0.5 rounded-md border border-line-2 p-0.5 text-[13px] font-semibold" data-tip="Structures scored&#10;Relaxed: ORB, MACE and UMA each relax every structure and judge their own result; the board shows the mean of the three.&#10;Raw: the structures as submitted, before relaxation.&#10;v2 only.">
           <button type="button" data-relax="relaxed" aria-pressed="true" class="rounded px-1.5 py-0.5">Relaxed</button>
           <button type="button" data-relax="raw" aria-pressed="false" class="rounded px-1.5 py-0.5">Raw</button>
         </div>
+        </div>
+        <div class="flex min-h-11 items-center justify-between px-2.5 text-ink-2 lg:contents max-lg:[&_button]:px-3 max-lg:[&_button]:py-1.5"><span class="lg:hidden">Extra metrics</span>
         <button id="exp" type="button" aria-pressed="false" class="ml-1 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[13px] font-semibold" data-tip="Experimental metrics&#10;Show the provisional score, its quality grades and new metrics that are not agreed benchmark numbers. The board's order is set by Rank by. Each carries the flask mark.">
           <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6.2l-5.6 9.4A1.6 1.6 0 0 0 5.8 21h12.4a1.6 1.6 0 0 0 1.4-2.4L14 9.2V3"/><path d="M7.2 15h9.6"/></svg>
-          <span class="max-[379px]:sr-only">Experimental</span>
+          Experimental
         </button>
-        <button id="theme" type="button" class="ml-1 grid size-8 place-items-center rounded-md text-ink-2 hover:bg-track" aria-label="Switch between light and dark theme">
-          <svg viewBox="0 0 24 24" class="size-[18px]" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>
-        </button>
+        </div>
       </nav>
+      <button id="theme" type="button" class="grid size-8 place-items-center rounded-md text-ink-2 hover:bg-track max-lg:ml-auto max-lg:size-10" aria-label="Switch between light and dark theme">
+        <svg viewBox="0 0 24 24" class="size-[18px]" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>
+      </button>
+      <button id="menu" type="button" aria-label="Menu" aria-controls="nav" aria-expanded="false" class="group -mr-2 grid size-10 place-items-center rounded-md text-ink-2 hover:bg-track lg:hidden">
+        <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" class="group-aria-expanded:hidden"/><path d="M6 6l12 12M18 6 6 18" class="hidden group-aria-expanded:block"/></svg>
+      </button>
     </div>
   </header>
 
