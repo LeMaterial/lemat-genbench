@@ -120,8 +120,31 @@ def test_matches_known():
     assert sv.matches_known(layered, [rocksalt(), b2]) == 1
     assert sv.matches_known(b2.copy().scale_lattice(b2.volume * 1.03), [b2]) == 0
     assert sv.matches_known(rocksalt(), [b2]) is None
+    # A lone B2 cell and its layered ordering match whichever comes first.
+    assert sv.same_material(b2, layered) and sv.same_material(layered, b2)
     # Uniqueness uses the same check: the layered ordering duplicates B2, rocksalt is new.
     assert sv.duplicates([b2, rocksalt(), layered, b2.copy()]) == [None, None, 0, 0]
-    assert sv.BENCHMARK.fit(
+    assert sv.ORDERED.fit(
         rocksalt(), rocksalt(lattice=5.8)
     )  # the benchmark's matcher rescales volume
+
+
+FAMILIES = [["Na", "K", "Rb", "Cs"], ["Cl", "Br", "I"]]
+
+
+def test_easy_swap_and_prototype_are_wider_than_the_same_material():
+    nacl = rocksalt()
+    cases = {  # other structure: (same material, easy swap, same prototype)
+        "itself": (rocksalt(lattice=5.7), (True, True, True)),
+        "K for Na": (rocksalt("K"), (False, True, True)),
+        "K for Na, Br for Cl": (rocksalt("K", "Br"), (False, True, True)),
+        "Li for Na": (rocksalt("Li"), (False, False, True)),
+        "CsCl type": (
+            Structure(Lattice.cubic(3.5), ["Na", "Cl"], [[0, 0, 0], [0.5] * 3]),
+            (False, False, False),
+        ),
+    }
+    for name, (other, expected) in cases.items():
+        for a, b in ((nacl, other), (other, nacl)):
+            got = (sv.same_material(a, b), sv.easy_swap(a, b, FAMILIES), sv.same_prototype(a, b))
+            assert got == expected, name
