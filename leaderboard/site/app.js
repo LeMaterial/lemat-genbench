@@ -410,7 +410,6 @@ const hasInterval = (key) => key === "score" || COL[key].kind === "rate";
 // The score's comes from the build.
 function halfWidth(r, key) {
   if (key === "score") return 1.96 * r.se;
-  if (key === "speed_score") return r.values.grade_speed == null ? null : r.values.grade_speed * halfWidth(r, "sun_msun");
   if (COL[key].kind !== "rate" || r.values[key] == null) return null;
   const n = r.values.n;
   const p = r.values[key] / 100;
@@ -420,8 +419,6 @@ const pm = (r, key, digits) => `${key !== "score" && !(r.values[key] > 0) ? "≤
 const ciTip = (r, key) =>
   key === "score"
     ? `Score ${nf(r.values.score, 2)} ± ${nf(halfWidth(r, key), 2)} (95%, quality held fixed)`
-    : key === "speed_score"
-      ? `Speed-adjusted ${nf(r.values[key], 2)} ± ${nf(halfWidth(r, key), 2)} (95%, sampling time held fixed)\n${nf(r.values.sun_msun, 2)}% SUN + mSUN × speed grade ${nf(r.values.grade_speed, 2)}\n${gpuTime(r.values.gpu_hours)} per 10,000 structures on ${r.compute.gpu}`
     : r.values[key] > 0
       ? `${nf(r.values[key], 2)}% ± ${nf(halfWidth(r, key), 2)} (95%, binomial)`
       : `None counted; the 95% upper bound is ${nf(halfWidth(r, key), 2)}% (Wilson).`;
@@ -455,7 +452,6 @@ const overallRankKey = () => (S.exp ? "score" : "sun_msun");
 const RANKINGS = [
   ["sun_msun", "SUN + mSUN", "The share of structures that are stable or metastable, unique and novel. The benchmark's ranking."],
   ["sun", "SUN only", "The strict version: only structures on or below the hull count, metastable ones do not."],
-  ["speed_score", "Speed-adjusted", "SUN + mSUN, marked down for slow sampling: a model that needs 10 GPU-hours per 10,000 structures keeps half of it. Benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size; the Compute tab lists them."],
   ["score", "Overall score", "Discovery adjusted by the quality of the whole set: energy, distribution, diversity and supply risk."],
 ];
 const hasRanking = (k) => onBoard().some((r) => !r.baseline && r.values[k] != null);
@@ -2098,9 +2094,7 @@ function renderAbout() {
       <p>Overview and Discovery rank by <strong class="text-ink">SUN + mSUN</strong>, the share of all submitted structures that are stable or metastable, unique and novel. Its 95% interval is binomial,</p>
       ${tex(String.raw`p \pm 1.96\sqrt{\frac{p\,(1-p)}{n}},`, true)}
       <p>and a row is marked ≈ when it is within the 95% interval of its difference from the row ranked above: ${tex(String.raw`|p_1 - p_2| < 1.96\sqrt{\mathrm{SE}_1^2 + \mathrm{SE}_2^2}`)}.</p>
-      <p>Rank by, above the table, offers other orders. <strong class="text-ink">SUN only</strong> counts the stable structures alone. Two are hand-made and carry the flask mark: the overall score, described below, and the <strong class="text-ink">speed-adjusted</strong> ranking,</p>
-      ${tex(String.raw`(\mathrm{SUN} + \mathrm{mSUN}) \times \frac{1}{1 + t / 10},`, true)}
-      <p>with ${tex("t")} the GPU-hours to sample 10,000 structures. Models that take minutes keep almost all of their SUN + mSUN and one that takes 10 hours keeps half. The 10 hours are a choice, not a measurement, and times come from different GPUs and untuned batch sizes, so read it as an order of magnitude. Runs without a recorded time are not ranked.</p>
+      <p>Rank by, above the table, offers other orders. <strong class="text-ink">SUN only</strong> counts the stable structures alone. The overall score, described below, is hand-made and carries the flask mark.</p>
       <p>The radar draws the top five models, or the rows you pick. Every axis has a fixed scale with the better end outside, so a model's shape does not change with the models next to it.</p>
       <p>Ranks are counted among the rows the training set, family and switches keep, so hiding RL-tuned runs gives a ranking of the others. Search does not change ranks. Baselines are shown for reference and never ranked.</p>
     </div>
@@ -2140,7 +2134,6 @@ function renderAbout() {
       <thead><tr class="text-left text-[12px] text-muted"><th class="pb-1.5 pr-4 font-semibold">Metric</th><th class="pb-1.5 font-semibold">Status</th></tr></thead>
       <tbody>${[
         ["Provisional score v" + D.score.version + " and quality grades", "on this board, under Experimental or Rank by"],
-        ["Speed-adjusted ranking", "on this board, under Rank by"],
         ["Space-group Jensen–Shannon distance to LeMat-Bulk", "computed today inside the averaged distance; reported on its own in v2 results"],
         ["Space-group retention after relaxation", "v2: the share of structures whose space group survives relaxation by each energy model"],
         ["Relaxed view of validity, uniqueness, novelty, distribution and diversity", "v2: the same metrics on the relaxed structures"],

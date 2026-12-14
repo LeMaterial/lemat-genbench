@@ -48,7 +48,7 @@ def test_board_builds_without_operator_inputs(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("seconds, speed", [(0, 1), (3600, 0.5), (None, None)])  # 3600 s per 1000 is 10 GPU-hours per 10k
-def test_speed_score_marks_slow_runs_down(monkeypatch, tmp_path, seconds, speed):
+def test_speed_grade_halves_at_the_anchor(monkeypatch, tmp_path, seconds, speed):
     monkeypatch.setattr(build_data, "COMPUTE", tmp_path / "compute.json")
     run = build_v2_run({
         "n_attempts": 10_000, "model_name": "Fixture", "sample_source": "sampled_pretrained", "training_set": "mp-20",
@@ -57,7 +57,6 @@ def test_speed_score_marks_slow_runs_down(monkeypatch, tmp_path, seconds, speed)
     }, {}, {}, {})
     values = run["modes"]["raw"]["values"]
     assert values["grade_speed"] == speed
-    assert values["speed_score"] == (None if speed is None else pytest.approx(values["sun_msun"] * speed))
 
 
 @pytest.mark.parametrize("curated_checkpoint", [None, "https://example.com/fixture/older-weights"])
@@ -238,4 +237,3 @@ def test_compute_json_overrides_timing_with_unified_gpu(tmp_path, monkeypatch):
     assert values["peak_vram"] == 1.14
     assert values["gb_hours"] == 1.14
     assert values["grade_speed"] == pytest.approx(10 / 11, rel=1e-5)
-    assert values["speed_score"] == pytest.approx(values["sun_msun"] * (10 / 11), rel=1e-5)

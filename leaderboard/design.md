@@ -75,16 +75,12 @@ pretrained-only ranking; search does not change ranks.
   marked ≈ when $|p_1 - p_2| < 1.96\sqrt{\mathrm{SE}_1^2 + \mathrm{SE}_2^2}$;
   the tooltip names the row it is tied to.
 - **Rank by**, above the filters, changes what orders the table: SUN + mSUN
-  (default), SUN only, speed-adjusted and the overall score. The last two are
-  hand-made and carry the flask, with a line under the control saying so. The
+  (default), SUN only and the overall score. The overall score is hand-made and
+  carries the flask, with a line under the control saying so. The
   choice is in the URL (`&rank=`) and remembered per browser. A run without a
   value for the chosen ranking is listed but not ranked; a ranking the protocol
-  has no values for is not offered (v1 recorded no times). Model and compare
+  has no values for is not offered. Model and compare
   pages keep SUN + mSUN as their headline.
-- **Speed-adjusted** $= (\mathrm{SUN} + \mathrm{mSUN}) / (1 + t/10)$, with $t$
-  the GPU-hours per 10,000 structures. Minutes cost almost nothing and 10 hours
-  cost half. The 10 is picked by hand (`SPEED_ANCHOR` in `build_data.py`);
-  benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size.
 - **Radar**, beside the title on wide screens and above the table on narrow
   ones: the top five of the current ranking, or the picked rows, listed beside
   it so the card is no taller than the filters. Eight axes,
@@ -175,8 +171,8 @@ rest of the disclosure:
 
 A run that used rejection sampling gets a `filtered` chip with the rejection
 rate. Protocol v1 runs show "not reported; protocol v1 runs predate these
-fields". The speed-adjusted ranking (section 3) uses unified NVIDIA L4 (24 GB)
-GPU-hours measured at tuned max batch size for benchmark runs (`local/compute.json`).
+fields". Benchmark runs' GPU-hours are measured on a single NVIDIA L4 (24 GB)
+at tuned max batch size (`local/compute.json`).
 
 ## 6. Structures: anonymous by default
 
@@ -289,5 +285,4 @@ without sign-off.
    today are listed in the tooltip of the board's Samples only toggle.
 3. Family taxonomy above.
 4. RL-tuned runs: flagged and filterable, ranked with the others by default.
-5. Speed-adjusted ranking: the formula, its 10-hour anchor, and whether it goes
-   public before all models are timed on one GPU.
+5. The radar's Fast axis: its 10-hour anchor, picked by hand (`SPEED_ANCHOR`).

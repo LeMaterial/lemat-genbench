@@ -178,9 +178,8 @@ SCORE_FAMILIES = [
     ("diversity", "Diversity", 0.35, [("element", 0.25, "ratio", 0.67), ("space_group", 0.25, "ratio", 0.75), ("site", 0.25, "ratio", 16), ("size", 0.25, "ratio", 0.19)]),
     ("hhi", "Supply risk", 0.10, [("hhi_production", 0.5, "linear", 10), ("hhi_reserve", 0.5, "linear", 10)]),
 ]
-# Speed-adjusted ranking: SUN + mSUN times a grade on the sampling time, which is 1 for an instant model and one
-# half at SPEED_ANCHOR GPU-hours per 10,000 structures (3.6 s each). Benchmark runs are timed on a single NVIDIA L4
-# (24 GB) at tuned max batch size for a fair hardware-normalized comparison.
+# Speed grade for the radar's Fast axis, 1 for an instant model and one half at SPEED_ANCHOR GPU-hours per 10,000
+# structures (3.6 s each). Benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size.
 SPEED_ANCHOR = 10
 DERIVED = {
     "score": ("Score", "pts", 1, "score", 2, "Provisional total out of 100: the yield, half of it kept whatever the quality and half scaled by Q."),
@@ -190,7 +189,6 @@ DERIVED = {
     "points_base": ("Yield base", "pts", 1, "score", 2, "Half of the yield, kept whatever the quality."),
     **{f"points_{fid}": (f"{label} points", "pts", 1, "score", 2, f"Points earned by the {label.lower()} grade: Y λ w G.") for fid, label, _, _ in SCORE_FAMILIES},
     "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
-    "speed_score": ("Speed-adjusted", "pts", 1, "compute", 2, f"SUN + mSUN percentage × speed grade. The grade is 1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}), so a model that needs {SPEED_ANCHOR} GPU-hours keeps half of its SUN + mSUN. Benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size. Runs without a recorded time get no value."),
     "grade_speed": ("Speed grade", "0–1", 1, "compute", 2, f"1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}): 1 at no time, ½ at {SPEED_ANCHOR} GPU-hours."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
     "drift_space_group": ("Space groups", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to space groups at 0.1 Å that the run fills above its training set. A group is over-filled when the run's share of it, counted over all the run's structures, is above the training share plus 2 binomial sigmas. A SUN or mSUN structure in a group filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
@@ -220,7 +218,7 @@ VIEWS = [
     ("points", "Points", "Where each row's score comes from: the yield base plus the points each quality family earns.",
      ["score", "yield", "quality", "points_base", "points_energy", "points_distribution", "points_diversity", "points_hhi", "points_lost"]),
     ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size.",
-     ["gpu_hours", "batch", "peak_vram", "gb_hours", "grade_speed", "speed_score"]),
+     ["gpu_hours", "batch", "peak_vram", "gb_hours", "grade_speed"]),
 ]
 
 # Column groups drawn as a header row: (label, tooltip, columns).
@@ -910,8 +908,6 @@ def build_v2_run(sub, models, v1_papers, fields):
     cost["grade_speed"] = None if cost["gpu_hours"] is None else round(grade("half_point", SPEED_ANCHOR, cost["gpu_hours"]), 6)
     for m in modes.values():  # compute does not change with relaxation
         m["values"].update(cost)
-        sun_msun = m["values"]["sun_msun"]
-        m["values"]["speed_score"] = None if None in (sun_msun, cost["grade_speed"]) else round(sun_msun * cost["grade_speed"], 6)
     date = stamp_date(sub.get("timestamp"))
     notes = (sampling[0].upper() + sampling[1:] + ".") if kind else f"Training data: {note}." if note and note.lower() != (label or "").lower() else None
     fid_models = [m.upper() for m in ENERGY_MODELS if number(sub.get(f"distribution_frechet_distance_{m}")) is not None]
@@ -1003,7 +999,6 @@ PLAIN = {
     "points_diversity": "Score points earned by the diversity grade.",
     "points_hhi": "Score points earned by the supply risk grade.",
     "points_lost": "Yield points lost to imperfect quality.",
-    "speed_score": "The main ranking with slow models marked down: a fast model keeps its SUN + mSUN, a slow one loses part of it.",
     "grade_speed": "How fast the model samples, from 0 to 1.",
     "drift_space_group": "The part of the discoveries lost because the model crowds into symmetries more than its training data does.",
     "drift_arity": "The part of the discoveries lost because the model crowds into element counts more than its training data does.",
@@ -1029,7 +1024,7 @@ def columns(fields):
         # Whether the column changes with the v2 Raw | Relaxed switch, and whether its relaxed value is provisional.
         c["relaxed"] = ("mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_hhi", "grade_speed"))
                         else "none" if c["key"] in ("unique_in_stable", "unique_in_metastable") else "raw")
-        c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional")) or c["key"] in ("score", "yield", "speed_score") or c["key"].startswith("points_")
+        c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional")) or c["key"] in ("score", "yield") or c["key"].startswith("points_")
         c["experimental"] = c["key"] in DERIVED and c["key"] != "n"
         c["plain"] = PLAIN[c["key"]]
     return [{("def" if k == "def_" else k): v for k, v in c.items()} for c in cols]
