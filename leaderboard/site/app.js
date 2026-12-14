@@ -119,7 +119,7 @@ const EXP_NOTE = "Experimental: shown only with the Experimental switch on; not 
 
 let D, COL, RUN;
 
-const fmt = (key, v) => nf(v, COL[key]?.digits ?? 2);
+const fmt = (key, v) => minus(nf(v, COL[key]?.digits ?? 2));
 const trainingText = (r) => (r.baseline ? BASELINE_LABEL[r.baseline] : r.training.join(" + ") || "not given");
 const fullName = (r) => `${r.model} (${trainingText(r)})${r.prerelaxed ? ", pre-relaxed" : ""}`;
 const protocolN = (r) => D.protocols[r.protocol] ?? D.standard_n;
