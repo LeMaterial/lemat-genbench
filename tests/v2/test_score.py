@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from test_matching import FAMILIES, cscl, make_reference_dataset, rocksalt
+from test_matching import cscl, make_reference_dataset, rocksalt
 
 from lemat_genbench.fingerprinting.reference_index import ReferenceIndex
 from lemat_genbench.v2.score import score
@@ -22,7 +22,7 @@ def scored(s, e, novel, steps=10, orb_steps=None):
             "metrics": {"novelty.novelty.novelty": 1.0 if novel else 0.0}}
 
 
-def run(families=None, training=None):
+def run(training=None):
     records = [
         scored(rocksalt(), -0.05, True),  # SUN; an easy swap of the reference NaBr
         scored(rocksalt(lattice=5.65), -0.04, True),  # the same material as the first
@@ -34,7 +34,7 @@ def run(families=None, training=None):
     for i, r in enumerate(records):
         r["source"] = f"{i:05d}.cif"
     index = ReferenceIndex(make_reference_dataset([("kcl", rocksalt("K")), ("nabr", rocksalt("Na", "Br", 5.97))]))
-    return score(records, CONFIG, index, lambda structures: [True] * len(structures), families, training=training)
+    return score(records, CONFIG, index, lambda structures: [True] * len(structures), training=training)
 
 
 def test_raw_and_relaxed_views():
@@ -55,7 +55,7 @@ def test_raw_and_relaxed_views():
 
 
 def test_easy_swaps_and_prototypes():
-    df, counts, _ = run(FAMILIES)
+    df, counts, _ = run()
     assert df.easy_swap.tolist() == [True, False, False, False, False, False]
     relaxed = counts["rankings"]["relaxed"]
     assert relaxed["sun_msun_new_chemistry"] == pytest.approx(100 * 2 / 3 / 6)

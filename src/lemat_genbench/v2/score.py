@@ -94,12 +94,12 @@ def curves(pairs, members, novel, n):
     return grid, {k: {"mean": v, "lo": v, "hi": v} for k, v in means.items()}
 
 
-def score(records, config, index, validity, families=None, jobs=1, training=None):
+def score(records, config, index, validity, jobs=1, training=None):
     """Per-attempt table, summary counts and rankings, and sample-size curves of one run.
 
-    ``index`` is the LeMat-Bulk ``ReferenceIndex``; ``validity(structures)`` gives the endpoints' validity flags;
-    ``families`` (lists of elements commonly exchanged) enables the easy-swap ranking. ``training`` (counts over the
-    model's training set: ``n``, ``elements``, ``n_elements`` and ``space_group`` at 0.1 Å) enables drift and symmetry.
+    ``index`` is the LeMat-Bulk ``ReferenceIndex``; ``validity(structures)`` gives the endpoints' validity flags.
+    ``training`` (counts over the model's training set: ``n``, ``elements``, ``n_elements`` and ``space_group`` at
+    0.1 Å) enables drift and symmetry.
     """
     n = len(records)
     if not n:
@@ -212,24 +212,23 @@ def score(records, config, index, validity, families=None, jobs=1, training=None
         for mode, h in hits.items():
             rankings[mode]["sun_msun_drift"] = drift_rate(h, elements, training, n)
             rankings[mode]["sun_msun_symmetry"] = symmetry_rate(h, groups_at[mode], training, n)
-    if families:
-        swap = {}
-        anyhit = np.logical_or.reduce([h for mode in hits.values() for h in mode.values()])
-        swap["raw"] = np.array([k is not None for k in easy_swap_matches(only(submitted, anyhit), index, families, jobs)])
-        for m in MODELS:
-            on_end = easy_swap_matches(only(ends[m], hits["relaxed"][m]), index, families, jobs)
-            swap[m] = swap["raw"] | np.array([k is not None for k in on_end])
-            cols[f"relaxed_easy_swap_{m}"] = swap[m]
-        cols["easy_swap"] = swap["raw"]
-        rankings["raw"]["sun_msun_new_chemistry"] = rule_rate(hits["raw"], ~swap["raw"], n)
-        rankings["relaxed"]["sun_msun_new_chemistry"] = rule_rate(hits["relaxed"], {m: ~swap[m] for m in MODELS}, n)
-        # Distinct prototypes leave the easy swaps out, so a swap is not penalised twice.
-        for mode, per_model in hits.items():
-            found = [prototype_yield(submitted if mode == "raw" else ends[m], h & ~swap["raw" if mode == "raw" else m], n, jobs)
-                     for m, h in per_model.items()]
-            rankings[mode]["sun_msun_distinct_prototypes"] = float(np.mean([f[0] for f in found]))
-            among = [f[1] for f in found]
-            rankings[mode][f"distinct_prototypes_among_{HITS}_hits"] = None if None in among else float(np.mean(among))
+    # Easy swaps of known materials (sun_variants.SWAP_PAIRS) and repeated prototypes.
+    anyhit = np.logical_or.reduce([h for mode in hits.values() for h in mode.values()])
+    swap = {"raw": np.array([k is not None for k in easy_swap_matches(only(submitted, anyhit), index, jobs)])}
+    for m in MODELS:
+        on_end = easy_swap_matches(only(ends[m], hits["relaxed"][m]), index, jobs)
+        swap[m] = swap["raw"] | np.array([k is not None for k in on_end])
+        cols[f"relaxed_easy_swap_{m}"] = swap[m]
+    cols["easy_swap"] = swap["raw"]
+    rankings["raw"]["sun_msun_new_chemistry"] = rule_rate(hits["raw"], ~swap["raw"], n)
+    rankings["relaxed"]["sun_msun_new_chemistry"] = rule_rate(hits["relaxed"], {m: ~swap[m] for m in MODELS}, n)
+    # Distinct prototypes leave the easy swaps out, so a swap is not penalised twice.
+    for mode, per_model in hits.items():
+        found = [prototype_yield(submitted if mode == "raw" else ends[m], h & ~swap["raw" if mode == "raw" else m], n, jobs)
+                 for m, h in per_model.items()]
+        rankings[mode]["sun_msun_distinct_prototypes"] = float(np.mean([f[0] for f in found]))
+        among = [f[1] for f in found]
+        rankings[mode][f"distinct_prototypes_among_{HITS}_hits"] = None if None in among else float(np.mean(among))
     counts["rankings"] = rankings
 
     # Sample-size curves: how uniqueness drops as a run gets bigger.

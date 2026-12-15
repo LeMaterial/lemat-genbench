@@ -5,7 +5,7 @@
 Each JOB_DIR holds the ``structures.jsonl.gz`` and ``embeddings.npz`` that ``run_benchmarks.py --live-records``
 wrote with the ``leaderboard_v2`` config; blocks of one run are joined in source order. OUT gets
 ``structures.parquet`` (one row per attempt), ``summary.json`` (counts, set-level metrics, rankings) and
-``sample_size_curves.json``. Easy swaps are scored when the config lists ``easy_swap_families``.
+``sample_size_curves.json``.
 """
 
 import argparse
@@ -151,7 +151,7 @@ def main():
     records, embeddings = load(args.job_dirs)
     novelty = config["novelty_settings"]
     index = get_reference_index(novelty["reference_dataset"], novelty["reference_config"], novelty["max_reference_size"])
-    df, counts, curves = score(records, config, index, validity(config), config.get("easy_swap_families"), args.jobs,
+    df, counts, curves = score(records, config, index, validity(config), args.jobs,
                                args.training and json.loads(args.training.read_text()))
     summary = {
         "protocol_version": f"lemat-genbench-v2 {CONFIG}", "n_attempts": len(df), **counts,
