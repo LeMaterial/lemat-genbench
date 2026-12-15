@@ -10,9 +10,11 @@ from datasets import load_dataset
 from pymatgen.analysis.phase_diagram import PDEntry, PhaseDiagram
 from pymatgen.core import Composition, Element
 from scipy import sparse
+from scipy.optimize import linprog
 from tqdm import tqdm
 
 CURRENT_FOLDER = os.path.dirname(Path(__file__).resolve())
+_HULL_REFERENCE_ARRAYS = {}
 
 
 def build_formation_energy_reference_file():
@@ -364,11 +366,94 @@ def filter_df(df, matrix, composition):
         raise ValueError(f"Failed to filter reference dataset: {e}") from e
 
 
-def get_energy_above_hull(total_energy, composition, hull_type="dft", threshold=0.001):
+def hull_energy_per_atom(
+    reference_fractions, reference_energies_per_atom, target_fractions
+) -> float:
+    """Return the minimum mixture energy at the target atomic fractions, in eV/atom.
+
+    Reference fractions have shape (n_entries, n_elements), reference energies
+    have shape (n_entries,), and target fractions have shape (n_elements,).
+    Each composition is normalized to one atom. Raise ValueError if the linear
+    program has no optimal solution, including an infeasible target composition.
+    """
+    result = linprog(
+        reference_energies_per_atom,
+        A_eq=np.asarray(reference_fractions).T,
+        b_eq=target_fractions,
+        bounds=(0, None),
+        method="highs",
+        options={
+            "primal_feasibility_tolerance": 1e-10,
+            "dual_feasibility_tolerance": 1e-10,
+        },
+    )
+    if not result.success:
+        raise ValueError(f"Hull linear program failed: {result.message}")
+    return float(result.fun)
+
+
+def _hull_reference_arrays(df, hull_type, threshold):
+    """Cache fractions and eV/atom by table identity, in positional row order."""
+    key = (hull_type, threshold)
+    cached = _HULL_REFERENCE_ARRAYS.get(key)
+    if cached is not None and cached[0] is df:
+        return cached[1:]
+
+    # Sparse storage avoids a dense 119-column array for every full hull table.
+    indptr = [0]
+    atomic_numbers = []
+    fractions = []
+    num_atoms = []
+    for species in df["species_at_sites"]:
+        num_atoms.append(len(species))
+        for symbol, count in Counter(species).items():
+            atomic_numbers.append(Element(symbol).Z)
+            fractions.append(count / len(species))
+        indptr.append(len(atomic_numbers))
+
+    reference_fractions = sparse.csr_matrix(
+        (fractions, atomic_numbers, indptr), shape=(len(df), 119)
+    )
+    energies_per_atom = df["energy"].to_numpy(dtype=float) / np.asarray(num_atoms)
+    _HULL_REFERENCE_ARRAYS[key] = (df, reference_fractions, energies_per_atom)
+    return reference_fractions, energies_per_atom
+
+
+HULL_METHODS = ("linprog", "phase_diagram")
+
+
+def configure_hull_method(config: dict) -> None:
+    """Apply the configured hull method to the environment inherited by workers.
+
+    Parameters
+    ----------
+    config : dict
+        Benchmark configuration. If preprocessor_config.hull_method is absent,
+        leave LEMAT_HULL_METHOD unchanged.
+
+    Raises
+    ------
+    ValueError
+        If preprocessor_config.hull_method is not one of HULL_METHODS.
+    """
+    preprocessor_config = config.get("preprocessor_config", {})
+    if "hull_method" in preprocessor_config:
+        method = preprocessor_config["hull_method"]
+        if method not in HULL_METHODS:
+            raise ValueError(
+                f"Unknown preprocessor_config.hull_method {method!r}. "
+                f"Allowed values: {', '.join(HULL_METHODS)}."
+            )
+        os.environ["LEMAT_HULL_METHOD"] = method
+
+
+def get_energy_above_hull(
+    total_energy, composition, hull_type="dft", threshold=0.001, *, method=None
+):
     """Calculate energy above hull from total energy and composition.
 
     This function properly handles charged species by converting them
-    to neutral elements before creating PDEntry objects.
+    to neutral elements before solving for the minimum reference mixture energy.
 
     Parameters
     ----------
@@ -381,6 +466,9 @@ def get_energy_above_hull(total_energy, composition, hull_type="dft", threshold=
         Default is 'dft' for backward compatibility
     threshold : float, optional
         Energy above hull threshold in eV/atom for reference dataset (default 0.001)
+    method : {"linprog", "phase_diagram"}, optional
+        Hull computation method. If None, use LEMAT_HULL_METHOD from the
+        environment, defaulting to "phase_diagram".
 
     Returns
     -------
@@ -389,10 +477,106 @@ def get_energy_above_hull(total_energy, composition, hull_type="dft", threshold=
 
     Notes
     -----
-    Pymatgen's get_decomp_and_e_above_hull() always returns eV/atom,
-    making this an intensive property like formation energy.
-    This follows Materials Project conventions.
+    By default, the hull energy is computed with pymatgen's PhaseDiagram.
+    The "linprog" method solves a linear program over reference atomic fractions.
+    Both return eV/atom and allow negative values.
     """
+
+    if method is None:
+        method = os.environ.get("LEMAT_HULL_METHOD", "phase_diagram")
+    if method not in HULL_METHODS:
+        raise ValueError(
+            f"Unknown hull method {method!r}. "
+            f"Allowed values: {', '.join(HULL_METHODS)}."
+        )
+    if method == "phase_diagram":
+        return _get_energy_above_hull_phase_diagram(
+            total_energy, composition, hull_type, threshold
+        )
+
+    try:
+        reference_df = _retrieve_df(hull_type, threshold)
+        structure_vector = one_hot_encode_composition(composition.elements).reshape(
+            -1, 1
+        )
+        matrix = _retrieve_matrix(hull_type, threshold)
+        if matrix.shape[0] != len(reference_df):
+            raise ValueError(
+                f"The composition matrix has {matrix.shape[0]} rows but the reference "
+                f"table has {len(reference_df)}"
+            )
+        # Use the same mask as filter_df, preserving positional row alignment.
+        rows = np.flatnonzero((matrix @ (1 - structure_vector)) == 0)
+
+        if rows.size == 0:
+            raise ValueError(
+                f"No entries found in dataset containing any of the elements in: {composition.elements}"
+            )
+
+        # Convert charged species to a neutral composition for hull evaluation
+        # This follows the same logic as get_formation_energy_from_composition_energy
+        neutral_composition_dict = {}
+        for element, count in composition.as_dict().items():
+            # Handle charged species by extracting the base element
+            if isinstance(element, str):
+                # For string-based charged species like 'Cs+', 'Ni2+', extract the base element
+                if "+" in element or "-" in element:
+                    # Extract the base element (everything before the charge)
+                    base_element = element.rstrip("+-0123456789")
+                else:
+                    base_element = element
+            elif hasattr(element, "element"):
+                # For Species objects, extract the base element
+                base_element = element.element
+            else:
+                # For neutral elements
+                base_element = element
+
+            # Use the neutral element for hull evaluation
+            if base_element not in neutral_composition_dict:
+                neutral_composition_dict[base_element] = 0
+            neutral_composition_dict[base_element] += count
+
+        neutral_composition = Composition(neutral_composition_dict)
+
+        reference_fractions, reference_energies = _hull_reference_arrays(
+            reference_df, hull_type, threshold
+        )
+        elements = neutral_composition.elements
+        fractions = reference_fractions[rows][:, [el.Z for el in elements]].toarray()
+        if not np.allclose(fractions.sum(axis=1), 1.0, rtol=0, atol=1e-9):
+            raise ValueError(
+                "Reference atomic fractions must sum to 1 within 1e-9 for each selected row"
+            )
+        missing_elements = [
+            el.symbol
+            for el, present in zip(elements, (fractions == 1).any(axis=0))
+            if not present
+        ]
+        if missing_elements:
+            raise ValueError(
+                f"Missing terminal entries for elements {', '.join(missing_elements)}"
+            )
+
+        target_fractions = [
+            neutral_composition.get_atomic_fraction(el) for el in elements
+        ]
+        hull_energy = hull_energy_per_atom(
+            fractions, reference_energies[rows], target_fractions
+        )
+        # np.float64, as pymatgen returned, keeps float32 energies from rounding the result
+        return total_energy / neutral_composition.num_atoms - np.float64(hull_energy)
+
+    except Exception as e:
+        raise ValueError(
+            f"Failed to compute energy above hull for {composition.formula}: {str(e)}"
+        ) from e
+
+
+def _get_energy_above_hull_phase_diagram(
+    total_energy, composition, hull_type="dft", threshold=0.001
+):
+    """Calculate energy above hull using pymatgen's PhaseDiagram."""
 
     try:
         intersection_elements = filter_df(
