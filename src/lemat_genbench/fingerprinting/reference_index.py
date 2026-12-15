@@ -104,7 +104,9 @@ def match_key(structure: Structure) -> tuple | None:
     )
 
 
-def load_reference_dataset(reference_dataset: str, reference_config: str) -> Dataset:
+def load_reference_dataset(
+    reference_dataset: str, reference_config: str, revision: str | None = None
+) -> Dataset:
     """Load the reference using the existing Hugging Face column cache.
 
     Parameters
@@ -113,6 +115,8 @@ def load_reference_dataset(reference_dataset: str, reference_config: str) -> Dat
         Hugging Face dataset name.
     reference_config : str
         Dataset configuration.
+    revision : str or None
+        Dataset commit to load. None loads the latest.
 
     Returns
     -------
@@ -120,7 +124,11 @@ def load_reference_dataset(reference_dataset: str, reference_config: str) -> Dat
         Training split with the columns needed to reconstruct structures.
     """
     return load_dataset(
-        reference_dataset, reference_config, split="train", columns=_COLUMNS
+        reference_dataset,
+        reference_config,
+        split="train",
+        columns=_COLUMNS,
+        **({"revision": revision} if revision else {}),
     )
 
 

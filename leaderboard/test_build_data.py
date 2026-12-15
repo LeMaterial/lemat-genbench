@@ -81,6 +81,45 @@ def test_v2_prefers_submitted_checkpoint_url(monkeypatch, tmp_path, curated_chec
     assert run["tier"] == "reproduced"
 
 
+def test_drop_from_2500_counts_repeats_and_fades_under_one_percent(monkeypatch, tmp_path):
+    monkeypatch.setattr(build_data, "COMPUTE", tmp_path / "compute.json")
+    monkeypatch.setattr(build_data, "SKIPPED", {})
+    budgets = [
+        {"view": "raw", "at_2500_pct": 20.0, "at_n_pct": 16.0, "n_hits": 2000, "n_attempts": 10_000},
+        {"view": "relaxed", "at_2500_pct": 10.0, "at_n_pct": 9.95, "n_hits": 1000.4, "n_attempts": 10_000},
+    ]
+    hits = list(range(0, 10_000, 5))
+    terms = {"n": 10_000, "hits": {"raw": hits}, "lost": [0] * 10_000, "budgets": budgets,
+             "views": {"raw": {"swaps": [], "types": {str(a): a for a in hits}, "rediscoveries": None}}}
+    monkeypatch.setattr(build_data, "tab_terms", lambda sid, group: terms)
+    pd.DataFrame({"attempt_index": range(10_000)[::-1], "raw_sun": [a % 5 == 0 for a in range(10_000)][::-1],
+                  "raw_msun": False}).to_parquet(tmp_path / "structures.parquet")
+    sub = {
+        "n_attempts": 10_000,
+        "model_name": "Fixture",
+        "sample_source": "sampled_pretrained",
+        "training_set": "mp-20",
+        "structures_visibility": "anonymous",
+        "run_name": "fixture",
+        "raw_sun_count": 1,
+        "raw_msun_count": 1,
+        "folder": tmp_path,
+    }
+
+    modes = build_v2_run(sub, {}, {}, {})["modes"]
+
+    # 400 repeated discoveries take 20% off, 5 repeats take 0.5%, which is faded
+    raw, relaxed = modes["raw"]["values"], modes["relaxed"]["values"]
+    assert (raw["drop_2500"], raw["drop_2500_repeats"], raw["drop_2500_dim"]) == (-20.0, 400, False)
+    assert (relaxed["drop_2500"], relaxed["drop_2500_repeats"], relaxed["drop_2500_dim"]) == (-0.5, 5, True)
+    assert raw["novelty_lost"] == 0.0 and build_data.SKIPPED == {}
+
+    # A parquet that is not the package's run gets no package values, and the build says why
+    terms["n"] = 9_999
+    assert "drop_2500" not in build_v2_run(sub, {}, {}, {})["modes"]["raw"]["values"]
+    assert build_data.SKIPPED == {tmp_path.name: "10000 attempts in the parquet, 9999 in the package"}
+
+
 @pytest.mark.parametrize("uma", [None, float("nan"), 0.0])
 def test_v2_records_frechet_coverage(uma, monkeypatch, tmp_path):
     monkeypatch.setattr(build_data, "COMPUTE", tmp_path / "compute.json")
@@ -123,27 +162,33 @@ def test_band_tabs_take_credit_from_discoveries_in_overfilled_bins():
         "elements": {"Na": 1000, "Cl": 1000},
     }
 
-    def run(relaxed_group, formula, found=True, lost=None):
-        flags = {
-            f"{k}_{m}": [found] * 50
-            for k in ("relaxed_sun", "relaxed_msun")
-            for m in build_data.ENERGY_MODELS
-        }
-        groups = {
-            f"relaxed_space_group_number_symprec0p1_{m}": [relaxed_group] * 50
-            for m in build_data.ENERGY_MODELS
-        }
+    def run(relaxed_group, formula, found=True, models=build_data.ENERGY_MODELS, invalid=0):
+        def pad(x, y):
+            return [x] * 50 + [y] * invalid
+
         df = pd.DataFrame(
             {
-                "reduced_formula": [formula] * 50,
-                "space_group_number_symprec0p1": [225] * 50,
-                "raw_sun": [found] * 50,
-                "raw_msun": [False] * 50,
-                **flags,
-                **groups,
+                "reduced_formula": pad(formula, formula),
+                "space_group_number_symprec0p1": pad(225, 1),
+                "valid": pad(True, False),
+                "raw_sun": pad(found, False),
+                "raw_msun": pad(False, False),
+                **{
+                    f"{k}_{m}": pad(v, False)
+                    for m in build_data.ENERGY_MODELS
+                    for k, v in (
+                        ("relaxed_valid", True),
+                        ("relaxed_sun", found and m in models),
+                        ("relaxed_msun", False),
+                    )
+                },
+                **{
+                    f"relaxed_space_group_number_symprec0p1_{m}": pad(relaxed_group, 1)
+                    for m in build_data.ENERGY_MODELS
+                },
             }
         )
-        return band_tabs(df, train, lost)
+        return band_tabs(df, train)
 
     keys = ("comp_arity", "comp_elements", "sym_space_group")
     assert run(225, "NaCl")["relaxed"] == {
@@ -153,38 +198,45 @@ def test_band_tabs_take_credit_from_discoveries_in_overfilled_bins():
         **dict.fromkeys(("composition_drop", "symmetry_drop"), 0.0),
     }
     moved = run(1, "NaFeO2")
-    # An empty training bin has a band of 2 sqrt(1/50 * 1/50) = 0.04 at 50 structures, so a discovery there keeps 4%,
-    # and elements then keep 41.33% of that
+    # An empty bin's band is 2 sqrt(1/50 (1/50 + 1/1000)) = 0.041, so a discovery there keeps 4.1%
     assert moved["relaxed"] == {
-        "comp_arity": -96.0,
-        "comp_arity_left": 4.0,
-        "comp_elements": -2.3,
-        "comp_elements_left": 1.65,
-        "composition": 1.65,
-        "composition_drop": -98.3,
-        "sym_space_group": -96.0,
-        "sym_space_group_left": 4.0,
-        "symmetry": 4.0,
-        "symmetry_drop": -96.0,
+        "comp_arity": -95.9,
+        "comp_arity_left": 4.1,
+        "comp_elements": -2.6,
+        "comp_elements_left": 1.48,
+        "composition": 1.48,
+        "composition_drop": -98.5,
+        "sym_space_group": -95.9,
+        "sym_space_group_left": 4.1,
+        "symmetry": 4.1,
+        "symmetry_drop": -95.9,
     }
     assert moved["raw"]["sym_space_group"] == 0.0
-    # On Raw, novelty lost after relaxation comes out last
-    raw = run(1, "NaFeO2", lost=[0.5] * 50)["raw"]
-    assert (raw["comp_relaxation"], raw["composition"]) == (-0.8, 0.83)
-    assert (raw["sym_relaxation"], raw["symmetry"]) == (-50.0, 50.0)
     assert run(1, "NaFeO2", found=False)["relaxed"]["sym_space_group"] is None
+    # Invalid structures leave the shares alone, only the rate per 100 attempts halves
+    padded = run(1, "NaFeO2", invalid=50)["relaxed"]
+    assert (padded["sym_space_group"], padded["symmetry"]) == (-95.9, 2.05)
+    # Relaxed pools the models, so discoveries under one model of three give a third of the rate
+    pooled = run(1, "NaFeO2", models=["orb"])["relaxed"]
+    assert (pooled["sym_space_group"], pooled["symmetry"]) == (-95.9, 1.37)
 
 
-def test_novel_chemistry_takes_out_swaps_then_repeats_then_relaxation():
+def test_waterfall_steps_add_up_to_the_shown_drop():
+    out = build_data.waterfall([(3, {"a": 2, "b": 1})], 100, "s")
+
+    assert (out["a"], out["b"], out["s_drop"]) == (-33.3, -33.4, -66.7)
+    assert build_data.waterfall([(3, {"a": 3})], 100, "s")["s_drop"] == 0.0
+
+
+def test_novel_chemistry_takes_out_swaps_then_repeats():
     df = pd.DataFrame(
         {
             "raw_sun": [True, True, False, False, False, False],
             "raw_msun": [False, False, True, True, True, False],
         }
     )
-    # Attempt 0 is a swap, 1 and 2 share a prototype, and 3 loses its novelty on two of three relaxations
+    # Attempt 0 is a swap, and 1 and 2 share a prototype
     terms = {
-        "lost": [0, 0, 0, 2 / 3, 0, 0],
         "views": {
             "raw": {
                 "swaps": [0],
@@ -202,13 +254,82 @@ def test_novel_chemistry_takes_out_swaps_then_repeats_then_relaxation():
             "chem_swaps_left": 66.67,
             "chem_repeats": -20.0,
             "chem_repeats_left": 50.0,
-            "chem_relaxation": -13.3,
-            "chem_relaxation_left": 38.89,
-            "novel_chemistry": 38.89,
-            "novel_chemistry_drop": -53.3,
+            "novel_chemistry": 50.0,
+            "novel_chemistry_drop": -40.0,
             "rediscoveries": 16.67,
         }
     }
+
+
+def test_novelty_lost_counts_raw_discoveries_once():
+    # Attempt 3 loses its novelty on two of three relaxations, attempt 5 is not a discovery
+    terms = {"hits": {"raw": [0, 1, 2, 3, 4]}, "lost": [0, 0, 0, 2 / 3, 0, 1]}
+
+    assert build_data.novelty_lost(6, terms) == {"novelty_lost": -13.3, "novelty_lost_left": 72.22}
+    assert build_data.novelty_lost(6, {"hits": {"raw": []}, "lost": [0] * 6}) == {"novelty_lost": None, "novelty_lost_left": 0.0}
+
+
+def test_tab_check_finds_a_package_that_is_another_run():
+    df = pd.DataFrame({"raw_sun": [True, False, None], "raw_msun": [False, None, True]})
+    terms = {"n": 3, "hits": {"raw": [0, 2], "orb": [1]}}
+
+    assert build_data.tab_check(df, terms) is None
+    assert build_data.tab_check(df.iloc[:2], terms) == "2 attempts in the parquet, 3 in the package"
+    assert build_data.tab_check(df, {**terms, "hits": {"raw": [0]}}) == "raw SUN + mSUN attempts differ from the package"
+
+
+def package_set(root, sid):
+    for f in build_data.PACKAGE_FILES:
+        (root / f.format(sid)).parent.mkdir(parents=True, exist_ok=True)
+        (root / f.format(sid)).write_text("x")
+
+
+def test_tab_terms_reuses_a_cache_only_while_its_inputs_are_unchanged(monkeypatch, tmp_path):
+    import sys
+
+    for name, path in {"PACKAGE": "package", "TABS": "tabs", "SKIPPED": None, "TRAINING_SPLITS": None}.items():
+        monkeypatch.setattr(build_data, name, tmp_path / path if path else {})
+    assert build_data.tab_terms("a", "Baseline") is None
+    assert build_data.SKIPPED == {"a": "no a.parquet, a.duplicate_pairs.parquet, a.csv.gz, a.relaxed_structures.parquet in package"}
+
+    package_set(tmp_path / "package", "a")
+    files = [tmp_path / "package" / f.format("a") for f in build_data.PACKAGE_FILES]
+    key = {
+        "version": build_data.TABS_VERSION,
+        "group": "Baseline",
+        **{f"{f.parent.name}/{f.name}": [f.stat().st_size, f.stat().st_mtime_ns] for f in files},
+    }
+    (tmp_path / "tabs").mkdir()
+    (tmp_path / "tabs" / "a.json").write_text(json.dumps({"key": key, "n": 1}))
+    assert build_data.tab_terms("a", "Baseline") == {"key": key, "n": 1}
+
+    # A changed input, another group or a file from before the key all mean a recompute, here stopped at the import
+    monkeypatch.setitem(sys.modules, "lemat_genbench.hacking", None)
+    for group, body in (("MP-20", key), ("Baseline", {**key, "version": 1}), ("Baseline", None)):
+        (tmp_path / "tabs" / "a.json").write_text(json.dumps({"n": 1} if body is None else {"key": body, "n": 1}))
+        with pytest.raises(SystemExit, match="no file in"):
+            build_data.tab_terms("a", group)
+
+    monkeypatch.setattr(build_data, "TRAINING_SPLITS", {"MP-20": tmp_path / "mp_20"})
+    with pytest.raises(SystemExit, match="train.csv"):
+        build_data.tab_terms("a", "MP-20")
+
+
+def test_sun_msun_joins_the_curves_on_the_same_grid(monkeypatch, tmp_path, capsys):
+    for name in ("STATS", "COMPUTE"):
+        monkeypatch.setattr(build_data, name, tmp_path / name.lower())
+    (tmp_path / "summary.json").write_text("{}")
+    curves = {"grid": [100, 200], "geometries": {"raw": {"novel": {"mean": [0.5, 0.4]}}}}
+    (tmp_path / "sample_size_curves.json").write_text(json.dumps(curves))
+    terms = {"curves": {"grid": [100, 200], "geometries": {"raw": {"mean": [0.2, 0.1]}, "orb": {"mean": [0.3, 0.2]}}}}
+
+    def stats(terms):
+        build_data.export_stats(tmp_path, {"id": "r", "run_name": "r"}, terms, [None], {})
+        return json.loads(build_data.gzip.decompress((tmp_path / "stats" / "r.json.gz").read_bytes()))["curves"]["geometries"]
+
+    assert stats(terms)["raw"] == {"novel": {"mean": [0.5, 0.4]}, "sun_msun": {"mean": [0.2, 0.1]}}
+    assert stats({"curves": {**terms["curves"], "grid": [100, 300]}})["raw"] == curves["geometries"]["raw"]
+    assert "its grid differs" in capsys.readouterr().out
 
 
 def test_valid_cell_has_a_prototype():

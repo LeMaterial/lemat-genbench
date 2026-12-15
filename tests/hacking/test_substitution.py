@@ -121,6 +121,15 @@ def test_index_refuses_other_pymatgen(tmp_path):
         si.SubstitutionIndex(tmp_path)
 
 
+def test_index_refuses_other_lemat_bulk_revision(tmp_path):
+    si.build_index(Dataset.from_list([item(REFERENCES[0])]), tmp_path)
+    meta = json.loads((tmp_path / "meta.json").read_text())
+    reference = {**meta["reference"], "revision": "other"}
+    (tmp_path / "meta.json").write_text(json.dumps({**meta, "reference": reference}))
+    with pytest.raises(ValueError, match="LeMat-Bulk other"):
+        si.SubstitutionIndex(tmp_path)
+
+
 @pytest.fixture
 def samples(tmp_path):
     """Six attempts; attempt 2 failed. Flags chosen so every count differs."""

@@ -27,6 +27,7 @@ import itertools
 import json
 import math
 import re
+import time
 import warnings
 from collections import Counter, defaultdict
 from datetime import date
@@ -59,6 +60,9 @@ TABS = LOCAL / "tabs"
 SUBSTITUTION_INDEX = LOCAL / "substitution_index"  # LeMat-Bulk under Tin's element maps, built on first use
 TRAINING_SPLITS = {"MP-20": LOCAL / "training/mp_20", "Alex-MP-20": LOCAL / "training/alex_mp_20"}  # train.csv, val.csv
 JOBS = 8  # worker processes for the cached per-run computations
+TABS_VERSION = 2  # bump when a tab rule changes, so every cached tab file is recomputed
+PACKAGE_FILES = ("per_attempt/{}.parquet", "duplicates/{}.duplicate_pairs.parquet", "raw/{}.csv.gz", "relaxed/{}.relaxed_structures.parquet")
+SKIPPED = {}  # set id -> why its tabs show a dash, printed at the end of the build
 STANDARD_N = 2500  # structures per run in protocol v1
 PROTOCOLS = {"v1": 2500, "v2": 10000}
 TRAINING_GROUPS = ["MP-20", "Alex-MP-20"]  # anything else is "Other"
@@ -196,18 +200,16 @@ DERIVED = {
     "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
     "grade_speed": ("Speed grade", "0–1", 1, "compute", 2, f"1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}): 1 at no time, ½ at {SPEED_ANCHOR} GPU-hours."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
-    "comp_arity": ("Lost to element count", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to numbers of distinct elements per structure (1 to 4, and 5 or more) that the run fills above its training set. A bin is over-filled when the run's share of it, counted over all the run's structures, is above the training share plus 2 binomial sigmas. A SUN or mSUN structure in a bin filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
-    "comp_elements": ("Then to elements", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost, after element count, to elements the run uses more often than its training set, with the same band. A structure's loss is the mean over its elements."),
-    "comp_relaxation": ("Then to relaxation", "%", 1, "distribution", 1, "Raw only. Share of the SUN + mSUN lost, after element count and elements, to structures that stop being novel once relaxed, averaged over the three energy models."),
+    "comp_arity": ("Lost to element count", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to numbers of distinct elements per structure (1 to 4, and 5 or more) that the run fills above its training set. A bin is over-filled when the run's share of it, counted over the run's valid structures, is above the training share plus 2 binomial sigmas. The sigmas include the sampling error of the training set as well as the run's. A SUN or mSUN structure in a bin filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
+    "comp_elements": ("Then to elements", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost, after element count, to elements the run uses more often than its training set, with the same band. Shares count each element once per structure it appears in. A structure's loss is the mean over its elements."),
     "composition": ("Composition", "%", 1, "distribution", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
-    "sym_space_group": ("Lost to space groups", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to space groups at 0.1 Å that the run fills above its training set. A group is over-filled when the run's share of it, counted over all the run's structures, is above the training share plus 2 binomial sigmas. A SUN or mSUN structure in a group filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
-    "sym_relaxation": ("Then to relaxation", "%", 1, "distribution", 1, "Raw only. Share of the SUN + mSUN lost, after space groups, to structures that stop being novel once relaxed, averaged over the three energy models."),
+    "sym_space_group": ("Lost to space groups", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to space groups at 0.1 Å that the run fills above its training set. A group is over-filled when the run's share of it, counted over the run's valid structures, is above the training share plus 2 binomial sigmas. The sigmas include the sampling error of the training set as well as the run's. A SUN or mSUN structure in a group filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
     "symmetry": ("Symmetry", "%", 1, "distribution", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
     "chem_swaps": ("Lost to swaps", "%", 1, "discovery", 1, "Share of the SUN + mSUN that is a known LeMat-Bulk structure with elements swapped for chemically similar ones (15 element groups). Raw checks the submitted structure, relaxed each energy model's relaxed one. Matching uses pymatgen's default tolerances on purpose. Cell lengths (ltol 0.2) are loose so a cell stretched by the new elements still matches, and atom positions (stol 0.3) are loose to stand in for relaxing the known structure with the new elements, which the check does not do. Angles keep a low tolerance of 5°."),
     "chem_repeats": ("Then to repeated prototypes", "%", 1, "discovery", 1, "Share of the SUN + mSUN lost, after swaps, to repeated prototypes. Two structures match when pymatgen's StructureMatcher fits them with element labels ignored (an anonymous match, both ways round), at the same tolerances as swaps, and structures linked by such matches, directly or through others, share a prototype. A prototype the run makes n times keeps 1/n per member, so each counts once."),
-    "chem_relaxation": ("Then to relaxation", "%", 1, "discovery", 1, "Raw only. Share of the SUN + mSUN lost, after swaps and repeats, to structures that stop being novel once relaxed, averaged over the three energy models."),
     "novel_chemistry": ("Novel chemistry", "%", 1, "discovery", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
-    "drop_2500": ("Drop from 2,500", "%", 1, "discovery", 1, "How much SUN + mSUN falls from a random 2,500 of the run's attempts to all of them, as a share of the 2,500 value. The 2,500 value is the mean over every such sample, so the drop comes only from the run repeating its own discoveries. More attempts would likely drop it further. The small grey number is the spread of a single 2,500 sample. Faded when the drop is under twice that spread, so within the noise. Relaxed values average the three energy models."),
+    "drop_2500": ("Drop from 2,500", "%", 1, "discovery", 1, "How much SUN + mSUN falls from a random 2,500 of the run's attempts to all of them, as a share of the 2,500 value. The 2,500 value is the mean over every such sample, so the drop comes only from the run repeating its own discoveries. More attempts would likely drop it further. The hover gives how many discoveries repeat an earlier one. Faded when the drop is under 1%. Relaxed values average the three energy models."),
+    "novelty_lost": ("Lost to relaxation", "%", 1, "discovery", 1, "Raw only. Share of the raw SUN + mSUN that stops being novel once relaxed, because the energy model moves it onto a LeMat-Bulk structure. A structure counts for the share of the three energy models that do this. The small grey number is the SUN + mSUN left, per 100 attempts."),
     "rediscoveries": ("Rediscoveries", "%", 0, "discovery", 2, "Valid, stable or metastable, unique structures that match LeMat-Bulk but nothing in the run's training set (train and validation splits), per 100 attempts. Shown next to SUN + mSUN, not added to it. Only comparable between runs trained on the same data."),
     "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board, not part of the score."),
     "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board, not part of the score."),
@@ -217,19 +219,19 @@ DERIVED = {
 VIEWS = [
     # Overview: the ranking, then one headline per family; the tabs hold the rest.
     ("overview", "Overview", "",
-     ["score", "sun_msun", "drop_2500", "rediscoveries", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group", "gb_hours"]),
+     ["score", "sun_msun", "drop_2500", "novelty_lost", "rediscoveries", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group", "gb_hours"]),
     ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
      ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
     ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
      ["ehull", "ehull_ensemble_std", "rmsd", "grade_energy"]),
     ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
      ["js", "mmd", "fid", "grade_distribution"]),
-    ("composition", "Composition", "Read left to right. First the SUN + mSUN lost to element counts the run uses more than its own training data (MP-20 or Alex-MP-20), then to elements, and on Raw last to structures that stop being novel once relaxed. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
-     ["comp_arity", "comp_elements", "comp_relaxation", "composition"]),
-    ("symmetry", "Symmetry", "Read left to right. First the SUN + mSUN lost to space groups the run fills more than its own training data (MP-20 or Alex-MP-20), and on Raw then to structures that stop being novel once relaxed. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
-     ["sym_space_group", "sym_relaxation", "symmetry"]),
-    ("chemistry", "Novel chemistry", "Read left to right. Easy swaps of known structures come out first, then each remaining prototype counts once, and on Raw the structures that stop being novel once relaxed come out last. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Each structure that stays is a new prototype or new chemistry in a known one.",
-     ["chem_swaps", "chem_repeats", "chem_relaxation", "novel_chemistry"]),
+    ("composition", "Composition", "Read left to right. First the SUN + mSUN lost to element counts the run uses more than its own training data (MP-20 or Alex-MP-20), then to elements. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
+     ["comp_arity", "comp_elements", "composition"]),
+    ("symmetry", "Symmetry", "Read left to right. The SUN + mSUN lost to space groups the run fills more than its own training data (MP-20 or Alex-MP-20). Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
+     ["sym_space_group", "symmetry"]),
+    ("chemistry", "Novel chemistry", "Read left to right. Easy swaps of known structures come out first, then each remaining prototype counts once. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Each structure that stays is a new prototype or new chemistry in a known one.",
+     ["chem_swaps", "chem_repeats", "novel_chemistry"]),
     ("diversity", "Diversity", "Coverage of elements and space groups and the spread of cell sizes.",
      ["element", "space_group", "site", "size", "formula_types", "prototypes", "grade_diversity"]),
     ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
@@ -432,7 +434,7 @@ def visibility(sub):
     return sub.get("structures_visibility") or ("public" if date and date <= V2_PUBLIC_UNTIL else "anonymous")
 
 
-def export_structures(folder, run, counts, relaxed=None):
+def export_structures(folder, run, counts, relaxed=None, terms=None):
     """Write the outcome of every attempt, and the atoms when the bundle has them, for the structure viewer;
     with the run's relaxed mode, each energy model's relaxed outcome too."""
     import pandas as pd
@@ -508,7 +510,7 @@ def export_structures(folder, run, counts, relaxed=None):
     # The same reasons for the statistics page, as an index into relaxed_reasons.
     relaxed_reasons = [None, *sorted({x for c in why for x in df[c].dropna()})]
     refs = hull_references(df.reduced_formula)
-    export_stats(folder, run, relaxed_reasons, {
+    export_stats(folder, run, terms, relaxed_reasons, {
         **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in STATS_FLOATS.items() if c in df},
         **{k: [value(x, int) for x in df[c]] for k, c in STATS_INTS.items() if c in df},
         **{c: [relaxed_reasons.index(value(x, str)) for x in df[c]] for c in why},
@@ -630,23 +632,21 @@ def waterfall(parts, n, score):
 
     Each part is one view's discoveries and the credit left after each step, in order."""
     base, scale = sum(d for d, _ in parts), 100 / (n * len(parts))
-    prev, v = base, {}
+    shown, now, v = 0.0, base, {}
     for k in parts[0][1]:
         now = sum(p[k] for _, p in parts)
-        v[k] = (
-            (-round(100 * (prev - now) / base, 1) or 0.0) if base else None
-        )  # or 0.0 turns -0.0 into 0.0
+        # Each step is the change in the rounded running loss, so the steps add up to the total
+        lost = round(100 * (base - now) / base, 1) if base else None
+        v[k] = (-round(lost - shown, 1) or 0.0) if base else None  # or 0.0 turns -0.0 into 0.0
         v[f"{k}_left"] = round(scale * now, 2)
-        prev = now
-    v[score] = round(scale * prev, 2)
-    v[f"{score}_drop"] = (
-        (-round(100 * (base - prev) / base, 1) or 0.0) if base else None
-    )
+        shown = lost
+    v[score] = round(scale * now, 2)
+    v[f"{score}_drop"] = (-shown or 0.0) if base else None
     return v
 
 
-def band_tabs(df, train, lost=None):
-    """Composition and Symmetry of one run, raw and relaxed. SUN + mSUN credit lost in bins the run fills above its training set's band, then on Raw to novelty lost after relaxation."""
+def band_tabs(df, train):
+    """Composition and Symmetry of one run, raw and relaxed. SUN + mSUN credit lost in bins the run fills above its training set's band."""
     ref = {
         "space_group": dict(enumerate(train["space_group"], 1)),
         "arity": dict(
@@ -654,7 +654,8 @@ def band_tabs(df, train, lost=None):
         ),
         "elements": train["elements"],
     }
-    ref = {k: {x: c / sum(v.values()) for x, c in v.items()} for k, v in ref.items()}
+    size = {k: sum(v.values()) for k, v in ref.items()}  # training structures, or element occurrences for elements
+    ref = {k: {x: c / size[k] for x, c in v.items()} for k, v in ref.items()}
     els = [
         sorted(set(re.findall(r"[A-Z][a-z]?", f))) if isinstance(f, str) else None
         for f in df.reduced_formula
@@ -664,12 +665,12 @@ def band_tabs(df, train, lost=None):
         "symmetry": ("sym", ("space_group",)),
     }
 
-    def keep(sg, disc):
-        """Credit each discovery keeps per check on one geometry, by attempt."""
+    def keep(sg, valid, disc):
+        """Credit each discovery keeps per check on one geometry, by attempt, with the shares taken over the valid structures."""
         rows = [
             (a, int(g), e)
-            for a, (g, e, ok) in enumerate(zip(sg, els, sg.notna()))
-            if ok and e
+            for a, (g, e, ok, good) in enumerate(zip(sg, els, sg.notna(), valid))
+            if ok and e and good
         ]
         bins = {
             "space_group": [[g] for _, g, _ in rows],
@@ -679,32 +680,29 @@ def band_tabs(df, train, lost=None):
         out = {}
         for k, b in bins.items():
             share = Counter(x for xs in b for x in xs)
-            n, total = len(b), sum(share.values())
+            n = sum(share.values())
             band = {
-                x: (t := ref[k].get(x, 0)) + 2 * math.sqrt(max(t, 1 / n) * (1 - t) / n)
+                x: (t := ref[k].get(x, 0))
+                + 2 * math.sqrt(max(t, 1 / n) * (1 - t) * (1 / n + 1 / size[k]))
                 for x in share
-            }  # 2 binomial sigmas at the run's size
+            }  # 2 binomial sigmas of the difference between the run and its training set
             out[k] = {
-                a: sum(min(1, band[x] * total / share[x]) for x in xs) / len(xs)
+                a: sum(min(1, band[x] * n / share[x]) for x in xs) / len(xs)
                 for xs, (a, _, _) in zip(b, rows)
                 if disc[a]
             }
         return out
 
-    def steps(sg, sun, msun, raw):
+    def steps(sg, valid, sun, msun):
         """Per tab, the discoveries of one geometry and the credit left after each step."""
         disc = (df[sun].fillna(False) | df[msun].fillna(False)).astype(bool).to_numpy()
-        K = keep(df[sg], disc)
+        K = keep(df[sg], df[valid].fillna(False).astype(bool).to_numpy(), disc)
         out = {}
         for tab, (prefix, checks) in tabs.items():
             credit, left = dict.fromkeys(disc.nonzero()[0], 1.0), {}
             for k in checks:
                 credit = {a: c * K[k].get(a, 1) for a, c in credit.items()}
                 left[f"{prefix}_{k}"] = sum(credit.values())
-            if raw and lost is not None:
-                left[f"{prefix}_relaxation"] = sum(
-                    c * (1 - lost[a]) for a, c in credit.items()
-                )
             out[tab] = (len(credit), left)
         return out
 
@@ -713,13 +711,13 @@ def band_tabs(df, train, lost=None):
         if "space_group_number_symprec0p1" in df
         else "space_group_number"
     )
-    views = {"raw": [steps(sg, "raw_sun", "raw_msun", True)]}
+    views = {"raw": [steps(sg, "valid", "raw_sun", "raw_msun")]}
     views["relaxed"] = [
         steps(
             f"relaxed_space_group_number_symprec0p1_{m}",
+            f"relaxed_valid_{m}",
             f"relaxed_sun_{m}",
             f"relaxed_msun_{m}",
-            False,
         )
         for m in ENERGY_MODELS
         if f"relaxed_space_group_number_symprec0p1_{m}" in df
@@ -739,10 +737,26 @@ def band_tabs(df, train, lost=None):
 def tab_terms(sid, group):
     """Swaps, prototype types and rediscoveries per view of one package set, with its novelty lost and budgets."""
     path = TABS / f"{sid}.json"
-    if path.exists():
-        return json.loads(path.read_text())
-    if not (PACKAGE / "per_attempt" / f"{sid}.parquet").exists():
+    files = [PACKAGE / f.format(sid) for f in PACKAGE_FILES]
+    if missing := [f.name for f in files if not f.exists()]:
+        SKIPPED[sid] = f"no {', '.join(missing)} in {PACKAGE.name}"
         return None
+    splits = TRAINING_SPLITS.get(group)
+    training = [splits / "train.csv", splits / "val.csv"] if splits else []
+    if missing := [f for f in training if not f.exists()]:
+        raise SystemExit(f"{sid} needs the {group} training split {missing[0]}")
+
+    # A cached file is reused only while the rules, the training group and every input file are unchanged
+    key = {
+        "version": TABS_VERSION,
+        "group": group,
+        **{
+            f"{f.parent.name}/{f.name}": [f.stat().st_size, f.stat().st_mtime_ns]
+            for f in files + training
+        },
+    }
+    if path.exists() and (old := json.loads(path.read_text())).get("key") == key:
+        return old
     try:
         from lemat_genbench.fingerprinting.reference_index import load_reference_dataset
         from lemat_genbench.hacking import (
@@ -763,7 +777,9 @@ def tab_terms(sid, group):
     # The index is built once per LeMat-Bulk revision, about 70 minutes on 12 CPUs
     if not (SUBSTITUTION_INDEX / "meta.json").exists():
         si.build_index(
-            load_reference_dataset(LEMAT_BULK.repo_id, LEMAT_BULK.config),
+            load_reference_dataset(
+                LEMAT_BULK.repo_id, LEMAT_BULK.config, revision=LEMAT_BULK.revision
+            ),
             SUBSTITUTION_INDEX,
             JOBS,
         )
@@ -774,12 +790,9 @@ def tab_terms(sid, group):
     swaps = rows[(rows["map"] == "M2") & rows["matched"]]
 
     # Rediscoveries need the run's training splits, so baselines and other sets get none
-    splits = TRAINING_SPLITS.get(group)
     found = (
-        rediscoveries.set_rediscoveries(
-            PACKAGE, sid, [splits / "train.csv", splits / "val.csv"], JOBS
-        )[0]
-        if splits
+        rediscoveries.set_rediscoveries(PACKAGE, sid, training, JOBS)[0]
+        if training
         else {}
     )
     # Swaps leave first, then the types, as on the Novel chemistry tab
@@ -791,16 +804,65 @@ def tab_terms(sid, group):
             "types": prototypes.set_types(PACKAGE, sid, view, set(s), JOBS),
             "rediscoveries": found.get(view),
         }
-    table = package.per_attempt(PACKAGE, sid, columns=novelty_loss.COLUMNS)
+    # SUN or mSUN attempts per view, so the build can check the run's parquet agrees with the package
+    flags = {"raw": ("raw_sun", "raw_msun")} | {
+        m: (f"relaxed_sun_{m}", f"relaxed_msun_{m}") for m in package.MODELS
+    }
+    table = package.per_attempt(
+        PACKAGE,
+        sid,
+        columns=[*novelty_loss.COLUMNS, *(c for cs in flags.values() for c in cs)],
+    )
+    hits = {
+        view: (package.flag(table, a) | package.flag(table, b)).nonzero()[0].tolist()
+        for view, (a, b) in flags.items()
+    }
     out = {
+        "key": key,
+        "n": len(table),
+        "hits": hits,
         "lost": [round(float(x), 4) for x in novelty_loss.lost_per_attempt(table)],
         "budgets": budgets.set_rows(PACKAGE, sid),
         "curves": dict(zip(("grid", "geometries"), budgets.set_curves(PACKAGE, sid))),
         "views": views,
     }
+
+    # Written to a temporary file first, so a stopped build never leaves half a file
     TABS.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(out, default=float, separators=(",", ":")))
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(out, default=float, separators=(",", ":")))
+    tmp.replace(path)
     return out
+
+
+def tab_check(df, terms):
+    """Why the run's parquet and its package set disagree, or None when their attempts and SUN or mSUN attempts match."""
+    if len(df) != terms["n"]:
+        return f"{len(df)} attempts in the parquet, {terms['n']} in the package"
+    for view, hits in terms["hits"].items():
+        sun, msun = (
+            ("raw_sun", "raw_msun")
+            if view == "raw"
+            else (f"relaxed_sun_{view}", f"relaxed_msun_{view}")
+        )
+        if sun not in df:
+            continue
+        mine = (df[sun].fillna(False) | df[msun].fillna(False)).astype(bool)
+        if mine.to_numpy().nonzero()[0].tolist() != hits:
+            return f"{view} SUN + mSUN attempts differ from the package"
+    return None
+
+
+def novelty_lost(n, terms):
+    """Raw SUN + mSUN lost to structures that stop being novel once relaxed, from the tab terms."""
+    disc = terms["hits"]["raw"]
+    kept = len(disc) - sum(terms["lost"][a] for a in disc)
+    return {
+        "novelty_lost": (-round(100 * (len(disc) - kept) / len(disc), 1) or 0.0)
+        if disc
+        else None,
+        "novelty_lost_left": round(100 * kept / n, 2),
+    }
 
 
 def novel_chemistry(df, terms):
@@ -815,9 +877,6 @@ def novel_chemistry(df, terms):
         disc = [a for a, h in enumerate(hit) if h]
         kept = {a: 1 / size[types[a]] for a in disc if a not in swaps}
         left = {"chem_swaps": len(kept), "chem_repeats": sum(kept.values())}
-        if view == "raw":
-            lost = terms["lost"]
-            left["chem_relaxation"] = sum(k * (1 - lost[a]) for a, k in kept.items())
         found = t["rediscoveries"]
         return len(disc), left, None if found is None else len(found)
 
@@ -870,7 +929,7 @@ def package_geometry(df, sid):
         df[f"relaxed_frac_coords_{m}"] = df.attempt_index.map(g.frac_coords.map(flat))
 
 
-def export_stats(folder, run, relaxed_reasons, columns):
+def export_stats(folder, run, terms, relaxed_reasons, columns):
     """Write site/data/stats/<id>.json for the statistics page: every summary value, the run record,
     the sample-size curves when the run has them, and the per-attempt columns of the relaxed structures."""
     def read(name):
@@ -890,8 +949,9 @@ def export_stats(folder, run, relaxed_reasons, columns):
     sun = (benchmarks.get("sun") or {}).get("metadata") or {}
     curves = read("sample_size_curves.json")
     # SUN + mSUN joins the curves when the run's tab terms share their grid
-    terms = tab_terms(folder.name, run["group"])
-    if curves and terms and terms["curves"]["grid"] == curves["grid"]:
+    if curves and terms and terms["curves"]["grid"] != curves["grid"]:
+        print(f"{run['id']}: no SUN + mSUN curve, its grid differs from the sample size curves")
+    elif curves and terms:
         for g, c in terms["curves"]["geometries"].items():
             if g in curves["geometries"]:
                 curves["geometries"][g]["sun_msun"] = c
@@ -1116,28 +1176,34 @@ def build_v2_run(sub, models, v1_papers, fields):
     if "folder" in sub and (sub["folder"] / "structures.parquet").exists():
         import pandas as pd
 
-        df = pd.read_parquet(sub["folder"] / "structures.parquet")
+        df = pd.read_parquet(sub["folder"] / "structures.parquet").sort_values("attempt_index", ignore_index=True)
     # Composition and Symmetry from the run's training set, private runs included since only the aggregate leaves the build.
     train = read_optional_json(TRAINING_SETS).get(run["group"])
-    terms = tab_terms(sub["folder"].name, run["group"]) if "folder" in sub else None
     if train and df is not None:
-        for mode, v in band_tabs(df, train, terms and terms["lost"]).items():
+        for mode, v in band_tabs(df, train).items():
             modes[mode]["values"].update(v)
+    # The package terms count only when the package set is the same run as the parquet, attempt for attempt
+    sid = sub["folder"].name if "folder" in sub else None
+    terms = tab_terms(sid, run["group"]) if sid else None
+    if terms and (why := "no structures.parquet" if df is None else tab_check(df, terms)):
+        SKIPPED[sid] = why
+        terms = None
     # Novel chemistry for every package set, baselines and private runs included
-    if terms and df is not None:
+    if terms:
         for mode, v in novel_chemistry(df, terms).items():
             modes[mode]["values"].update(v)
-    # Drop from 2,500 attempts to all of them, faded when under twice the spread of a 2,500 sample
+        modes["raw"]["values"].update(novelty_lost(len(df), terms))
+    # Drop from 2,500 attempts to all of them, with the repeated discoveries that cause it, faded under 1% of SUN + mSUN
     for row in terms["budgets"] if terms else []:
-        a, b, sd = row["at_2500_pct"], row["at_n_pct"], row.get("sd_at_2500_pt", math.nan)
+        a, b = row["at_2500_pct"], row["at_n_pct"]
         if row["view"] in modes and a > 0:
             modes[row["view"]]["values"].update(
                 drop_2500=-round(100 * (a - b) / a, 1) or 0.0,
-                drop_2500_sd=None if math.isnan(sd) else round(100 * sd / a, 1),
-                drop_2500_dim=not math.isnan(sd) and a - b < 2 * sd,
+                drop_2500_repeats=round(row["n_hits"] - b * row["n_attempts"] / 100),
+                drop_2500_dim=a - b < 0.01 * a,
             )
     if run["structures"]["visibility"] == "public":
-        export_structures(sub["folder"], run, modes["raw"]["counts"], modes["relaxed"])
+        export_structures(sub["folder"], run, modes["raw"]["counts"], modes["relaxed"], terms)
     return run
 
 
@@ -1191,16 +1257,14 @@ PLAIN = {
     "grade_speed": "How fast the model samples, from 0 to 1.",
     "comp_arity": "The part of the discoveries lost because the model crowds into element counts more than its training data does.",
     "comp_elements": "The part lost because the model uses elements more often than its training data does.",
-    "comp_relaxation": "The part lost because a structure turns out to be a known one once it is relaxed.",
     "composition": "The discoveries left once crowded element counts and elements are taken out.",
     "sym_space_group": "The part of the discoveries lost because the model crowds into symmetries more than its training data does.",
-    "sym_relaxation": "The part lost because a structure turns out to be a known one once it is relaxed.",
     "symmetry": "The discoveries left once crowded space groups are taken out.",
     "chem_swaps": "The part of the discoveries that are known materials with an element swapped for a similar one.",
     "chem_repeats": "The part lost because the model makes the same prototype again with other elements.",
-    "chem_relaxation": "The part lost because a structure turns out to be a known one once it is relaxed.",
     "novel_chemistry": "The discoveries left once easy swaps and repeated prototypes are taken out.",
     "drop_2500": "How much the model's discovery rate falls as it samples more, because it repeats itself.",
+    "novelty_lost": "The part of the discoveries that match a LeMat-Bulk entry once relaxed.",
     "rediscoveries": "Known materials the model found without having seen them in training.",
     "n": "How many structures were submitted.",
     "gpu_hours": "How long sampling 10,000 structures took on a GPU.",
@@ -1222,7 +1286,7 @@ def columns(fields):
     for c in cols:
         # Whether the column changes with the v2 Raw | Relaxed switch, and whether its relaxed value is provisional.
         c["relaxed"] = ("mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_hhi", "grade_speed"))
-                        else "none" if c["key"] in ("unique_in_stable", "unique_in_metastable", "chem_relaxation", "comp_relaxation", "sym_relaxation") else "raw")
+                        else "none" if c["key"] in ("unique_in_stable", "unique_in_metastable", "novelty_lost") else "raw")
         c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional")) or c["key"] in ("score", "yield") or c["key"].startswith("points_")
         c["experimental"] = c["key"] in DERIVED and c["key"] != "n"
         c["plain"] = PLAIN[c["key"]]
@@ -1303,17 +1367,22 @@ def main():
         sub["timing_gpu"] = gpus.get(sub.get("timing_gpu"), sub.get("timing_gpu"))
     # Every run's structures, for its Composition and Symmetry. Only public runs' structures are exported.
     snapshot_download(V2_REPO, repo_type="space", allow_patterns=[f"data/{sub['path']}/structures.parquet" for sub in v2["submissions"] if "path" in sub])
-    for old in [*STRUCTURES.glob("*.json*"), *STATS.glob("*.json*"), *HULL.glob("*.json*")]:
-        old.unlink()
+    start = time.time()
     data = board(rows, v2, date.today().isoformat())
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     STATS.mkdir(parents=True, exist_ok=True)
     (STATS / "fields.json").write_text(json.dumps(stats_fields(v2), ensure_ascii=False, separators=(",", ":")))
+    export_hulls([sub["folder"] / "structures.parquet" for sub in v2["submissions"] if visibility(sub) == "public"])
+    # Files older than this build belong to runs that are gone. A failed build stops before here and keeps the old site.
+    for old in [*STRUCTURES.glob("*.json*"), *STATS.glob("*.json*"), *HULL.glob("*.json*")]:
+        if old.stat().st_mtime < start:
+            old.unlink()
     print(f"{len(data['runs'])} runs from {len(names)} files -> {OUT} ({OUT.stat().st_size / 1024:.0f} kB)")
     files = sorted(STRUCTURES.glob("*.json.gz"))
     print(f"{len(files)} structure files ({len(local)} local bundles) -> {STRUCTURES} ({sum(f.stat().st_size for f in files) / 1e6:.1f} MB)")
-    export_hulls([sub["folder"] / "structures.parquet" for sub in v2["submissions"] if visibility(sub) == "public"])
+    for sid, why in sorted(SKIPPED.items()):
+        print(f"{sid}: package tabs skipped, {why}")
 
 
 if __name__ == "__main__":

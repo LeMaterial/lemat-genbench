@@ -238,8 +238,9 @@ def build_index(dataset, path, jobs: int = 1, chunk: int = 4000) -> dict:
 class SubstitutionIndex:
     """Memory-mapped index written by build_index.
 
-    Raises ValueError when the index was built with other groups or another pymatgen version
-    (its cells are pymatgen's reductions, which fit must reproduce).
+    Raises ValueError when the index was built with other groups, from another LeMat-Bulk
+    revision or with another pymatgen version (its cells are pymatgen's reductions, which fit
+    must reproduce).
     """
 
     def __init__(self, path):
@@ -248,6 +249,11 @@ class SubstitutionIndex:
         groups = {name: [list(g) for g in gs] for name, gs in GROUPS.items()}
         if self.meta["groups"] != groups:
             raise ValueError(f"{path}: built with other element groups")
+        if self.meta["reference"]["revision"] != LEMAT_BULK.revision:
+            raise ValueError(
+                f"{path}: built from LeMat-Bulk {self.meta['reference']['revision']}, "
+                f"the protocol pins {LEMAT_BULK.revision}; rebuild the index"
+            )
         if self.meta["pymatgen"] != pymatgen.core.__version__:
             raise ValueError(
                 f"{path}: built with pymatgen {self.meta['pymatgen']}, "
@@ -292,7 +298,9 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=1)
     args = parser.parse_args(argv)
     check_pymatgen()
-    dataset = load_reference_dataset(LEMAT_BULK.repo_id, LEMAT_BULK.config)
+    dataset = load_reference_dataset(
+        LEMAT_BULK.repo_id, LEMAT_BULK.config, revision=LEMAT_BULK.revision
+    )
     meta = build_index(dataset, args.index, args.jobs)
     print(json.dumps(meta, indent=1))
 

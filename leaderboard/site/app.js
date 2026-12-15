@@ -624,12 +624,13 @@ function dataCell(r, key, ctx) {
     .join("\n");
   if (ranking) return `<td class="whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${rankValue(r, key, above)}</td>`;
   // A penalty shows the SUN + mSUN left after it and a tab score its total drop, small and grey like the ranking value's interval.
-  // The drop from 2,500 shows the spread of a 2,500 sample, faded when the drop is under twice that spread.
-  const left = r.values[`${key}_left`], drop = r.values[`${key}_drop`], sd = r.values[`${key}_sd`];
-  const grey = v == null ? "" : left != null ? nf(left) : drop != null ? `${minus(nf(drop, 0))}%` : sd != null ? `±${nf(sd, 1)}%` : "";
+  // The drop from 2,500 is faded under 1%, and its hover gives the repeated discoveries.
+  const left = r.values[`${key}_left`], drop = r.values[`${key}_drop`], repeats = r.values[`${key}_repeats`];
+  const grey = v == null ? "" : left != null ? nf(left) : drop != null ? `${minus(nf(drop, 0))}%` : "";
   const note = grey ? `<span class="ml-1 inline-block w-11 text-left text-[12px] text-muted max-sm:hidden">${grey}</span>` : "";
   const dim = r.values[`${key}_dim`] ? " opacity-45" : "";
-  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}${dim}"${tipAttr(tip)}>${fmt(key, v)}${(left ?? sd) != null && v != null ? "%" : ""}${note}</td>`;
+  const hover = repeats != null && v != null ? [tip, `Repeated discoveries: ${int(repeats)}`].filter(Boolean).join("\n") : tip;
+  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}${dim}"${tipAttr(hover)}>${fmt(key, v)}${(left ?? repeats) != null && v != null ? "%" : ""}${note}</td>`;
 }
 
 function gradeTip(r, f) {
