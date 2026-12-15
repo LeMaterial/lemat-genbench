@@ -3,7 +3,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from pymatgen.core import Composition, Lattice, Structure
+from pymatgen.core import Composition, Lattice, Species, Structure
 
 # Loaded by path: the package __init__ imports every MLIP, which these pure functions do not need.
 _path = (
@@ -173,7 +173,7 @@ def test_swap_pairs_are_pymatgen_pairs_plus_partners_for_the_elements_it_leaves_
     covered = {e for p in pymatgen_pairs for e in p}
     assert all(not p <= covered for p in gap_pairs) and not gap_pairs & pymatgen_pairs
     gaps = "S-Te Se-Te Ti-Zr Ti-Hf Zr-Hf Ru-Os Rh-Ir Pd-Pt Cu-Au Ag-Au As-Bi Sb-Bi"
-    rare = sorted(sv.RARE_EARTHS - {"Pm", "Eu"})
+    rare = sorted(sv.RARE_EARTHS - {"Pm", "Eu", "Sc"})
     assert gap_pairs == {frozenset(p.split("-")) for p in gaps.split()} | {
         frozenset((e, r)) for e in ("Pm", "Eu") for r in [*rare, "Pm", "Eu"] if r != e
     }
@@ -210,3 +210,14 @@ def test_easy_swap_matches_ordered_supercells_but_not_disordered_fits():
         Lattice.cubic(4.2), ["Fe2+", "Fe3+", "O2-", "O2-"], [[0, 0, 0], [0.5, 0.5, 0.5], [0.5, 0, 0], [0, 0.5, 0]]
     )
     assert sv.easy_swap(fe3o4, sv.relabel(fe3o4, {"Fe": "Mn"}))  # mixed valence does not break relabelling
+
+
+def test_easy_swap_ignores_reference_oxidation_states():
+    # Mixed-valence Mn2+/Mn3+ reference: FeO -> MnO is a swap whatever the decorations.
+    ref = rocksalt("Mn", "O", 4.44)
+    ref.make_supercell([2, 1, 1])
+    mn = [i for i, site in enumerate(ref) if site.specie.symbol == "Mn"]
+    for k, i in enumerate(mn):
+        ref.replace(i, Species("Mn", 2 + k % 2))
+    assert sv.easy_swap(rocksalt("Fe", "O", 4.33), ref)
+    assert {site.specie.oxi_state for site in ref if site.specie.symbol == "Mn"} == {2, 3}
