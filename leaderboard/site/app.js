@@ -624,10 +624,12 @@ function dataCell(r, key, ctx) {
     .join("\n");
   if (ranking) return `<td class="whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${rankValue(r, key, above)}</td>`;
   // A penalty shows the SUN + mSUN left after it and a tab score its total drop, small and grey like the ranking value's interval.
-  const left = r.values[`${key}_left`], drop = r.values[`${key}_drop`];
-  const grey = v == null ? "" : left != null ? nf(left) : drop != null ? `${minus(nf(drop, 0))}%` : "";
+  // The drop from 2,500 shows the spread of a 2,500 sample, faded when the drop is under twice that spread.
+  const left = r.values[`${key}_left`], drop = r.values[`${key}_drop`], sd = r.values[`${key}_sd`];
+  const grey = v == null ? "" : left != null ? nf(left) : drop != null ? `${minus(nf(drop, 0))}%` : sd != null ? `±${nf(sd, 1)}%` : "";
   const note = grey ? `<span class="ml-1 inline-block w-11 text-left text-[12px] text-muted max-sm:hidden">${grey}</span>` : "";
-  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${fmt(key, v)}${left != null && v != null ? "%" : ""}${note}</td>`;
+  const dim = r.values[`${key}_dim`] ? " opacity-45" : "";
+  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}${dim}"${tipAttr(tip)}>${fmt(key, v)}${(left ?? sd) != null && v != null ? "%" : ""}${note}</td>`;
 }
 
 function gradeTip(r, f) {
@@ -732,6 +734,7 @@ function renderBoard() {
     <button type="button" id="csv" class="text-[14px] font-semibold text-brand-ink hover:underline max-sm:hidden sm:ml-auto">Download this view (CSV)</button>
   </div>
   <p id="view-desc" class="mt-3 text-[14px] text-ink-2" hidden></p>
+  <div id="compute-chart" class="mt-3 max-w-3xl rounded-xl border border-line bg-surface p-3" hidden></div>
 
   <div class="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 sm:mt-4"><p id="caption" class="text-[13px] text-ink-2"></p><p id="marks-key" class="text-[12px] text-muted empty:hidden"></p><p class="text-[12px] text-muted"><span class="sm:hidden">Tap rows to compare.</span><span class="hidden sm:inline">Click rows to compare up to ${PICK_MAX} models.</span></p><p id="table-scroll-hint" class="text-[12px] text-muted sm:hidden" hidden>Swipe for more metrics.</p></div>
   <div class="mt-2" id="score-legend">${familyLegend()}</div>
@@ -775,6 +778,47 @@ function renderBoard() {
   });
   updateBoard();
   if (scroll) $("#table").scrollTo(scroll);
+}
+
+// SUN + mSUN against GPU-hours per 10k for the runs shown, following the Raw | Relaxed switch.
+// A run is on the front when no other run has both more SUN + mSUN and fewer GPU-hours.
+function computeChart(runs) {
+  const rs = runs.filter((r) => r.values.gpu_hours > 0 && Number.isFinite(r.values.sun_msun));
+  if (!rs.length) return "";
+  const [W, H, m] = [760, 300, { l: 46, r: 16, t: 14, b: 40 }];
+  const h = (r) => r.values.gpu_hours;
+  const v = (r) => r.values.sun_msun;
+  const lg = rs.map((r) => Math.log10(h(r)));
+  const x0 = Math.floor(Math.min(...lg));
+  const x1 = Math.max(x0 + 1, Math.ceil(Math.max(...lg)));
+  const y1 = Math.max(10, Math.ceil(Math.max(...rs.map(v)) / 10) * 10);
+  const x = (t) => m.l + ((Math.log10(t) - x0) / (x1 - x0)) * (W - m.l - m.r);
+  const y = (t) => m.t + (H - m.t - m.b) * (1 - t / y1);
+  const beats = (b, a) => v(b) >= v(a) && h(b) <= h(a) && (v(b) > v(a) || h(b) < h(a));
+  const front = rs.filter((a) => !rs.some((b) => beats(b, a))).sort((a, b) => h(a) - h(b));
+  const out = [];
+  for (const t of [0, y1 / 2, y1]) out.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${nf(t, 0)}%</text>`);
+  for (let e = x0; e <= x1; e++) out.push(`<text x="${x(10 ** e)}" y="${H - m.b + 16}" text-anchor="middle" class="fill-muted text-[11px]">${e < 0 ? (10 ** e).toPrecision(1) : int(10 ** e)}</text>`);
+  out.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="var(--line-2)"/>`);
+  out.push(`<text x="${m.l + (W - m.l - m.r) / 2}" y="${H - 4}" text-anchor="middle" class="fill-muted text-[12px]">GPU-hours per 10k (log scale)</text>`);
+  out.push(`<text transform="translate(12 ${m.t + (H - m.t - m.b) / 2}) rotate(-90)" text-anchor="middle" class="fill-muted text-[12px]">SUN + mSUN (%)</text>`);
+  out.push(`<path d="M${x(h(front[0]))},${y(v(front[0]))}${front.slice(1).map((r) => ` H${x(h(r))} V${y(v(r))}`).join("")}" fill="none" stroke="var(--brand)" stroke-width="2" stroke-opacity=".5"/>`);
+  // Front labels sit right of the dot, left of it near the right edge, and below it when the previous label is close
+  let last = null;
+  for (const r of rs) {
+    const on = front.includes(r);
+    const [cx, cy] = [x(h(r)), y(v(r))];
+    const tip = `${fullName(r)}\nSUN + mSUN ${nf(v(r))}%\n${nf(h(r), 3)} GPU-hours per 10k${on ? "\nOn the front" : ""}`;
+    out.push(`<g${tipAttr(tip)}><circle cx="${cx}" cy="${cy}" r="10" fill="transparent"/><circle cx="${cx}" cy="${cy}" r="${on ? 5 : 4}" fill="${on ? "var(--brand)" : "var(--surface)"}" stroke="${on ? "var(--surface)" : "var(--ink-2)"}" stroke-width="${on ? 2 : 1.5}"/></g>`);
+  }
+  for (const r of front) {
+    const [cx, cy] = [x(h(r)), y(v(r))];
+    const end = cx > W * 0.75;
+    const below = last && cx - last[0] < 140 && Math.abs(cy - last[1]) < 18;
+    out.push(`<text x="${cx + (end ? -9 : 9)}" y="${cy + (below ? 16 : -8)}" text-anchor="${end ? "end" : "start"}" class="pointer-events-none fill-ink-2 text-[12px] font-semibold">${esc(S.group === "All" ? fullName(r) : r.model)}</text>`);
+    last = [cx, cy + (below ? 24 : 0)];
+  }
+  return `<svg viewBox="0 0 ${W} ${H}" class="block h-auto w-full select-none" role="img" aria-label="SUN + mSUN against GPU-hours per 10k">${out.join("")}</svg>`;
 }
 
 function selectView(id) {
@@ -907,6 +951,9 @@ function updateBoard() {
     <tbody>${rows.map(body).join("") || `<tr><td colspan="${span}" class="px-4 py-6 text-center text-muted">No model matches.</td></tr>`}</tbody></table>`;
   fitTable();
   table.scrollTo(tableScroll);
+  const chartHtml = S.view === "compute" ? computeChart(rows.filter((r) => !r.baseline)) : "";
+  $("#compute-chart").innerHTML = chartHtml;
+  $("#compute-chart").hidden = !chartHtml;
 
   const nBase = rows.filter((r) => r.baseline).length;
   const nMissing = rows.filter((r) => !r.baseline && !partial(r) && r.values[rk] == null).length;
@@ -3279,6 +3326,7 @@ const pc = (share, digits) => nf(100 * share, digits ?? (share && share < 0.01 ?
 const sgPlain = (g) => sgText(g).replace(/-(\d)/g, "$1̅").replace(/_(\d)/g, (_, k) => "₀₁₂₃₄₅₆₇₈₉"[k]);
 const sgSvg = (g) => esc(sgText(g)).replace(/-(\d)/g, '<tspan text-decoration="overline">$1</tspan>').replace(/_(\d)/g, '<tspan baseline-shift="sub" font-size="80%">$1</tspan>');
 const CURVE_RATES = [["unique", "Unique", "var(--c4)"], ["novel", "Novel", "var(--c5)"], ["un", "Unique and novel", "var(--c3)"]];
+const SUN_CURVE = [["sun_msun", "SUN + mSUN", "var(--c1)"]];
 const GEOMETRY_LABEL = { raw: "Raw", relaxed_mean: "Relaxed, mean", orb: "ORB", mace: "MACE", uma: "UMA" };
 const PROVISIONAL =
   "Provisional: the reference hull was built from unrelaxed structures, which can affect counts at the hull itself (0 eV/atom).";
@@ -3470,24 +3518,28 @@ function histogram(w, o) {
 
 // Unique, novel, and unique-and-novel rates against the number of samples, on a log axis, with the band
 // expected for a fresh batch; a hover strip per sample size.
-function curveChart(w, curves, geometry) {
+function curveChart(w, curves, geometry, rates = CURVE_RATES) {
   const g = curves.geometries[geometry];
   const { grid } = curves;
-  const series = CURVE_RATES.map(([key, label, color]) => ({ key, label, color, ...g[key] }));
+  const series = rates.map(([key, label, color]) => ({ key, label, color, ...g[key] }));
   const h = 300;
   const m = { l: 46, r: 120, t: 12, b: 40 };
   if (w < 520) m.r = 12;
   const pw = w - m.l - m.r;
   const ln = Math.log;
   const x = (n) => m.l + ((ln(n) - ln(grid[0])) / (ln(grid.at(-1)) - ln(grid[0]))) * pw;
-  const all = series.flatMap((s) => [...s.lo, ...s.hi]).filter((v) => v != null);
-  const step = Math.max(...all) - Math.min(...all) > 0.3 ? 0.1 : 0.05;
-  const lo = Math.max(0, Math.floor(Math.min(...all) / step) * step);
-  const hi = Math.min(1, Math.ceil(Math.max(...all) / step) * step);
-  const y = (v) => m.t + (h - m.t - m.b) * (1 - (v - lo) / (hi - lo));
+  // Log scale, so a drop of the same share looks the same size on every line. Band edges below the axis sit on it.
+  const ticks = [0.001, 0.002, 0.003, 0.005, 0.007, 0.01, 0.02, 0.03, 0.05, 0.07, 0.1, 0.2, 0.3, 0.5, 0.7, 1];
+  const means = series.flatMap((s) => s.mean).filter((v) => v > 0);
+  const bands = series.flatMap((s) => [...s.lo, ...s.hi]).filter((v) => v > 0);
+  const lo = ticks.findLast((t) => t <= Math.max(Math.min(...bands), Math.min(...means) / 3)) ?? ticks[0];
+  const hi = ticks.find((t) => t >= Math.max(...bands, ...means)) ?? 1;
+  const y = (v) => m.t + (h - m.t - m.b) * (1 - (ln(Math.max(v, lo)) - ln(lo)) / (ln(hi) - ln(lo)));
   const out = [];
-  for (let t = lo; t <= hi + 1e-9; t += step)
-    out.push(`<line x1="${m.l}" x2="${m.l + pw}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${nf(100 * t, 0)}%</text>`);
+  // Tick labels at least 18 px apart, kept from the top down
+  const shown = ticks.filter((t) => t >= lo && t <= hi).reverse().reduce((xs, t) => (xs.length && y(t) - y(xs.at(-1)) < 18 ? xs : [...xs, t]), []);
+  for (const t of shown)
+    out.push(`<line x1="${m.l}" x2="${m.l + pw}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${nf(100 * t, t < 0.01 ? 1 : 0)}%</text>`);
   for (const n of curves.settings?.forced ?? [100, 1000, 10000])
     if (n >= grid[0] && n <= grid.at(-1)) out.push(`<text x="${x(n)}" y="${h - m.b + 16}" text-anchor="middle" class="fill-muted text-[11px]">${int(n)}</text>`);
   out.push(`<text x="${m.l + pw / 2}" y="${h - 4}" text-anchor="middle" class="fill-muted text-[12px]">number of samples (log scale)</text>`);
@@ -3511,7 +3563,7 @@ function curveChart(w, curves, geometry) {
       <g class="pointer-events-none opacity-0 group-hover:opacity-100"><line x1="${x(n)}" x2="${x(n)}" y1="${m.t}" y2="${h - m.b}" stroke="var(--ink-2)" stroke-dasharray="3 3"/>
       ${series.map((s) => `<circle cx="${x(n)}" cy="${y(s.mean[i])}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`).join("")}</g></g>`);
   });
-  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="block select-none" role="img" aria-label="Unique, novel and unique-and-novel rates against the number of samples">${out.join("")}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="block select-none" role="img" aria-label="${esc(rates.map(([, label]) => label).join(", "))} against the number of samples">${out.join("")}</svg>`;
 }
 
 // A periodic table colored by value(el): a share (one pole, sequential) or a signed difference (two poles,
@@ -4068,11 +4120,13 @@ function stCurves(d) {
   if (!geos.includes(ST.o.curve)) ST.o.curve = geos[0];
   const at = c.grid.length - 1;
   const g = c.geometries[ST.o.curve];
+  const rates = g.sun_msun ? [...CURVE_RATES, ...SUN_CURVE] : CURVE_RATES;
+  const legend = (rates) => `<div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">${rates.map(([k, label, color]) => `<span class="inline-flex items-center gap-1.5">${swatch({ color, fill: true })}<span class="font-semibold">${label}</span> <span class="num text-ink-2">${pc(g[k].mean[at])}% at ${int(c.grid[at])}</span></span>`).join("")}</div>`;
   return card(
     `<div class="flex flex-wrap items-start justify-between gap-2"><div>${h2("Sample size", "How the rates change with the number of samples drawn.")}</div>${stSeg("curve", geos.map((k) => [k, GEOMETRY_LABEL[k]]), "Structures")}</div>
-    <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">${CURVE_RATES.map(([k, label, color]) => `<span class="inline-flex items-center gap-1.5">${swatch({ color, fill: true })}<span class="font-semibold">${label}</span> <span class="num text-ink-2">${pc(g[k].mean[at])}% at ${int(c.grid[at])}</span></span>`).join("")}</div>
-    <div class="mt-2">${chart((w) => curveChart(w, c, ST.o.curve))}</div>
-    <p class="mt-2 text-[12.5px] text-muted">Rates are shares of all attempts. Each point averages exactly over every subset of that size drawn from the ${int(c.n_attempts)} evaluated attempts; the band is the spread to expect from a fresh batch of that size, ±${c.settings?.z ?? 1.96} standard deviations. Novel is flat because each sample's novelty is decided on its own, against a fixed reference.</p>`,
+    ${legend(rates)}
+    <div class="mt-2">${chart((w) => curveChart(w, c, ST.o.curve, rates))}</div>
+    <p class="mt-2 text-[12.5px] text-muted">Rates are shares of all attempts. Each point averages exactly over every subset of that size drawn from the ${int(c.n_attempts)} evaluated attempts; the band is the spread to expect from a fresh batch of that size, ±${c.settings?.z ?? 1.96} standard deviations. Novel is flat because each sample's novelty is decided on its own, against a fixed reference. Rates are on a log scale, so a line that loses a tenth of its value drops by the same height wherever it sits.${g.sun_msun ? " SUN + mSUN falls with more samples only when the run repeats its own discoveries." : ""}</p>`,
     "mt-5",
   );
 }

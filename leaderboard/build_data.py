@@ -207,6 +207,7 @@ DERIVED = {
     "chem_repeats": ("Then to repeated prototypes", "%", 1, "discovery", 1, "Share of the SUN + mSUN lost, after swaps, to repeated prototypes. Two structures match when pymatgen's StructureMatcher fits them with element labels ignored (an anonymous match, both ways round), at the same tolerances as swaps, and structures linked by such matches, directly or through others, share a prototype. A prototype the run makes n times keeps 1/n per member, so each counts once."),
     "chem_relaxation": ("Then to relaxation", "%", 1, "discovery", 1, "Raw only. Share of the SUN + mSUN lost, after swaps and repeats, to structures that stop being novel once relaxed, averaged over the three energy models."),
     "novel_chemistry": ("Novel chemistry", "%", 1, "discovery", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
+    "drop_2500": ("Drop from 2,500", "%", 1, "discovery", 1, "How much SUN + mSUN falls from a random 2,500 of the run's attempts to all of them, as a share of the 2,500 value. The 2,500 value is the mean over every such sample, so the drop comes only from the run repeating its own discoveries. More attempts would likely drop it further. The small grey number is the spread of a single 2,500 sample. Faded when the drop is under twice that spread, so within the noise. Relaxed values average the three energy models."),
     "rediscoveries": ("Rediscoveries", "%", 0, "discovery", 2, "Valid, stable or metastable, unique structures that match LeMat-Bulk but nothing in the run's training set (train and validation splits), per 100 attempts. Shown next to SUN + mSUN, not added to it. Only comparable between runs trained on the same data."),
     "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board, not part of the score."),
     "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board, not part of the score."),
@@ -216,7 +217,7 @@ DERIVED = {
 VIEWS = [
     # Overview: the ranking, then one headline per family; the tabs hold the rest.
     ("overview", "Overview", "",
-     ["score", "sun_msun", "rediscoveries", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group", "gb_hours"]),
+     ["score", "sun_msun", "drop_2500", "rediscoveries", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group", "gb_hours"]),
     ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
      ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
     ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
@@ -235,7 +236,7 @@ VIEWS = [
      ["hhi_production", "hhi_reserve", "grade_hhi"]),
     ("points", "Points", "Where each row's score comes from: the yield base plus the points each quality family earns.",
      ["score", "yield", "quality", "points_base", "points_energy", "points_distribution", "points_diversity", "points_hhi", "points_lost"]),
-    ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size.",
+    ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size. The chart puts SUN + mSUN against GPU-hours per 10k for the runs shown. Filled runs are on the front, where no other run has both more SUN + mSUN and fewer GPU-hours.",
      ["gpu_hours", "batch", "peak_vram", "gb_hours", "grade_speed"]),
 ]
 
@@ -794,6 +795,7 @@ def tab_terms(sid, group):
     out = {
         "lost": [round(float(x), 4) for x in novelty_loss.lost_per_attempt(table)],
         "budgets": budgets.set_rows(PACKAGE, sid),
+        "curves": dict(zip(("grid", "geometries"), budgets.set_curves(PACKAGE, sid))),
         "views": views,
     }
     TABS.mkdir(parents=True, exist_ok=True)
@@ -887,6 +889,12 @@ def export_stats(folder, run, relaxed_reasons, columns):
     benchmarks = record.get("benchmarks") or {}
     sun = (benchmarks.get("sun") or {}).get("metadata") or {}
     curves = read("sample_size_curves.json")
+    # SUN + mSUN joins the curves when the run's tab terms share their grid
+    terms = tab_terms(folder.name, run["group"])
+    if curves and terms and terms["curves"]["grid"] == curves["grid"]:
+        for g, c in terms["curves"]["geometries"].items():
+            if g in curves["geometries"]:
+                curves["geometries"][g]["sun_msun"] = c
     for series in (s for g in (curves or {}).get("geometries", {}).values() for s in g.values()):
         for k, xs in series.items():
             series[k] = [None if x is None else round(x, 5) for x in xs]
@@ -1119,6 +1127,15 @@ def build_v2_run(sub, models, v1_papers, fields):
     if terms and df is not None:
         for mode, v in novel_chemistry(df, terms).items():
             modes[mode]["values"].update(v)
+    # Drop from 2,500 attempts to all of them, faded when under twice the spread of a 2,500 sample
+    for row in terms["budgets"] if terms else []:
+        a, b, sd = row["at_2500_pct"], row["at_n_pct"], row.get("sd_at_2500_pt", math.nan)
+        if row["view"] in modes and a > 0:
+            modes[row["view"]]["values"].update(
+                drop_2500=-round(100 * (a - b) / a, 1) or 0.0,
+                drop_2500_sd=None if math.isnan(sd) else round(100 * sd / a, 1),
+                drop_2500_dim=not math.isnan(sd) and a - b < 2 * sd,
+            )
     if run["structures"]["visibility"] == "public":
         export_structures(sub["folder"], run, modes["raw"]["counts"], modes["relaxed"])
     return run
@@ -1183,6 +1200,7 @@ PLAIN = {
     "chem_repeats": "The part lost because the model makes the same prototype again with other elements.",
     "chem_relaxation": "The part lost because a structure turns out to be a known one once it is relaxed.",
     "novel_chemistry": "The discoveries left once easy swaps and repeated prototypes are taken out.",
+    "drop_2500": "How much the model's discovery rate falls as it samples more, because it repeats itself.",
     "rediscoveries": "Known materials the model found without having seen them in training.",
     "n": "How many structures were submitted.",
     "gpu_hours": "How long sampling 10,000 structures took on a GPU.",

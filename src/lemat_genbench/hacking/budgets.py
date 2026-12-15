@@ -15,7 +15,9 @@ earlier structures that match qualifying attempt i,
     SUN+MSUN@B = (1/B) * sum_i (B/N) * C(N - 1 - k_i, B - 1) / C(N - 1, B - 1)
 
 computed exactly with ``rarefaction.subset_moments``. At B = N it is the
-leaderboard's count over N.
+leaderboard's count over N. The same moments give ``sd_at_B_pt``, the standard
+deviation of the rate over those subsets, so the spread one sample of B attempts
+would show.
 
 Views: ``raw`` uses the raw pairs, deduplicates over the submitted structures
 with an ensemble energy above hull and judges them by that energy; each energy
@@ -156,13 +158,15 @@ def sun_msun_at_budgets(table, pairs, count="board", budgets=BUDGETS):
         else:
             items = keep_first_items(geometry, hits, deduplicated(table, view))
         sizes = [b for b in budgets if b <= n] + [n]
-        means = dict(zip(sizes, subset_moments(n, items, sizes)[0]))
+        means, variances = subset_moments(n, items, sizes)
+        means, sds = dict(zip(sizes, means)), dict(zip(sizes, np.sqrt(variances)))
         row = {"view": view, "count": count, "n_attempts": n, "n_hits": int(hits.sum())}
         for b in [*budgets, "n"]:
             size = n if b == "n" else b
             rate = means[size] / size if size in means else math.nan
             row[f"at_{b}_pct"] = 100 * rate
             row[f"ci95_at_{b}_pt"] = 100 * Z95 * math.sqrt(rate * (1 - rate) / n)
+            row[f"sd_at_{b}_pt"] = 100 * sds[size] / size if size in sds else math.nan
         row["credited_pct"] = 100 * credited(table, view, count).sum() / n
         rows.append(row)
     if count == "board":
@@ -171,13 +175,14 @@ def sun_msun_at_budgets(table, pairs, count="board", budgets=BUDGETS):
 
 
 def _mean_over_models(rows, budgets, n):
-    """The relaxed view: the mean of the energy models' rates."""
+    """The relaxed view: the mean of the energy models' rates and spreads."""
     row = {"view": "relaxed", "count": "board", "n_attempts": n}
     row["n_hits"] = float(np.mean([r["n_hits"] for r in rows]))
     for b in [*budgets, "n"]:
         rate = float(np.mean([r[f"at_{b}_pct"] for r in rows])) / 100
         row[f"at_{b}_pct"] = 100 * rate
         row[f"ci95_at_{b}_pt"] = 100 * Z95 * math.sqrt(rate * (1 - rate) / n)
+        row[f"sd_at_{b}_pt"] = float(np.mean([r[f"sd_at_{b}_pt"] for r in rows]))
     row["credited_pct"] = float(np.mean([r["credited_pct"] for r in rows]))
     return row
 
@@ -189,6 +194,70 @@ def set_rows(root, set_id, count="board", budgets=BUDGETS):
         table, package.duplicate_pairs(root, set_id), count, budgets
     )
     return [{"set": set_id, **row} for row in rows]
+
+
+# The grid of the board's sample-size curves, so SUN+MSUN joins them point for point
+CURVE_SETTINGS = {
+    "n_min": 100,
+    "n_points": 60,
+    "forced": [100, 250, 500, 1000, 2500, 5000, 10000],
+    "z": 1.96,
+}
+
+
+def set_curves(root, set_id, settings=CURVE_SETTINGS):
+    """SUN+MSUN of one set on the sample-size grid, per view and for the mean over the energy models."""
+    table = package.per_attempt(root, set_id, columns=COLUMNS)
+    pairs = package.duplicate_pairs(root, set_id)
+    n = len(table)
+    grid = sample_grid(n, settings)
+    items = {
+        view: keep_first_items(
+            pairs[pairs["geometry"] == view],
+            qualifying(table, view),
+            deduplicated(table, view),
+        )
+        for view in ["raw", *package.MODELS]
+    }
+    curves = {view: _curve(n, xs, grid, 1, settings["z"]) for view, xs in items.items()}
+    pooled = [x for m in package.MODELS for x in items[m]]
+    curves["relaxed_mean"] = _curve(n, pooled, grid, len(package.MODELS), settings["z"])
+    return grid, curves
+
+
+# sample_grid and _curve are Materialite's duplicate_groups.py, unchanged
+
+
+def sample_grid(n_attempts, settings):
+    """About ``n_points`` sample counts on a log scale from ``n_min`` to the set
+    size, with the forced counts up to the set size and the set size itself."""
+    grid = {n_attempts} | {n for n in settings["forced"] if n <= n_attempts}
+    if n_attempts > settings["n_min"]:
+        points = np.geomspace(settings["n_min"], n_attempts, settings["n_points"])
+        grid |= {int(round(p)) for p in points}
+    return sorted(grid)
+
+
+def _curve(n_attempts, items, grid, n_views, z):
+    """Rates over all attempts in a subset of n, averaged over ``n_views`` views."""
+    means, variances = subset_moments(n_attempts, items, [*grid, n_attempts - 1])
+    # The fresh-batch spread at the full set is that at N - 1.
+    last = math.sqrt(variances.pop()) / ((n_attempts - 1) * n_views)
+    means.pop()
+    curve = {key: [] for key in ("mean", "sd_subset", "sd_fresh", "lo", "hi")}
+    for n, mean, variance in zip(grid, means, variances):
+        rate = mean / (n * n_views)
+        sd = math.sqrt(variance) / (n * n_views)
+        m = n if n < n_attempts else n_attempts - 1
+        fresh = (sd if n < n_attempts else last) * math.sqrt(
+            (n_attempts - 1) / (n_attempts - m)
+        )
+        curve["mean"].append(rate)
+        curve["sd_subset"].append(sd)
+        curve["sd_fresh"].append(fresh)
+        curve["lo"].append(min(max(rate - z * fresh, 0.0), 1.0))
+        curve["hi"].append(min(max(rate + z * fresh, 0.0), 1.0))
+    return curve
 
 
 def main(argv=None):

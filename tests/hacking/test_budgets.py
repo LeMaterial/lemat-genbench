@@ -206,6 +206,37 @@ def test_views_and_mean_over_models():
     )
 
 
+def test_spread_at_a_budget_matches_enumeration():
+    t, p = synthetic()
+    rows = {r["view"]: r for r in budgets.sun_msun_at_budgets(t, p, "board", (4,))}
+    # Raw hits 0, 1, 3, 5, 6, all deduplicated, with 1 blocked by 0 and 6 by 5
+    counts = [
+        sum(x in s and not (x in (1, 6) and x - 1 in s) for x in (0, 1, 3, 5, 6))
+        for s in map(set, combinations(range(8), 4))
+    ]
+    assert rows["raw"]["at_4_pct"] == pytest.approx(100 * np.mean(counts) / 4)
+    assert rows["raw"]["sd_at_4_pt"] == pytest.approx(100 * np.std(counts) / 4)
+    assert rows["relaxed"]["sd_at_4_pt"] == pytest.approx(
+        np.mean([rows[m]["sd_at_4_pt"] for m in ("orb", "mace", "uma")])
+    )
+
+
+def test_curves_agree_with_the_budget_rows(tmp_path):
+    t, p = synthetic()
+    write_package(tmp_path / "pkg", "toy__mp20__fresh", t, p)
+    settings = {"n_min": 2, "n_points": 3, "forced": [4], "z": 1.96}
+    grid, curves = budgets.set_curves(tmp_path / "pkg", "toy__mp20__fresh", settings)
+    rows = {r["view"]: r for r in budgets.sun_msun_at_budgets(t, p, "board", (4,))}
+    assert grid == [2, 4, 8]
+    for view, curve in curves.items():
+        row = rows["relaxed" if view == "relaxed_mean" else view]
+        assert curve["mean"][1] == pytest.approx(row["at_4_pct"] / 100)
+        assert curve["mean"][2] == pytest.approx(row["at_n_pct"] / 100)
+    assert curves["raw"]["sd_subset"][1] == pytest.approx(
+        rows["raw"]["sd_at_4_pt"] / 100
+    )
+
+
 def test_lemat_count_counts_groups_in_the_raw_view_only():
     t, p = synthetic()
     rows = budgets.sun_msun_at_budgets(t, p, "lemat", (4,))
