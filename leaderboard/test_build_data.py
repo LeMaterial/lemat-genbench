@@ -45,6 +45,12 @@ def test_board_builds_without_operator_inputs(monkeypatch, tmp_path):
     assert run["compute"] is None
     assert run["structures"] == {"visibility": "anonymous"}
     assert run["modes"]["relaxed"]["counts"]["sun"] == pytest.approx(1)
+    # Each tab ranks by its own headline, and the slider score is gone
+    ranks = {v["id"]: v["rank"] for v in snapshot["views"]}
+    assert (ranks["overview"], ranks["chemistry"], ranks["composition"]) == ("sun_msun", "novel_chemistry", "composition")
+    assert "score" not in snapshot and "score" not in run["values"] and "se" not in run
+    # A Raw-only column is left out under Relaxed, even when the board computes it
+    assert {c["key"]: c["relaxed"] for c in snapshot["columns"]}["novelty_lost"] == "none"
 
 
 @pytest.mark.parametrize("seconds, speed", [(0, 1), (3600, 0.5), (None, None)])  # 3600 s per 1000 is 10 GPU-hours per 10k
@@ -57,6 +63,8 @@ def test_speed_grade_halves_at_the_anchor(monkeypatch, tmp_path, seconds, speed)
     }, {}, {}, {})
     values = run["modes"]["raw"]["values"]
     assert values["grade_speed"] == speed
+    # A time the submitter reported, not re-measured, is flagged so the Compute chart keeps it off the front
+    assert (run["compute"] or {}).get("measured") is (False if seconds is not None else None)
 
 
 @pytest.mark.parametrize("curated_checkpoint", [None, "https://example.com/fixture/older-weights"])
@@ -400,6 +408,7 @@ def test_compute_json_overrides_timing_with_unified_gpu(tmp_path, monkeypatch):
         "gpu": "NVIDIA L4",
         "gpu_hours": 1.0,
         "precision": "mixed",
+        "measured": True,
         "batch_size": 480,
         "peak_vram_gb": 1.14,
     }

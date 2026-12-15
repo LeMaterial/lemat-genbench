@@ -68,13 +68,12 @@ PROTOCOLS = {"v1": 2500, "v2": 10000}
 TRAINING_GROUPS = ["MP-20", "Alex-MP-20"]  # anything else is "Other"
 
 GROUPS = [
-    ("score", "Score", "The provisional total, the yield it rests on and the quality grade."),
     ("discovery", "Discovery", "Stable or metastable, unique and novel: the yield counts these."),
     ("validity", "Validity", "Structures that pass the physical checks."),
     ("novelty", "Uniqueness and novelty", "Duplicates within the set and structures already in LeMat-Bulk."),
     ("stability", "Stability", "Energy above the LeMat-Bulk hull, mean of the ORB, MACE and UMA energy models."),
     ("energy", "Energy", "How far the structures sit from the hull and from a local minimum."),
-    ("distribution", "Distribution", "How close the set is to the reference data."),
+    ("distribution", "Distances to LeMat-Bulk", "How close the set is to the reference data."),
     ("diversity", "Diversity", "How much of chemical and structural space the set covers."),
     ("hhi", "Supply risk", "Concentration of the production and reserves of the elements used."),
     ("compute", "Compute", "How long sampling took and how much GPU memory it needed."),
@@ -178,28 +177,12 @@ RECORD = [
 # structures_visibility and stay anonymous without one.
 V2_PUBLIC_UNTIL = "2026-11-22"
 
-# Provisional score v0.1: T = Y (1 - λ + λ Q). Anchors are fixed, so a row's score
-# does not depend on the other rows.
-LAMBDA = 0.5
-SCORE_FAMILIES = [
-    ("energy", "Energy", 0.30, [("ehull", 2 / 3, "half_point", 0.1), ("rmsd", 1 / 3, "half_point", 0.2)]),
-    ("distribution", "Distribution", 0.25, [("js", 0.4, "half_point", 0.2), ("mmd", 0.3, "half_point", 0.005), ("fid", 0.3, "half_point", 1.5)]),
-    ("diversity", "Diversity", 0.35, [("element", 0.25, "ratio", 0.67), ("space_group", 0.25, "ratio", 0.75), ("site", 0.25, "ratio", 16), ("size", 0.25, "ratio", 0.19)]),
-    ("hhi", "Supply risk", 0.10, [("hhi_production", 0.5, "linear", 10), ("hhi_reserve", 0.5, "linear", 10)]),
-]
 # Speed grade for the radar's Fast axis, 1 for an instant model and one half at SPEED_ANCHOR GPU-hours per 10,000
 # structures (3.6 s each). Benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size.
 SPEED_ANCHOR = 10
 DERIVED = {
-    "score": ("Score", "pts", 1, "score", 2, "Provisional total out of 100: the yield, half of it kept whatever the quality and half scaled by Q."),
-    "yield": ("Yield", "pts", 1, "score", 2, "SUN% + ½ mSUN%: 10 points per SUN structure and 5 per mSUN structure, averaged over all structures, times ten."),
-    "quality": ("Quality Q", "0–1", 1, "score", 3, "Weighted mean of the family grades: energy 0.30, distribution 0.25, diversity 0.35, supply risk 0.10."),
-    **{f"grade_{fid}": (f"{label} grade", "0–1", 1, fid, 2, f"Weighted mean of the {label.lower()} metric grades on fixed anchors.") for fid, label, _, _ in SCORE_FAMILIES},
-    "points_base": ("Yield base", "pts", 1, "score", 2, "Half of the yield, kept whatever the quality."),
-    **{f"points_{fid}": (f"{label} points", "pts", 1, "score", 2, f"Points earned by the {label.lower()} grade: Y λ w G.") for fid, label, _, _ in SCORE_FAMILIES},
-    "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
     "grade_speed": ("Speed grade", "0–1", 1, "compute", 2, f"1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}): 1 at no time, ½ at {SPEED_ANCHOR} GPU-hours."),
-    "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
+    "n": ("Structures", "", 0, "discovery", 0, "Structures in the submission; every rate is a share of these."),
     "comp_arity": ("Lost to element count", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to numbers of distinct elements per structure (1 to 4, and 5 or more) that the run fills above its training set. A bin is over-filled when the run's share of it, counted over the run's valid structures, is above the training share plus 2 binomial sigmas. The sigmas include the sampling error of the training set as well as the run's. A SUN or mSUN structure in a bin filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
     "comp_elements": ("Then to elements", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost, after element count, to elements the run uses more often than its training set, with the same band. Shares count each element once per structure it appears in. A structure's loss is the mean over its elements."),
     "composition": ("Composition", "%", 1, "distribution", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
@@ -211,45 +194,42 @@ DERIVED = {
     "drop_2500": ("Drop from 2,500", "%", 1, "discovery", 1, "How much SUN + mSUN falls from a random 2,500 of the run's attempts to all of them, as a share of the 2,500 value. The 2,500 value is the mean over every such sample, so the drop comes only from the run repeating its own discoveries. More attempts would likely drop it further. The hover gives how many discoveries repeat an earlier one. Faded when the drop is under 1%. Relaxed values average the three energy models."),
     "novelty_lost": ("Lost to relaxation", "%", 1, "discovery", 1, "Raw only. Share of the raw SUN + mSUN that stops being novel once relaxed, because the energy model moves it onto a LeMat-Bulk structure. A structure counts for the share of the three energy models that do this. The small grey number is the SUN + mSUN left, per 100 attempts."),
     "rediscoveries": ("Rediscoveries", "%", 0, "discovery", 2, "Valid, stable or metastable, unique structures that match LeMat-Bulk but nothing in the run's training set (train and validation splits), per 100 attempts. Shown next to SUN + mSUN, not added to it. Only comparable between runs trained on the same data."),
-    "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board, not part of the score."),
-    "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board, not part of the score."),
+    "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board."),
+    "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board."),
 }
 
 # The ranking metric is prepended to every view by the board.
 VIEWS = [
-    # Overview: the ranking, then one headline per family; the tabs hold the rest.
-    ("overview", "Overview", "",
-     ["score", "sun_msun", "drop_2500", "novelty_lost", "rediscoveries", "sun", "msun", "quality", "valid", "unique", "novel", "ehull", "js", "space_group", "gb_hours"]),
-    ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
-     ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
-    ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
-     ["ehull", "ehull_ensemble_std", "rmsd", "grade_energy"]),
-    ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
-     ["js", "mmd", "fid", "grade_distribution"]),
+    # The main tab ranks by SUN + mSUN, then shows what each preset tab leaves of it and the sampling cost.
+    ("overview", "SUN + mSUN", "",
+     ["sun_msun", "rediscoveries", "drop_2500", "novelty_lost", "composition", "symmetry", "novel_chemistry", "gpu_hours"]),
     ("composition", "Composition", "Read left to right. First the SUN + mSUN lost to element counts the run uses more than its own training data (MP-20 or Alex-MP-20), then to elements. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
      ["comp_arity", "comp_elements", "composition"]),
     ("symmetry", "Symmetry", "Read left to right. The SUN + mSUN lost to space groups the run fills more than its own training data (MP-20 or Alex-MP-20). Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
      ["sym_space_group", "symmetry"]),
     ("chemistry", "Novel chemistry", "Read left to right. Easy swaps of known structures come out first, then each remaining prototype counts once. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Each structure that stays is a new prototype or new chemistry in a known one.",
      ["chem_swaps", "chem_repeats", "novel_chemistry"]),
+    ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
+     ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
+    ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
+     ["ehull", "ehull_ensemble_std", "rmsd"]),
+    ("distribution", "Distances to LeMat-Bulk", "Distances between the set and the reference data. Lower is closer.",
+     ["js", "mmd", "fid"]),
     ("diversity", "Diversity", "Coverage of elements and space groups and the spread of cell sizes.",
-     ["element", "space_group", "site", "size", "formula_types", "prototypes", "grade_diversity"]),
+     ["element", "space_group", "site", "size", "formula_types", "prototypes"]),
     ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
-     ["hhi_production", "hhi_reserve", "grade_hhi"]),
-    ("points", "Points", "Where each row's score comes from: the yield base plus the points each quality family earns.",
-     ["score", "yield", "quality", "points_base", "points_energy", "points_distribution", "points_diversity", "points_hhi", "points_lost"]),
-    ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size. The chart puts SUN + mSUN against GPU-hours per 10k for the runs shown. Filled runs are on the front, where no other run has both more SUN + mSUN and fewer GPU-hours.",
-     ["gpu_hours", "batch", "peak_vram", "gb_hours", "grade_speed"]),
+     ["hhi_production", "hhi_reserve"]),
+    ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size. The chart puts SUN + mSUN against GPU-hours per 10k for the runs shown. Filled runs are on the front, where no other run has both more SUN + mSUN and fewer GPU-hours. A ring marks runs beaten only within the 95% interval on SUN + mSUN. Dashed runs report their own GPU time and stay off the front, as do greyed runs with fewer attempts.",
+     ["gpu_hours", "batch", "peak_vram", "gb_hours"]),
 ]
+
+RANK = {"composition": "composition", "symmetry": "symmetry", "chemistry": "novel_chemistry"}
+RANKING = ("overview", *RANK)  # tabs in the ranking group, the rest are metrics
 
 # Column groups drawn as a header row: (label, tooltip, columns).
 VIEW_GROUPS = {
     "overview": [
-        ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
-        ("Energy", "Mean energy above the hull; more in the Energy tab.", ["ehull"]),
-        ("Distribution", "Distance to the reference on space groups, crystal systems and compositions; more in the Distribution tab.", ["js"]),
-        ("Diversity", "Space groups the set covers, out of 230 at a 0.1 Å tolerance; more in the Diversity tab.", ["space_group"]),
-        ("Compute", "Sampling time and memory combined, an estimate; more in the Compute tab.", ["gb_hours"]),
+        ("Left after each tab", "SUN + mSUN left after each preset tab's steps, per 100 attempts. The arrow is the rank change against SUN + mSUN, counting only runs clearly above or below it.", ["composition", "symmetry", "novel_chemistry"]),
     ],
     "discovery": [
         ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
@@ -270,26 +250,6 @@ def grade(transform, anchor, x):
     if transform == "linear":  # lower is better: 1 at 0, 0 at the anchor
         return max(0.0, 1 - x / anchor)
     raise ValueError(transform)
-
-
-def score(values, n, sun, msun):
-    """Score, its standard error, and the parts it adds up from."""
-    p_sun, p_msun = sun / n, msun / n
-    y = 100 * (p_sun + 0.5 * p_msun)
-    # Each structure earns 100, 50 or 0 (in percent units); Y is their mean.
-    se_y = math.sqrt(max(10_000 * p_sun + 2_500 * p_msun - y * y, 0) / n)
-    grades, metric_grades = {}, {}
-    for fid, _, _, metrics in SCORE_FAMILIES:
-        for key, weight, transform, anchor in metrics:
-            metric_grades[key] = grade(transform, anchor, values.get(key))
-        grades[fid] = sum(weight * metric_grades[key] for key, weight, _, _ in metrics)
-    q = sum(w * grades[fid] for fid, _, w, _ in SCORE_FAMILIES)
-    factor = 1 - LAMBDA + LAMBDA * q
-    out = {"score": y * factor, "yield": y, "quality": q, "points_base": y * (1 - LAMBDA), "points_lost": y * LAMBDA * (1 - q)}
-    for fid, _, w, _ in SCORE_FAMILIES:
-        out[f"grade_{fid}"] = grades[fid]
-        out[f"points_{fid}"] = y * LAMBDA * w * grades[fid]
-    return out, factor * se_y, metric_grades
 
 
 def number(x):
@@ -333,17 +293,12 @@ def tier(run):
 
 
 def measured(n, counts, values):
-    """Rates from counts, then the score and its parts."""
-    sun, msun = counts.get("sun") or 0, counts.get("msun") or 0
-    counts["sun_msun"] = sun + msun
+    """Rates from counts."""
+    counts["sun_msun"] = (counts.get("sun") or 0) + (counts.get("msun") or 0)
     values = {"n": n, **{k: None if c is None else 100 * c / n for k, c in counts.items()}, **values}
-    derived, se, metric_grades = score(values, n, sun, msun)
-    values.update(derived)
     return {
         "values": {k: (round(v, 6) if v is not None else None) for k, v in values.items()},
         "counts": counts,
-        "metric_grades": {k: round(v, 4) for k, v in metric_grades.items()},
-        "se": round(se, 4),
     }
 
 
@@ -1123,7 +1078,7 @@ def build_v2_run(sub, models, v1_papers, fields):
     seconds = measured_seconds if measured_seconds is not None else number(sub.get("gpu_seconds_per_1000"))
     gpu_name = measured_compute.get("gpu") if measured_seconds is not None and measured_compute.get("gpu") else sub.get("timing_gpu")
     precision = measured_compute.get("precision") if measured_seconds is not None and measured_compute.get("precision") else sub.get("timing_precision")
-    timing = {} if seconds is None else {"gpu": gpu_name, "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": precision}
+    timing = {} if seconds is None else {"gpu": gpu_name, "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": precision, "measured": measured_seconds is not None}
     measured_extra = {k: v for k, v in measured_compute.items() if k not in ("gpu", "gpu_seconds_per_1000", "precision")}
     disclosed_compute = {
         key: value
@@ -1241,19 +1196,6 @@ PLAIN = {
     "hhi_production": "How much the production of the elements used is concentrated in a few countries.",
     "hhi_reserve": "How much the known reserves of the elements used are concentrated in a few countries.",
     "hhi_combined": "Production and reserve concentration together. Shown for context.",
-    "score": "Provisional overall score: the discovery yield, adjusted by the quality of the rest of the set.",
-    "yield": "Discovery points: full for each new stable structure, half for each new metastable one.",
-    "quality": "One grade from 0 to 1 for everything beyond discovery: energy, distribution, diversity and supply risk.",
-    "grade_energy": "How well the set does on the energy metrics, from 0 to 1.",
-    "grade_distribution": "How closely the set matches known materials, from 0 to 1.",
-    "grade_diversity": "How varied the set is, from 0 to 1.",
-    "grade_hhi": "How low the supply risk of the elements used is, from 0 to 1.",
-    "points_base": "The half of the yield every run keeps, whatever its quality.",
-    "points_energy": "Score points earned by the energy grade.",
-    "points_distribution": "Score points earned by the distribution grade.",
-    "points_diversity": "Score points earned by the diversity grade.",
-    "points_hhi": "Score points earned by the supply risk grade.",
-    "points_lost": "Yield points lost to imperfect quality.",
     "grade_speed": "How fast the model samples, from 0 to 1.",
     "comp_arity": "The part of the discoveries lost because the model crowds into element counts more than its training data does.",
     "comp_elements": "The part lost because the model uses elements more often than its training data does.",
@@ -1281,13 +1223,13 @@ def columns(fields):
     for key, (_, label, unit, direction, group, digits, definition) in VALUES.items():
         cols.append(dict(key=key, label=label, unit=unit, dir=direction, group=group, digits=digits, kind="value", def_=definition))
     for key, (label, unit, direction, group, digits, definition) in DERIVED.items():
-        kind = "grade" if key.startswith("grade_") or key == "quality" else "points" if unit == "pts" else "value"
+        kind = "grade" if key.startswith("grade_") else "value"
         cols.append(dict(key=key, label=label, unit=unit, dir=direction, group=group, digits=digits, kind=kind, def_=definition))
     for c in cols:
         # Whether the column changes with the v2 Raw | Relaxed switch, and whether its relaxed value is provisional.
-        c["relaxed"] = ("mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_hhi", "grade_speed"))
-                        else "none" if c["key"] in ("unique_in_stable", "unique_in_metastable", "novelty_lost") else "raw")
-        c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional")) or c["key"] in ("score", "yield") or c["key"].startswith("points_")
+        c["relaxed"] = ("none" if c["key"] in ("unique_in_stable", "unique_in_metastable", "novelty_lost")
+                        else "mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_speed")) else "raw")
+        c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional"))
         c["experimental"] = c["key"] in DERIVED and c["key"] != "n"
         c["plain"] = PLAIN[c["key"]]
     return [{("def" if k == "def_" else k): v for k, v in c.items()} for c in cols]
@@ -1327,17 +1269,7 @@ def board(rows, v2, snapshot, models=None):
         "training_sets": {k: v for k, v in read_optional_json(TRAINING_SETS).items() if k != "_comment"},
         "groups": [dict(id=g, label=label, description=d) for g, label, d in GROUPS],
         "columns": cols,
-        "views": [dict(id=v, label=label, description=d, columns=c, experimental=v in ("points", "composition", "symmetry", "chemistry"), groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
-        "score": {
-            "version": "0.1",
-            "status": "provisional",
-            "lambda": LAMBDA,
-            "points": {"sun": 10, "msun": 5},
-            "families": [
-                dict(id=fid, label=label, weight=w, metrics=[dict(key=k, weight=round(mw, 4), transform=t, anchor=a) for k, mw, t, a in metrics])
-                for fid, label, w, metrics in SCORE_FAMILIES
-            ],
-        },
+        "views": [dict(id=v, label=label, description=d, columns=c, rank=RANK.get(v, "sun_msun"), ranking=v in RANKING, groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
         "runs": sorted(runs, key=lambda r: -r["values"]["sun_msun"]),
     }
 
