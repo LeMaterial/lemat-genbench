@@ -12,6 +12,7 @@ from lemat_genbench.hacking.prototypes import (
     prototype_pairs,
     prototype_stats,
     set_prototypes,
+    set_types,
     types_among,
 )
 
@@ -184,6 +185,14 @@ def test_lemat_count_drops_hits_without_endpoint(tmp_path):
     assert [r["n_hits"] for r in rows[:3]] == [4, 4, 3]
     assert [r["n_hits_without_endpoint"] for r in rows[:3]] == [0, 0, 1]
     assert rows[2]["n_types"] == 1
+
+
+def test_set_types_leave_swaps_out(tmp_path):
+    write_package(tmp_path)
+    # ORB hits 0, 1, 2 (rock salt family) and 3 (CsCl)
+    assert set_types(tmp_path, "toy", "orb") == {0: 0, 1: 0, 2: 0, 3: 3}
+    # With 0 a swap, the family is named by its next member
+    assert set_types(tmp_path, "toy", "orb", swaps={0}) == {1: 1, 2: 1, 3: 3}
 
 
 def test_unknown_count_is_refused(tmp_path):

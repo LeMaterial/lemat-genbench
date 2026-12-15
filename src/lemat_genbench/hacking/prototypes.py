@@ -265,6 +265,32 @@ def set_prototypes(root, set_id, count="board", jobs=1):
     return [*rows, mean]
 
 
+def set_types(root, set_id, view, swaps=(), jobs=1):
+    """Type of each SUN/MSUN attempt of one view, named by its smallest attempt index.
+
+    ``view`` is "raw" (submitted structures, board flags) or an energy model (its
+    relaxed endpoints). Attempts in ``swaps``, the substitution matches of the same
+    view, leave first, so a type never links two structures through a swap. Counted
+    once, each member of a type of n keeps 1/n of its credit, so each non-swap
+    prototype counts once.
+    """
+    flags = (
+        ("raw_sun", "raw_msun")
+        if view == "raw"
+        else (f"relaxed_sun_{view}", f"relaxed_msun_{view}")
+    )
+    table = package.per_attempt(root, set_id, columns=["attempt_index", *flags])
+    hits = package.flag(table, flags[0]) | package.flag(table, flags[1])
+    if view == "raw":
+        structures = package.raw_structures(root, set_id)
+    else:
+        structures = package.relaxed_structures(root, set_id, view)
+    attempts = [int(a) for a in np.flatnonzero(hits) if int(a) not in swaps]
+    edges = prototype_pairs([structures[a] for a in attempts], jobs=jobs)["edges"]
+    labels = type_labels(len(attempts), edges)
+    return {a: attempts[t] for a, t in zip(attempts, labels)}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m lemat_genbench.hacking.prototypes",
