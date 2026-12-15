@@ -145,19 +145,59 @@ def test_drift_takes_credit_from_discoveries_in_overfilled_bins():
         )
         return drift(df, train)
 
+    keys = ("drift_space_group", "drift_arity", "drift_elements")
     assert run(225, "NaCl") == {
-        mode: dict.fromkeys(("drift_space_group", "drift_arity", "drift_elements"), 0.0)
+        mode: {**dict.fromkeys(keys, 0.0), **{f"{k}_left": 100.0 for k in keys}}
         for mode in ("raw", "relaxed")
     }
     moved = run(1, "NaFeO2")
     # An empty training bin has a band of 2 sqrt(1/50 * 1/50) = 0.04 at 50 structures, so a discovery there keeps 4%
     assert moved["relaxed"] == {
         "drift_space_group": -96.0,
+        "drift_space_group_left": 4.0,
         "drift_arity": -96.0,
+        "drift_arity_left": 4.0,
         "drift_elements": -58.7,
+        "drift_elements_left": 41.33,
     }
     assert moved["raw"]["drift_space_group"] == 0.0
     assert run(1, "NaFeO2", found=False)["relaxed"]["drift_space_group"] is None
+
+
+def test_novel_chemistry_takes_out_swaps_then_repeats_then_relaxation():
+    df = pd.DataFrame(
+        {
+            "raw_sun": [True, True, False, False, False, False],
+            "raw_msun": [False, False, True, True, True, False],
+        }
+    )
+    # Attempt 0 is a swap, 1 and 2 share a prototype, and 3 loses its novelty on two of three relaxations
+    terms = {
+        "lost": [0, 0, 0, 2 / 3, 0, 0],
+        "views": {
+            "raw": {
+                "swaps": [0],
+                "types": {"1": 1, "2": 1, "3": 3, "4": 4},
+                "rediscoveries": [5],
+            }
+        },
+    }
+
+    out = build_data.novel_chemistry(df, terms)
+
+    assert out == {
+        "raw": {
+            "chem_swaps": -20.0,
+            "chem_swaps_left": 66.67,
+            "chem_repeats": -20.0,
+            "chem_repeats_left": 50.0,
+            "chem_relaxation": -13.3,
+            "chem_relaxation_left": 38.89,
+            "novel_chemistry": 38.89,
+            "novel_chemistry_drop": -53.3,
+            "rediscoveries": 16.67,
+        }
+    }
 
 
 def test_valid_cell_has_a_prototype():

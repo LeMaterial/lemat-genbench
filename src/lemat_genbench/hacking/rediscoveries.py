@@ -10,8 +10,8 @@ and validation splits, CSVs with a ``cif`` column) with the same reduced formula
 matches it with pymatgen's StructureMatcher defaults, so the model found it without
 seeing it. Each view is checked on its own structures, "raw" on the submitted ones and
 each energy model on its relaxed endpoints. Rediscoveries are never SUN or mSUN, so
-the board shows them beside SUN + mSUN, never adds them, and compares them only
-between runs with the same training set.
+they are shown next to SUN + mSUN, not added to it, and only comparable between runs
+trained on the same data.
 """
 
 import argparse

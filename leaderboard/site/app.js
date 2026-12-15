@@ -623,9 +623,11 @@ function dataCell(r, key, ctx) {
     .filter(Boolean)
     .join("\n");
   if (ranking) return `<td class="whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${rankValue(r, key, above)}</td>`;
-  // A drift penalty also shows the SUN + mSUN left after it, small and grey like the ranking value's interval.
-  const left = key.startsWith("drift_") && v != null ? `<span class="ml-1 inline-block w-11 text-left text-[12px] text-muted max-sm:hidden">${nf(r.values.sun_msun * (1 + v / 100))}</span>` : "";
-  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${fmt(key, v)}${left}</td>`;
+  // A penalty shows the SUN + mSUN left after it and a tab score its total drop, small and grey like the ranking value's interval.
+  const left = r.values[`${key}_left`], drop = r.values[`${key}_drop`];
+  const grey = v == null ? "" : left != null ? nf(left) : drop != null ? `${minus(nf(drop, 0))}%` : "";
+  const note = grey ? `<span class="ml-1 inline-block w-11 text-left text-[12px] text-muted max-sm:hidden">${grey}</span>` : "";
+  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${fmt(key, v)}${left != null && v != null ? "%" : ""}${note}</td>`;
 }
 
 function gradeTip(r, f) {
