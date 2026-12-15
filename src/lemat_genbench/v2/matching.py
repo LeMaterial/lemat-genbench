@@ -17,8 +17,10 @@ never match anything.
 import multiprocessing
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 
 import numpy as np
+from pymatgen.core import Element
 
 from lemat_genbench.fingerprinting.encode_compositions import (
     lematbulk_item_to_structure,
@@ -31,6 +33,7 @@ from lemat_genbench.fingerprinting.reference_index import (
 from lemat_genbench.metrics.sun_variants import (
     DISORDERED,
     ORDERED,
+    SWAP,
     disorder,
     relabel,
     same_material,
@@ -150,7 +153,7 @@ def _init_ref_worker(dataset):
 
 
 def _match_ref_group(task, dataset):
-    idxs, queries, cand_rows = task
+    idxs, queries, cand_rows, swap = task
     q_red = [_reduce(q) for q in queries]
     q_formula = [q.composition.reduced_formula for q in queries]
     ref_cache = []
@@ -167,7 +170,11 @@ def _match_ref_group(task, dataset):
                     (_reduce(ref), ref.composition.reduced_formula, item["immutable_id"])
                 )
             rr, fr, imm_id = ref_cache[pos]
-            if _match_material(rq, fq, q, mixed_box, rr, fr):
+            if (
+                SWAP.fit(rq, rr, skip_structure_reduction=True)
+                if swap
+                else _match_material(rq, fq, q, mixed_box, rr, fr)
+            ):
                 hit = imm_id
                 break
         results.append((idx, hit))
@@ -178,7 +185,7 @@ def _match_ref_worker(task):
     return _match_ref_group(task, _WORKER_DATASET)
 
 
-def _match_references(structures, index: ReferenceIndex, jobs=1):
+def _match_references(structures, index: ReferenceIndex, jobs=1, swap=False):
     out = [None] * len(structures)
     valid = [(i, s) for i, s in enumerate(structures) if s is not None]
     if not valid or index.row_count == 0:
@@ -199,7 +206,7 @@ def _match_references(structures, index: ReferenceIndex, jobs=1):
     for idxs in [*by_key.values(), *([i] for i in unkeyed)]:
         rows = index.candidates(queries[idxs[0]])
         if len(rows):
-            raw_tasks.append((idxs, [queries[i] for i in idxs], rows))
+            raw_tasks.append((idxs, [queries[i] for i in idxs], rows, swap))
 
     if not raw_tasks:
         return out
@@ -208,14 +215,14 @@ def _match_references(structures, index: ReferenceIndex, jobs=1):
     tasks = raw_tasks
     if jobs > 1 and len(raw_tasks) < jobs:
         tasks = []
-        for idxs, qs, rows in raw_tasks:
+        for idxs, qs, rows, _ in raw_tasks:
             if len(idxs) <= 1:
-                tasks.append((idxs, qs, rows))
+                tasks.append((idxs, qs, rows, swap))
             else:
                 step = max(1, (len(idxs) + jobs - 1) // jobs)
                 for start in range(0, len(idxs), step):
                     tasks.append(
-                        (idxs[start : start + step], qs[start : start + step], rows)
+                        (idxs[start : start + step], qs[start : start + step], rows, swap)
                     )
 
     if jobs <= 1 or len(tasks) == 1:
@@ -244,28 +251,64 @@ def known_matches(structures, index: ReferenceIndex, jobs=1):
     return _match_references(structures, index, jobs=jobs)
 
 
-def easy_swap_matches(structures, index: ReferenceIndex, jobs=1):
+def easy_swap_matches(structures, index: ReferenceIndex, jobs=1, batch=20_000):
     """For each structure, ``immutable_id`` of an entry in ``index`` matching it via ``easy_swap``, else None.
 
-    Each ``swap_relabellings`` of a structure whose reduced formula some entry has is matched like ``known_matches``;
-    the others are never built. ``None`` entries, and structures without a safe composition key (``match_key``),
-    return ``None``.
+    Only the ``swap_relabellings`` whose composition some entry has are built (pruned as soon as no entry has all
+    their elements, by the ``elements`` metadata as in ``ReferenceIndex.candidates``), and they are matched with
+    ``SWAP`` in batches of ``batch``, skipping structures already matched. ``None`` entries return None. Structures
+    without a composition key (``match_key``, e.g. mixed valence) are relabelled from their elements and matched
+    against every candidate.
     """
-    hashes, anything = index.composition_hashes, len(index._oversized_rows) > 0
-    owners, swapped = [], []
-    for i, s in enumerate(structures):
-        key = None if s is None else match_key(s)
-        for h in swap_relabellings(dict(key)) if key else ():
+    hashes = index.composition_hashes
+    masks = index.metadata_masks[: index.row_count]
+    sets = np.unique(masks, axis=0)
+    # Entries too large to hash match any relabelling with their element set.
+    oversized = {
+        frozenset(Element.from_Z(64 * h + b + 1).symbol for h in range(2) for b in range(64) if int(m[h]) >> b & 1)
+        for m in masks[index._oversized_rows]
+    }
+
+    @lru_cache(maxsize=10_000)
+    def cover(images):
+        if not images:
+            return np.arange(len(sets), dtype=np.int32)
+        z = max(Element(e).Z for e in images)
+        rows = cover(images - {Element.from_Z(z).symbol})
+        return rows[(sets[rows, (z - 1) // 64] & np.uint64(1 << ((z - 1) % 64))) != 0]
+
+    def keep(images):
+        return len(cover(images)) > 0
+
+    def known_compositions(s):
+        key = match_key(s)
+        for h in swap_relabellings(dict(key) if key else [e.symbol for e in s.composition], keep):
+            if key is None or frozenset(h.values()) in oversized:
+                yield h
+                continue
             counts = Counter()
             for el, n in key:
                 counts[h[el]] += n
             divisor = int(np.gcd.reduce(list(counts.values())))
             hashed = _key_hash(sorted((el, n // divisor) for el, n in counts.items()))
             pos = np.searchsorted(hashes, hashed)
-            if anything or (pos < len(hashes) and hashes[pos] == hashed):
-                owners.append(i)
-                swapped.append(relabel(s, h))
-    out = [None] * len(structures)
-    for i, hit in zip(owners, known_matches(swapped, index, jobs=jobs)):
-        out[i] = out[i] or hit
+            if pos < len(hashes) and hashes[pos] == hashed:
+                yield h
+
+    out, pending = [None] * len(structures), []
+
+    def flush():
+        hits = _match_references([s for _, s in pending], index, jobs=jobs, swap=True)
+        for (i, _), hit in zip(pending, hits):
+            out[i] = out[i] or hit
+        pending.clear()
+
+    for i, s in enumerate(structures):
+        for h in () if s is None else known_compositions(s):
+            if out[i] is not None:
+                break
+            pending.append((i, relabel(s, h)))
+            if len(pending) >= batch:
+                flush()
+    flush()
     return out

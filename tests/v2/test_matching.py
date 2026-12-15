@@ -272,7 +272,7 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
         kbr_lif,
         kbr_lif,
         set(),
-        {"ref-feco-b2"},  # Fe and Co exchanged
+        set(),  # Fe and Co exchanged gives the same layered cell, which only a disordered fit matches to B2
         kbr_lif | {"ref-nacl-1", "ref-nacl-2"},
         kbr_lif | {"ref-nacl-1", "ref-nacl-2"},
         {"ref-nacl-cscl"},
