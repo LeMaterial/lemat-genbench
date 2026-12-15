@@ -258,7 +258,7 @@ def same_material(a, b):
 # pymatgen releases. The first list holds the pairs with lambda >= 2.5 at a shared oxidation state in pymatgen's
 # SubstitutionProbability (ICSD statistics, Hautier et al., Inorg. Chem. 50, 656 (2011)). That table leaves Zr, Hf,
 # Rh, Pd, Os, Au, Bi, Te, Pm and Eu without any partner at this threshold, so the second list gives them their
-# same-group or rare-earth partners.
+# same-group or rare-earth partners, except Sc for Pm and Eu (Sc3+ is about 25% smaller).
 SWAP_PAIRS = (
     """
 Li-Na Li-K Li-Rb Li-Ag Li-Cs Li-Tl O-S O-Se F-Cl F-Br F-I Na-K Na-Rb Na-Ag Na-Cs Na-Tl Mg-Ca Mg-Mn Mg-Fe Mg-Co
@@ -271,8 +271,8 @@ Sm-Gd Sm-Ho Sm-Er Gd-Tb Gd-Dy Gd-Ho Gd-Er Gd-Yb Tb-Er Dy-Ho Dy-Er Dy-Yb Ho-Er Ho
 """,
     """
 S-Te Se-Te Ti-Zr Ti-Hf Zr-Hf Ru-Os Rh-Ir Pd-Pt Cu-Au Ag-Au As-Bi Sb-Bi
-Sc-Pm Y-Pm La-Pm Ce-Pm Pr-Pm Nd-Pm Pm-Sm Pm-Eu Pm-Gd Pm-Tb Pm-Dy Pm-Ho Pm-Er Pm-Tm Pm-Yb Pm-Lu
-Sc-Eu Y-Eu La-Eu Ce-Eu Pr-Eu Nd-Eu Sm-Eu Eu-Gd Eu-Tb Eu-Dy Eu-Ho Eu-Er Eu-Tm Eu-Yb Eu-Lu
+Y-Pm La-Pm Ce-Pm Pr-Pm Nd-Pm Pm-Sm Pm-Eu Pm-Gd Pm-Tb Pm-Dy Pm-Ho Pm-Er Pm-Tm Pm-Yb Pm-Lu
+Y-Eu La-Eu Ce-Eu Pr-Eu Nd-Eu Sm-Eu Eu-Gd Eu-Tb Eu-Dy Eu-Ho Eu-Er Eu-Tm Eu-Yb Eu-Lu
 """,
 )
 SWAP_PARTNERS = defaultdict(set)
@@ -321,6 +321,7 @@ def relabel(structure, mapping):
 def easy_swap(a, b):
     """Whether ``a``, with at least one element exchanged as in ``swap_relabellings``, matches ``b`` site for site
     (``SWAP``: ordered, possibly as a supercell of ``b``)."""
+    b = b.copy().remove_oxidation_states()
     return any(
         SWAP.fit(relabel(a, h), b)
         for h in swap_relabellings(e.symbol for e in a.composition)

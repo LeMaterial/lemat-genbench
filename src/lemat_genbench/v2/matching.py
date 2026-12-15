@@ -166,6 +166,8 @@ def _match_ref_group(task, dataset):
             if pos == len(ref_cache):
                 item = dataset[int(row)]
                 ref = lematbulk_item_to_structure(item)
+                if swap:
+                    ref.remove_oxidation_states()
                 ref_cache.append(
                     (_reduce(ref), ref.composition.reduced_formula, item["immutable_id"])
                 )
@@ -255,13 +257,15 @@ def easy_swap_matches(structures, index: ReferenceIndex, jobs=1, batch=20_000):
     """For each structure, ``immutable_id`` of an entry in ``index`` matching it via ``easy_swap``, else None.
 
     Only the ``swap_relabellings`` whose composition some entry has are built (pruned as soon as no entry has all
-    their elements, by the ``elements`` metadata as in ``ReferenceIndex.candidates``), and they are matched with
+    their elements, by the ``elements`` metadata or the site species), and they are matched with
     ``SWAP`` in batches of ``batch``, skipping structures already matched. ``None`` entries return None. Structures
     without a composition key (``match_key``, e.g. mixed valence) are relabelled from their elements and matched
     against every candidate.
     """
     hashes = index.composition_hashes
-    masks = index.metadata_masks[: index.row_count]
+    # An entry covers a relabelling if its elements or its site species include all the images.
+    masks = index.metadata_masks[: index.row_count].copy()
+    masks[index.disagreement_rows] |= index.disagreement_species_masks
     sets = np.unique(masks, axis=0)
     # Entries too large to hash match any relabelling with their element set.
     oversized = {
@@ -300,7 +304,8 @@ def easy_swap_matches(structures, index: ReferenceIndex, jobs=1, batch=20_000):
     def flush():
         hits = _match_references([s for _, s in pending], index, jobs=jobs, swap=True)
         for (i, _), hit in zip(pending, hits):
-            out[i] = out[i] or hit
+            if out[i] is None:
+                out[i] = hit
         pending.clear()
 
     for i, s in enumerate(structures):

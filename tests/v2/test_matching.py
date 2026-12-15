@@ -329,3 +329,12 @@ def test_easy_swap_skips_non_candidate_structure_construction(monkeypatch):
     got = easy_swap_matches([rocksalt("Rb", "I", 7.3)], index, jobs=1)
     assert got == ["ref-nacl"]
     assert constructed == ["ref-nacl"]
+
+
+def test_easy_swap_uses_site_species_when_elements_metadata_disagrees():
+    ds = make_reference_dataset([("ref-nacl", rocksalt("Na", "Cl", 5.64))])
+    ds = ds.map(lambda row: {"elements": ["Na"]})
+    index = ReferenceIndex(ds)
+    assert index.disagreement_count == 1
+    for batch in (1, 20_000):
+        assert easy_swap_matches([rocksalt("K", "Cl", 6.29)], index, batch=batch) == ["ref-nacl"]

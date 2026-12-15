@@ -263,7 +263,7 @@ class ReferenceIndex:
         hashes = np.zeros(self.row_count, dtype=np.uint64)
         self._oversized_rows = []
         self.metadata_masks = np.zeros((self.row_count, 2), dtype=np.uint64)
-        self.disagreement_count = 0
+        disagreement_rows, disagreement_species = [], []
         dataset = self.dataset.select(range(self.row_count)).select_columns(
             ["species_at_sites", "elements"]
         )
@@ -293,11 +293,16 @@ class ReferenceIndex:
             species_masks = _element_masks(pair_rows, pair_codes, size)
             metadata_masks = _element_masks(*_encoded_column(batch["elements"]), size)
             self.metadata_masks[offset : offset + size] = metadata_masks
-            self.disagreement_count += int(
-                np.count_nonzero(np.any(species_masks != metadata_masks, axis=1))
-            )
+            bad = np.flatnonzero(np.any(species_masks != metadata_masks, axis=1))
+            disagreement_rows.append(offset + bad)
+            disagreement_species.append(species_masks[bad])
             offset += size
 
+        self.disagreement_rows = np.concatenate([np.zeros(0, dtype=np.int64), *disagreement_rows])
+        self.disagreement_species_masks = np.concatenate(
+            [np.zeros((0, 2), dtype=np.uint64), *disagreement_species]
+        )
+        self.disagreement_count = len(self.disagreement_rows)
         self.composition_rows = np.argsort(hashes, kind="stable")
         self.composition_hashes = hashes[self.composition_rows]
 
