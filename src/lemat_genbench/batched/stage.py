@@ -477,6 +477,7 @@ def _relaxation_properties(structure, outcome, hull_type, config, report, hull_m
         result["relaxation_rmse"] = rmse
         result["relaxation_energy"] = outcome["energy"]
         result["relaxation_steps"] = outcome["steps"]
+        result["relaxation_converged"] = outcome["converged"]
         # Reuse the endpoint energy instead of evaluating after a pymatgen round
         # trip. UMA can differ for non-default charge/spin, which its single-point
         # wrapper clears before evaluation.
