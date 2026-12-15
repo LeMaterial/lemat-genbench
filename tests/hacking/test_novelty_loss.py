@@ -43,6 +43,12 @@ def test_hand_count():
     )
 
 
+def test_lost_per_attempt():
+    # orb loses 1, uma loses 0 and 1, mace none: the numerators of L_m
+    lost = novelty_loss.lost_per_attempt(synthetic())
+    assert lost.tolist() == pytest.approx([1 / 3, 2 / 3, 0, 0, 0, 0])
+
+
 def test_relaxed_novel_outside_novel_and_valid_is_an_error():
     t = synthetic()
     t.loc[3, "relaxed_novel_orb"] = True

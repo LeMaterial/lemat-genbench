@@ -72,6 +72,19 @@ def novelty_loss(table):
     return row
 
 
+def lost_per_attempt(table):
+    """Share of the energy models in which each attempt is novel, relaxed-valid and no longer relaxed-novel."""
+    return np.mean(
+        [
+            package.flag(table, "novel")
+            & package.flag(table, f"relaxed_valid_{m}")
+            & ~package.flag(table, f"relaxed_novel_{m}")
+            for m in package.MODELS
+        ],
+        axis=0,
+    )
+
+
 def set_row(root, set_id):
     """``novelty_loss`` of one set of the samples package."""
     table = package.per_attempt(root, set_id, columns=COLUMNS)
