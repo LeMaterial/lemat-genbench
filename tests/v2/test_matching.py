@@ -14,9 +14,6 @@ from lemat_genbench.v2.matching import (
     matching_pairs,
 )
 
-# The synthetic swap families of tests/metrics/test_sun_variants.py.
-FAMILIES = [["Na", "K", "Rb", "Cs", "Fr"], ["Cl", "Br", "I", "At"]]  # synthetic test families
-
 
 def rocksalt(a="Na", b="Cl", lattice=5.64):
     return Structure.from_spacegroup(
@@ -199,6 +196,7 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
         ("ref-mgo", rocksalt("Mg", "O", 4.21)),
         ("ref-si", diamond("Si", 5.43)),
         ("ref-nakcl2", nakcl2),
+        ("ref-lan", rocksalt("La", "N", 5.3)),
     ]
     ds = make_reference_dataset(ref_entries)
     index = ReferenceIndex(ds)
@@ -211,6 +209,9 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
     nakbrcl.replace(4, "Br")
     nakbrcl.replace(5, "Br")
 
+    cendn = rocksalt("Ce", "N", 5.0)
+    cendn.replace(0, "Nd")
+    cendn.replace(1, "Nd")
     queries = [
         None,
         rocksalt("Na", "Cl", 5.75),  # matches ref-nacl-1
@@ -220,8 +221,9 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
         rocksalt("Rb", "I", 7.3),  # novel, easy-swap -> ref-nacl-1
         rocksalt("K", "Cl", 6.29),  # novel, easy-swap -> ref-nacl-1
         cscl("Cs", "I", 4.56),  # novel, easy-swap -> ref-nacl-cscl
-        nakbrcl,  # multi-element in family: novel, easy-swap -> ref-nacl-1
-        rocksalt("Li", "Cl", 5.14),  # Li not in FAMILIES -> None for both
+        nakbrcl,  # novel, and Br and Cl may not both become Cl -> None for both
+        cendn,  # novel, a Ce/Nd decoration of LaN -> ref-lan
+        rocksalt("Ca", "Cl", 5.14),  # no allowed swap reaches a reference -> None for both
         zincblende("Zn", "S", 5.41),  # absent from reference -> None for both
         perovskite("Ca", "Ti", "O", 3.9),  # matches ref-catio3
         None,
@@ -240,17 +242,10 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
         )
         for q in queries
     ]
-    expected_swap = [
+    swaps = [
         None
         if q is None
-        else next(
-            (
-                ds[r]["immutable_id"]
-                for r in range(index.row_count)
-                if easy_swap(q, index.structure(r), FAMILIES)
-            ),
-            None,
-        )
+        else {ds[r]["immutable_id"] for r in range(index.row_count) if easy_swap(q, index.structure(r))}
         for q in queries
     ]
 
@@ -267,28 +262,33 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
         None,
         None,
         None,
+        None,
         "ref-catio3",
         None,
     ]
-    assert expected_swap == [
+    kbr_lif = {"ref-kbr", "ref-lif"}  # Na->K, Cl->Br and Na->Li, Cl->F: a known crystal is an easy swap of others
+    assert swaps == [
         None,
-        "ref-nacl-1",
-        "ref-nacl-1",
-        "ref-nacl-cscl",
-        "ref-feco-b2",
-        "ref-nacl-1",
-        "ref-nacl-1",
-        "ref-nacl-cscl",
-        "ref-nacl-1",
-        None,
-        None,
-        "ref-catio3",
+        kbr_lif,
+        kbr_lif,
+        set(),
+        {"ref-feco-b2"},  # Fe and Co exchanged
+        kbr_lif | {"ref-nacl-1", "ref-nacl-2"},
+        kbr_lif | {"ref-nacl-1", "ref-nacl-2"},
+        {"ref-nacl-cscl"},
+        set(),  # Br and Cl may not both become Cl
+        {"ref-lan"},  # Ce and Nd may both become La
+        set(),
+        set(),
+        set(),
         None,
     ]
 
     for jobs in (1, 2):
         assert known_matches(queries, index, jobs=jobs) == expected_known
-        assert easy_swap_matches(queries, index, FAMILIES, jobs=jobs) == expected_swap
+        got = easy_swap_matches(queries, index, jobs=jobs)
+        assert [g is None for g in got] == [not s for s in swaps]
+        assert all(g is None or g in s for g, s in zip(got, swaps))
 
     # Respects ReferenceIndex(max_reference_size=...)
     small_index = ReferenceIndex(ds, max_reference_size=3)
@@ -299,14 +299,13 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
     assert easy_swap_matches(
         [rocksalt("Rb", "I", 7.3), perovskite("Ca", "Ti", "O", 3.9)],
         small_index,
-        FAMILIES,
     ) == ["ref-nacl-1", None]
 
     # Empty / all-None queries return matching-length Nones.
     assert known_matches([], index) == []
     assert known_matches([None, None], index) == [None, None]
-    assert easy_swap_matches([], index, FAMILIES) == []
-    assert easy_swap_matches([None], index, FAMILIES) == [None]
+    assert easy_swap_matches([], index) == []
+    assert easy_swap_matches([None], index) == [None]
 
 
 def test_easy_swap_skips_non_candidate_structure_construction(monkeypatch):
@@ -327,6 +326,6 @@ def test_easy_swap_skips_non_candidate_structure_construction(monkeypatch):
         return orig(item)
 
     monkeypatch.setattr(matching, "lematbulk_item_to_structure", spy)
-    got = easy_swap_matches([rocksalt("Rb", "I", 7.3)], index, FAMILIES, jobs=1)
+    got = easy_swap_matches([rocksalt("Rb", "I", 7.3)], index, jobs=1)
     assert got == ["ref-nacl"]
     assert constructed == ["ref-nacl"]

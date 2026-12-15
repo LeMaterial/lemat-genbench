@@ -16,11 +16,11 @@ without rerunning the MLIPs:
 - ``same_material``: the benchmark's structure matcher, with MatterGen's rule for disorder
   (Zeni et al., Nature 2025): orderings of interchangeable elements are one material.
 - ``easy_swap``, ``same_prototype``: wider matches, for credit that is easy to farm: a known crystal
-  with elements exchanged within a chemical family, and the same geometry whatever the elements.
+  with elements exchanged for common substitutes (``SWAP_PAIRS``), and the same geometry whatever the elements.
 """
 
 from collections import Counter, defaultdict
-from itertools import combinations
+from itertools import combinations, product
 
 import numpy as np
 import spglib
@@ -249,21 +249,58 @@ def same_material(a, b):
     return mixed is not None and DISORDERED.fit(mixed, b)
 
 
-def family_labels(structure, families):
-    """Copy of ``structure`` with every element replaced by the first of its swap family.
-    ``families`` lists groups of elements that are commonly exchanged, e.g. ``[["Cl", "Br", "I"]]``."""
-    first = {el: family[0] for family in families for el in family}
+# Easy swaps: pairs of elements commonly exchanged in known crystals, frozen (version 1) so scores do not move with
+# pymatgen releases. The first list holds the pairs with lambda >= 2.5 at a shared oxidation state in pymatgen's
+# SubstitutionProbability (ICSD statistics, Hautier et al., Inorg. Chem. 50, 656 (2011)). That table leaves Zr, Hf,
+# Rh, Pd, Os, Au, Bi, Te, Pm and Eu without any partner at this threshold, so the second list gives them their
+# same-group or rare-earth partners.
+SWAP_PAIRS = """
+Li-Na Li-K Li-Rb Li-Ag Li-Cs Li-Tl O-S O-Se F-Cl F-Br F-I Na-K Na-Rb Na-Ag Na-Cs Na-Tl Mg-Ca Mg-Mn Mg-Fe Mg-Co
+Mg-Ni Mg-Cu Mg-Zn Mg-Cd Al-Sc Al-Cr Al-Fe Al-Ga Al-In Si-Ge P-V P-As S-Se Cl-Br Cl-I K-Rb K-Cs K-Tl Ca-Mn Ca-Sr
+Ca-Cd Ca-Ba Sc-Cr Sc-Mn Sc-Fe Sc-Y Sc-Lu Ti-Fe Ti-Sn V-Cr V-Fe Cr-Mn Cr-Fe Mn-Fe Mn-Co Mn-Ni Mn-Cu Mn-Zn Mn-Cd
+Fe-Co Fe-Ni Fe-Zn Fe-Ga Fe-Cd Co-Ni Co-Cu Co-Zn Ni-Cu Ni-Zn Ni-Cd Cu-Zn Cu-Ag Cu-Cd Zn-Cd Ga-In Br-I Rb-Cs Rb-Tl
+Sr-Ba Sr-Pb Y-La Y-Nd Y-Sm Y-Gd Y-Tb Y-Dy Y-Ho Y-Er Y-Yb Y-Lu Nb-Ta Mo-W Ru-Re Ru-Ir Cd-Hg Sn-Pt Sb-Re Cs-Tl Ba-Pb
+La-Ce La-Pr La-Nd La-Sm La-Gd La-Dy La-Ho La-Er Ce-Nd Pr-Nd Pr-Sm Pr-Gd Nd-Sm Nd-Gd Nd-Tb Nd-Dy Nd-Ho Nd-Er Nd-Yb
+Sm-Gd Sm-Ho Sm-Er Gd-Tb Gd-Dy Gd-Ho Gd-Er Gd-Yb Tb-Er Dy-Ho Dy-Er Dy-Yb Ho-Er Ho-Yb Er-Yb Tm-Yb
+""", """
+S-Te Se-Te Ti-Zr Ti-Hf Zr-Hf Ru-Os Rh-Ir Pd-Pt Cu-Au Ag-Au As-Bi Sb-Bi
+Sc-Pm Y-Pm La-Pm Ce-Pm Pr-Pm Nd-Pm Pm-Sm Pm-Eu Pm-Gd Pm-Tb Pm-Dy Pm-Ho Pm-Er Pm-Tm Pm-Yb Pm-Lu
+Sc-Eu Y-Eu La-Eu Ce-Eu Pr-Eu Nd-Eu Sm-Eu Eu-Gd Eu-Tb Eu-Dy Eu-Ho Eu-Er Eu-Tm Eu-Yb Eu-Lu
+"""
+SWAP_PARTNERS = defaultdict(set)
+for _pair in " ".join(SWAP_PAIRS).split():
+    _a, _b = _pair.split("-")
+    SWAP_PARTNERS[_a].add(_b)
+    SWAP_PARTNERS[_b].add(_a)
+RARE_EARTHS = frozenset(
+    {"Sc", "Y", "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu"}
+)
+
+
+def swap_relabellings(elements):
+    """Each way to exchange at least one of ``elements`` for a ``SWAP_PARTNERS`` partner, as a dict.
+    One-to-one, except that several rare earths may become the same rare earth (a decoration of a known parent)."""
+    elements = sorted(elements)
+    for image in product(*([e, *sorted(SWAP_PARTNERS.get(e, ()))] for e in elements)):
+        if list(image) == elements:
+            continue
+        merged = defaultdict(list)
+        for e, t in zip(elements, image):
+            merged[t].append(e)
+        if all(len(v) == 1 or (t in RARE_EARTHS and RARE_EARTHS.issuperset(v)) for t, v in merged.items()):
+            yield dict(zip(elements, image))
+
+
+def relabel(structure, mapping):
+    """Copy of ``structure`` without oxidation states and with its elements replaced by ``mapping``."""
     s = structure.copy().remove_oxidation_states()
-    s.replace_species(
-        {el.symbol: first.get(el.symbol, el.symbol) for el in s.composition}
-    )
+    s.replace_species({a: b for a, b in mapping.items() if a != b})
     return s
 
 
-def easy_swap(a, b, families):
-    """Whether two structures are the ``same_material`` up to exchanging elements of one family.
-    Also true when they are the same material without any exchange."""
-    return same_material(family_labels(a, families), family_labels(b, families))
+def easy_swap(a, b):
+    """Whether ``a``, with at least one element exchanged as in ``swap_relabellings``, is the ``same_material`` as ``b``."""
+    return any(same_material(relabel(a, h), b) for h in swap_relabellings(e.symbol for e in a.composition))
 
 
 def same_prototype(a, b):
