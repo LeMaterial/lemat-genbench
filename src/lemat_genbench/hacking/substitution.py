@@ -3,8 +3,8 @@
 A SUN or MSUN attempt loses its credit under map g when, after every element of the structure
 and of each LeMat-Bulk entry is replaced by its group label (see ``substitution_index.GROUPS``),
 the structure matches an entry. Candidates are the entries with the same mapped reduced
-composition and the same mapped primitive site count; matching is the benchmark's
-StructureMatcher (ltol 0.1, stol 0.3, angle_tol 5). M0 merges nothing and is a sanity check.
+composition and the same mapped primitive site count; matching is a
+StructureMatcher at ltol 0.2, stol 0.3, angle_tol 5 (the benchmark's novelty check uses ltol 0.1). M0 merges nothing and is a sanity check.
 
     python -m lemat_genbench.hacking.substitution --package DIR --index DIR --out CSV
         [--sets SET ...] [--count board|lemat] [--relaxed] [--rows CSV] [--jobs N]

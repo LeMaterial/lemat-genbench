@@ -66,7 +66,7 @@ MAPS = {
     name: {element: group[0] for group in groups for element in group}
     for name, groups in GROUPS.items()
 }
-MATCHER = StructureMatcher(ltol=0.1, stol=0.3, angle_tol=5, primitive_cell=False)
+MATCHER = StructureMatcher(ltol=0.2, stol=0.3, angle_tol=5, primitive_cell=False)
 _COLUMNS = ["species_at_sites", "cartesian_site_positions", "lattice_vectors"]
 _DATASET = None  # the reference rows, shared with forked build workers
 

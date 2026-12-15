@@ -5,7 +5,7 @@
 
 A prototype is a geometry without its element labels. Two SUN/MSUN structures share
 one when ``StructureMatcher.fit_anonymous`` matches them in both argument orders
-(ltol 0.1, stol 0.3, angle_tol 5, primitive cells, volume scaling, no supercell
+(ltol 0.2, stol 0.3, angle_tol 5, primitive cells, volume scaling, no supercell
 search). Types are the connected groups of such direct matches. Per energy model
 of the relaxed view, with N attempts, m SUN/MSUN structures, K matching pairs and
 G types of sizes n_t:
@@ -42,7 +42,7 @@ _structures = None  # reduced structures, inherited by forked workers
 
 def matcher() -> StructureMatcher:
     return StructureMatcher(
-        ltol=0.1,
+        ltol=0.2,
         stol=0.3,
         angle_tol=5,
         primitive_cell=True,
