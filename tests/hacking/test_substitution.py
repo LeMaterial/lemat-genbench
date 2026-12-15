@@ -194,6 +194,26 @@ def test_set_counts_by_hand(samples, index):
     )
 
 
+def test_relaxed_view_checks_the_endpoint_only(samples, index):
+    # Attempt 0's submitted KBr is an M2 analogue of NaCl, its orb endpoint is not
+    table = pd.read_parquet(samples / "per_attempt" / "s.parquet")
+    table.loc[0, "relaxed_sun_orb"] = True
+    table.to_parquet(samples / "per_attempt" / "s.parquet")
+    endpoints = [
+        (a, m, s, 10, True, -1.0)
+        for m in package.MODELS
+        for a, s in package.relaxed_structures(samples, "s", m).items()
+    ]
+    endpoints.append((0, "orb", zincblende(5.6, "Na", "Cl"), 10, True, -1.0))
+    write_table(
+        endpoint_table(endpoints), samples / "relaxed" / "s.relaxed_structures.parquet"
+    )
+    _, rows = sub.substitution_set(samples, "s", index, relaxed=True)
+    pick = (rows["attempt"] == 0) & (rows["map"] == "M2")
+    assert rows[pick & (rows["view"] == "raw")]["matched"].item()
+    assert not rows[pick & (rows["view"] == "orb")]["matched"].item()
+
+
 def test_lemat_count(samples, index):
     n, rows = sub.substitution_set(samples, "s", index, count="lemat")
     frame = sub.summarize("s", n, rows, "lemat").set_index("map")

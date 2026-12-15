@@ -143,8 +143,8 @@ def substitution_set(root, set_id, index, count="board", relaxed=False, jobs=1):
         ``raw_sun | raw_msun`` or the inherited ``sun | msun``.
     relaxed : bool
         Add the relaxed views: per energy model m the attempts with
-        ``relaxed_sun_m | relaxed_msun_m``; such an attempt keeps its credit only if neither
-        its submitted structure nor model m's endpoint matches, as relaxed novelty does.
+        ``relaxed_sun_m | relaxed_msun_m``, each checked on model m's endpoint alone,
+        the structure that view scores.
     jobs : int
         Forked worker processes.
 
@@ -163,8 +163,7 @@ def substitution_set(root, set_id, index, count="board", relaxed=False, jobs=1):
             flags = (f"relaxed_sun_{model}", f"relaxed_msun_{model}")
             views[model] = np.flatnonzero(_hits(table, flags))
     raw = package.raw_structures(root, set_id)
-    keys = {("raw", int(a)) for attempts in views.values() for a in attempts}
-    structures = {key: raw[key[1]] for key in keys}
+    structures = {("raw", int(a)): raw[int(a)] for a in views["raw"]}
     for model in views.keys() - {"raw"}:
         endpoints = package.relaxed_structures(root, set_id, model)
         structures.update({(model, int(a)): endpoints[int(a)] for a in views[model]})
@@ -174,9 +173,7 @@ def substitution_set(root, set_id, index, count="board", relaxed=False, jobs=1):
     rows = []
     for view, attempts in views.items():
         for a in attempts.tolist():
-            hit = matched[position[("raw", a)]]
-            if view != "raw":
-                hit = hit | matched[position[(view, a)]]
+            hit = matched[position[(view, a)]]
             rows += [(view, a, name, bool(hit[j])) for j, name in enumerate(MAPS)]
     frame = pd.DataFrame(rows, columns=["view", "attempt", "map", "matched"])
     return len(table), frame
