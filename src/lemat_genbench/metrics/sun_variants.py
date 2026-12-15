@@ -20,7 +20,7 @@ without rerunning the MLIPs:
 """
 
 from collections import Counter, defaultdict
-from itertools import combinations, product
+from itertools import combinations
 
 import numpy as np
 import spglib
@@ -238,6 +238,11 @@ DISORDERED = StructureMatcher(
 )
 
 
+# Easy swaps match ordered only, so every element takes exactly one substitute: a relabelled cell may be a supercell
+# of the known one, but never a subset of it or a disordering of it.
+SWAP = StructureMatcher(**TOLERANCE, attempt_supercell=True, allow_subset=False)
+
+
 def same_material(a, b):
     """Whether two structures match, directly or as two orderings of one disordered crystal: the same
     reduced formula, and a match once the interchangeable elements of one share their sites."""
@@ -254,7 +259,8 @@ def same_material(a, b):
 # SubstitutionProbability (ICSD statistics, Hautier et al., Inorg. Chem. 50, 656 (2011)). That table leaves Zr, Hf,
 # Rh, Pd, Os, Au, Bi, Te, Pm and Eu without any partner at this threshold, so the second list gives them their
 # same-group or rare-earth partners.
-SWAP_PAIRS = """
+SWAP_PAIRS = (
+    """
 Li-Na Li-K Li-Rb Li-Ag Li-Cs Li-Tl O-S O-Se F-Cl F-Br F-I Na-K Na-Rb Na-Ag Na-Cs Na-Tl Mg-Ca Mg-Mn Mg-Fe Mg-Co
 Mg-Ni Mg-Cu Mg-Zn Mg-Cd Al-Sc Al-Cr Al-Fe Al-Ga Al-In Si-Ge P-V P-As S-Se Cl-Br Cl-I K-Rb K-Cs K-Tl Ca-Mn Ca-Sr
 Ca-Cd Ca-Ba Sc-Cr Sc-Mn Sc-Fe Sc-Y Sc-Lu Ti-Fe Ti-Sn V-Cr V-Fe Cr-Mn Cr-Fe Mn-Fe Mn-Co Mn-Ni Mn-Cu Mn-Zn Mn-Cd
@@ -262,33 +268,47 @@ Fe-Co Fe-Ni Fe-Zn Fe-Ga Fe-Cd Co-Ni Co-Cu Co-Zn Ni-Cu Ni-Zn Ni-Cd Cu-Zn Cu-Ag Cu
 Sr-Ba Sr-Pb Y-La Y-Nd Y-Sm Y-Gd Y-Tb Y-Dy Y-Ho Y-Er Y-Yb Y-Lu Nb-Ta Mo-W Ru-Re Ru-Ir Cd-Hg Sn-Pt Sb-Re Cs-Tl Ba-Pb
 La-Ce La-Pr La-Nd La-Sm La-Gd La-Dy La-Ho La-Er Ce-Nd Pr-Nd Pr-Sm Pr-Gd Nd-Sm Nd-Gd Nd-Tb Nd-Dy Nd-Ho Nd-Er Nd-Yb
 Sm-Gd Sm-Ho Sm-Er Gd-Tb Gd-Dy Gd-Ho Gd-Er Gd-Yb Tb-Er Dy-Ho Dy-Er Dy-Yb Ho-Er Ho-Yb Er-Yb Tm-Yb
-""", """
+""",
+    """
 S-Te Se-Te Ti-Zr Ti-Hf Zr-Hf Ru-Os Rh-Ir Pd-Pt Cu-Au Ag-Au As-Bi Sb-Bi
 Sc-Pm Y-Pm La-Pm Ce-Pm Pr-Pm Nd-Pm Pm-Sm Pm-Eu Pm-Gd Pm-Tb Pm-Dy Pm-Ho Pm-Er Pm-Tm Pm-Yb Pm-Lu
 Sc-Eu Y-Eu La-Eu Ce-Eu Pr-Eu Nd-Eu Sm-Eu Eu-Gd Eu-Tb Eu-Dy Eu-Ho Eu-Er Eu-Tm Eu-Yb Eu-Lu
-"""
+""",
+)
 SWAP_PARTNERS = defaultdict(set)
 for _pair in " ".join(SWAP_PAIRS).split():
     _a, _b = _pair.split("-")
     SWAP_PARTNERS[_a].add(_b)
     SWAP_PARTNERS[_b].add(_a)
-RARE_EARTHS = frozenset(
-    {"Sc", "Y", "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu"}
-)
+# Sc, Y and the lanthanides.
+RARE_EARTHS = frozenset(Element.from_Z(z).symbol for z in (21, 39, *range(57, 72)))
 
 
-def swap_relabellings(elements):
+def swap_relabellings(elements, keep=None):
     """Each way to exchange at least one of ``elements`` for a ``SWAP_PARTNERS`` partner, as a dict.
-    One-to-one, except that several rare earths may become the same rare earth (a decoration of a known parent)."""
-    elements = sorted(elements)
-    for image in product(*([e, *sorted(SWAP_PARTNERS.get(e, ()))] for e in elements)):
-        if list(image) == elements:
-            continue
-        merged = defaultdict(list)
-        for e, t in zip(elements, image):
-            merged[t].append(e)
-        if all(len(v) == 1 or (t in RARE_EARTHS and RARE_EARTHS.issuperset(v)) for t, v in merged.items()):
-            yield dict(zip(elements, image))
+    One-to-one, except that several rare earths may become the same rare earth (a decoration of a known parent).
+    ``keep(images)``, if given, prunes: a partial relabelling whose set of images it rejects is not extended."""
+    elements, image, sources = sorted(set(elements)), {}, defaultdict(list)
+
+    def extend(k):
+        if k == len(elements):
+            if any(a != b for a, b in image.items()):
+                yield dict(image)
+            return
+        e = elements[k]
+        for t in (e, *sorted(SWAP_PARTNERS.get(e, ()))):
+            if sources[t] and not (
+                t in RARE_EARTHS and RARE_EARTHS.issuperset([e, *sources[t]])
+            ):
+                continue
+            image[e] = t
+            sources[t].append(e)
+            if keep is None or keep(frozenset(image.values())):
+                yield from extend(k + 1)
+            sources[t].pop()
+            del image[e]
+
+    yield from extend(0)
 
 
 def relabel(structure, mapping):
@@ -299,8 +319,12 @@ def relabel(structure, mapping):
 
 
 def easy_swap(a, b):
-    """Whether ``a``, with at least one element exchanged as in ``swap_relabellings``, is the ``same_material`` as ``b``."""
-    return any(same_material(relabel(a, h), b) for h in swap_relabellings(e.symbol for e in a.composition))
+    """Whether ``a``, with at least one element exchanged as in ``swap_relabellings``, matches ``b`` site for site
+    (``SWAP``: ordered, possibly as a supercell of ``b``)."""
+    return any(
+        SWAP.fit(relabel(a, h), b)
+        for h in swap_relabellings(e.symbol for e in a.composition)
+    )
 
 
 def same_prototype(a, b):

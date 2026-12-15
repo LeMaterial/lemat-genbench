@@ -172,12 +172,41 @@ def test_swap_pairs_are_pymatgen_pairs_plus_partners_for_the_elements_it_leaves_
     assert pymatgen_pairs == {p for p, x in best.items() if x >= 2.5}
     covered = {e for p in pymatgen_pairs for e in p}
     assert all(not p <= covered for p in gap_pairs) and not gap_pairs & pymatgen_pairs
+    gaps = "S-Te Se-Te Ti-Zr Ti-Hf Zr-Hf Ru-Os Rh-Ir Pd-Pt Cu-Au Ag-Au As-Bi Sb-Bi"
+    rare = sorted(sv.RARE_EARTHS - {"Pm", "Eu"})
+    assert gap_pairs == {frozenset(p.split("-")) for p in gaps.split()} | {
+        frozenset((e, r)) for e in ("Pm", "Eu") for r in [*rare, "Pm", "Eu"] if r != e
+    }
 
 
 def test_swap_relabellings_are_one_to_one_except_rare_earth_merges():
     maps = list(sv.swap_relabellings(["Ce", "Nd", "N"]))
     assert {"Ce": "La", "Nd": "La", "N": "N"} in maps  # two rare earths onto one parent
     assert {"Ce": "Ce", "Nd": "Nd", "N": "N"} not in maps  # at least one exchange
+    assert {"Ce": "La", "Nd": "La", "Sm": "Y", "N": "N"} in list(sv.swap_relabellings(["Ce", "Nd", "Sm", "N"]))
     assert all(set(m.values()) - {"N"} <= sv.RARE_EARTHS for m in maps)
     assert {"Na": "K", "K": "K", "Cl": "Cl"} not in list(sv.swap_relabellings(["Na", "K", "Cl"]))
     assert list(sv.swap_relabellings(["C"])) == []  # no partner
+    assert {"Fe": "Mn", "O": "O"} in list(sv.swap_relabellings(["Fe", "Fe", "O"]))  # Fe2+ and Fe3+ are one element
+
+
+ROCKSALT_COORDS = [[0, 0, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [0.5, 0.5, 0], [0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5], [0.5, 0.5, 0.5]]
+
+
+def test_easy_swap_matches_ordered_supercells_but_not_disordered_fits():
+    nacl = Structure(Lattice.cubic(5.64), ["Na"] * 4 + ["Cl"] * 4, ROCKSALT_COORDS)
+    kcl = Structure(Lattice.cubic(6.29), ["K"] * 4 + ["Cl"] * 4, ROCKSALT_COORDS)
+    kcl.make_supercell([2, 1, 1])
+    kcl.translate_sites([0], [0.03, 0, 0])  # breaks the small primitive cell, within tolerance
+    assert not sv.ORDERED.fit(sv.relabel(kcl, {"K": "Na"}), nacl)
+    assert sv.easy_swap(kcl, nacl)
+    feco_b2 = Structure(Lattice.cubic(2.86), ["Fe", "Co"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    layered = Structure(Lattice.cubic(2.86), ["Fe", "Fe"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    layered.make_supercell([1, 1, 2])
+    layered.replace(1, "Co")
+    layered.replace(2, "Co")
+    assert sv.same_material(layered, feco_b2) and not sv.easy_swap(layered, feco_b2)
+    fe3o4 = Structure(
+        Lattice.cubic(4.2), ["Fe2+", "Fe3+", "O2-", "O2-"], [[0, 0, 0], [0.5, 0.5, 0.5], [0.5, 0, 0], [0, 0.5, 0]]
+    )
+    assert sv.easy_swap(fe3o4, sv.relabel(fe3o4, {"Fe": "Mn"}))  # mixed valence does not break relabelling
