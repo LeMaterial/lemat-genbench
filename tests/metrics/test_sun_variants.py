@@ -129,7 +129,7 @@ def test_matches_known():
     )  # the benchmark's matcher rescales volume
 
 
-FAMILIES = [["Na", "K", "Rb", "Cs"], ["Cl", "Br", "I"]]
+FAMILIES = [["Na", "K", "Rb", "Cs", "Fr"], ["Cl", "Br", "I", "At"]]  # synthetic test families
 
 
 def test_easy_swap_and_prototype_are_wider_than_the_same_material():

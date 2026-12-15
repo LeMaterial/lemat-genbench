@@ -14,8 +14,8 @@ from lemat_genbench.v2.matching import (
     matching_pairs,
 )
 
-# The two small swap families already used in tests/metrics/test_sun_variants.py.
-FAMILIES = [["Na", "K", "Rb", "Cs"], ["Cl", "Br", "I"]]
+# The synthetic swap families of tests/metrics/test_sun_variants.py.
+FAMILIES = [["Na", "K", "Rb", "Cs", "Fr"], ["Cl", "Br", "I", "At"]]  # synthetic test families
 
 
 def rocksalt(a="Na", b="Cl", lattice=5.64):
