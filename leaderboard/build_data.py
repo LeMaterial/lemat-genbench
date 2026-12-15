@@ -196,9 +196,13 @@ DERIVED = {
     "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
     "grade_speed": ("Speed grade", "0–1", 1, "compute", 2, f"1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}): 1 at no time, ½ at {SPEED_ANCHOR} GPU-hours."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
-    "drift_space_group": ("Space groups", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to space groups at 0.1 Å that the run fills above its training set. A group is over-filled when the run's share of it, counted over all the run's structures, is above the training share plus 2 binomial sigmas. A SUN or mSUN structure in a group filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
-    "drift_arity": ("Element count", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to numbers of distinct elements per structure (1 to 4, and 5 or more) that the run fills above its training set, with the same band as space groups."),
-    "drift_elements": ("Elements", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to elements the run uses more often than its training set, with the same band as space groups. A structure's loss is the mean over its elements."),
+    "comp_arity": ("Lost to element count", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to numbers of distinct elements per structure (1 to 4, and 5 or more) that the run fills above its training set. A bin is over-filled when the run's share of it, counted over all the run's structures, is above the training share plus 2 binomial sigmas. A SUN or mSUN structure in a bin filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
+    "comp_elements": ("Then to elements", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost, after element count, to elements the run uses more often than its training set, with the same band. A structure's loss is the mean over its elements."),
+    "comp_relaxation": ("Then to relaxation", "%", 1, "distribution", 1, "Raw only. Share of the SUN + mSUN lost, after element count and elements, to structures that stop being novel once relaxed, averaged over the three energy models."),
+    "composition": ("Composition", "%", 1, "distribution", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
+    "sym_space_group": ("Lost to space groups", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost to space groups at 0.1 Å that the run fills above its training set. A group is over-filled when the run's share of it, counted over all the run's structures, is above the training share plus 2 binomial sigmas. A SUN or mSUN structure in a group filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
+    "sym_relaxation": ("Then to relaxation", "%", 1, "distribution", 1, "Raw only. Share of the SUN + mSUN lost, after space groups, to structures that stop being novel once relaxed, averaged over the three energy models."),
+    "symmetry": ("Symmetry", "%", 1, "distribution", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
     "chem_swaps": ("Lost to swaps", "%", 1, "discovery", 1, "Share of the SUN + mSUN that is a known LeMat-Bulk structure with elements swapped for chemically similar ones (15 element groups). Raw checks the submitted structure, relaxed each energy model's relaxed one. Matching uses pymatgen's default tolerances on purpose. Cell lengths (ltol 0.2) are loose so a cell stretched by the new elements still matches, and atom positions (stol 0.3) are loose to stand in for relaxing the known structure with the new elements, which the check does not do. Angles keep a low tolerance of 5°."),
     "chem_repeats": ("Then to repeated prototypes", "%", 1, "discovery", 1, "Share of the SUN + mSUN lost, after swaps, to repeated prototypes. Two structures match when pymatgen's StructureMatcher fits them with element labels ignored (an anonymous match, both ways round), at the same tolerances as swaps, and structures linked by such matches, directly or through others, share a prototype. A prototype the run makes n times keeps 1/n per member, so each counts once."),
     "chem_relaxation": ("Then to relaxation", "%", 1, "discovery", 1, "Raw only. Share of the SUN + mSUN lost, after swaps and repeats, to structures that stop being novel once relaxed, averaged over the three energy models."),
@@ -219,8 +223,10 @@ VIEWS = [
      ["ehull", "ehull_ensemble_std", "rmsd", "grade_energy"]),
     ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
      ["js", "mmd", "fid", "grade_distribution"]),
-    ("drift", "Drift", "How much of each run's SUN + mSUN is lost because it crowds into space groups, element counts or elements more than its own training data (MP-20 or Alex-MP-20). The small grey number is the SUN + mSUN left after each check. Not part of the score, and runs trained on other data show —.",
-     ["drift_space_group", "drift_arity", "drift_elements"]),
+    ("composition", "Composition", "Read left to right. First the SUN + mSUN lost to element counts the run uses more than its own training data (MP-20 or Alex-MP-20), then to elements, and on Raw last to structures that stop being novel once relaxed. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
+     ["comp_arity", "comp_elements", "comp_relaxation", "composition"]),
+    ("symmetry", "Symmetry", "Read left to right. First the SUN + mSUN lost to space groups the run fills more than its own training data (MP-20 or Alex-MP-20), and on Raw then to structures that stop being novel once relaxed. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
+     ["sym_space_group", "sym_relaxation", "symmetry"]),
     ("chemistry", "Novel chemistry", "Read left to right. Easy swaps of known structures come out first, then each remaining prototype counts once, and on Raw the structures that stop being novel once relaxed come out last. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Each structure that stays is a new prototype or new chemistry in a known one.",
      ["chem_swaps", "chem_repeats", "chem_relaxation", "novel_chemistry"]),
     ("diversity", "Diversity", "Coverage of elements and space groups and the spread of cell sizes.",
@@ -618,8 +624,28 @@ def hull_references(formulas):
     return {f"hull_refs_{m}": [None if e is None else hull_systems(m).get(e, 0) for e in systems] for m in ENERGY_MODELS}
 
 
-def drift(df, train):
-    """Percent of a run's SUN + mSUN lost in bins it fills above its training set's band, raw and relaxed."""
+def waterfall(parts, n, score):
+    """Percent of SUN + mSUN each step takes, what is left after it, and the score with its total drop, pooled over views.
+
+    Each part is one view's discoveries and the credit left after each step, in order."""
+    base, scale = sum(d for d, _ in parts), 100 / (n * len(parts))
+    prev, v = base, {}
+    for k in parts[0][1]:
+        now = sum(p[k] for _, p in parts)
+        v[k] = (
+            (-round(100 * (prev - now) / base, 1) or 0.0) if base else None
+        )  # or 0.0 turns -0.0 into 0.0
+        v[f"{k}_left"] = round(scale * now, 2)
+        prev = now
+    v[score] = round(scale * prev, 2)
+    v[f"{score}_drop"] = (
+        (-round(100 * (base - prev) / base, 1) or 0.0) if base else None
+    )
+    return v
+
+
+def band_tabs(df, train, lost=None):
+    """Composition and Symmetry of one run, raw and relaxed. SUN + mSUN credit lost in bins the run fills above its training set's band, then on Raw to novelty lost after relaxation."""
     ref = {
         "space_group": dict(enumerate(train["space_group"], 1)),
         "arity": dict(
@@ -632,19 +658,22 @@ def drift(df, train):
         sorted(set(re.findall(r"[A-Z][a-z]?", f))) if isinstance(f, str) else None
         for f in df.reduced_formula
     ]
+    tabs = {
+        "composition": ("comp", ("arity", "elements")),
+        "symmetry": ("sym", ("space_group",)),
+    }
 
-    def found(sun, msun):
-        return (df[sun].fillna(False) | df[msun].fillna(False)).astype(bool)
-
-    def lost(sg, disc):
-        """Credit lost to each check on one geometry, and its number of discoveries."""
+    def keep(sg, disc):
+        """Credit each discovery keeps per check on one geometry, by attempt."""
         rows = [
-            (int(g), e, d) for g, e, d, ok in zip(sg, els, disc, sg.notna()) if ok and e
+            (a, int(g), e)
+            for a, (g, e, ok) in enumerate(zip(sg, els, sg.notna()))
+            if ok and e
         ]
         bins = {
-            "space_group": [[g] for g, _, _ in rows],
-            "arity": [[min(len(e), 5)] for _, e, _ in rows],
-            "elements": [e for _, e, _ in rows],
+            "space_group": [[g] for _, g, _ in rows],
+            "arity": [[min(len(e), 5)] for _, _, e in rows],
+            "elements": [e for _, _, e in rows],
         }
         out = {}
         for k, b in bins.items():
@@ -654,41 +683,56 @@ def drift(df, train):
                 x: (t := ref[k].get(x, 0)) + 2 * math.sqrt(max(t, 1 / n) * (1 - t) / n)
                 for x in share
             }  # 2 binomial sigmas at the run's size
-            out[k] = sum(
-                1 - sum(min(1, band[x] * total / share[x]) for x in xs) / len(xs)
-                for xs, (_, _, d) in zip(b, rows)
-                if d
-            )
-        return out, int(disc.sum())
+            out[k] = {
+                a: sum(min(1, band[x] * total / share[x]) for x in xs) / len(xs)
+                for xs, (a, _, _) in zip(b, rows)
+                if disc[a]
+            }
+        return out
 
-    def pct(parts):
-        n = sum(d for _, d in parts)
+    def steps(sg, sun, msun, raw):
+        """Per tab, the discoveries of one geometry and the credit left after each step."""
+        disc = (df[sun].fillna(False) | df[msun].fillna(False)).astype(bool).to_numpy()
+        K = keep(df[sg], disc)
         out = {}
-        for k in ref:
-            lost = sum(p[k] for p, _ in parts)
-            out[f"drift_{k}"] = (-round(100 * lost / n, 1) or 0.0) if n else None
-            out[f"drift_{k}_left"] = round(100 * (n - lost) / (len(df) * len(parts)), 2)
-        return out  # or 0.0 turns -0.0 into 0.0
+        for tab, (prefix, checks) in tabs.items():
+            credit, left = dict.fromkeys(disc.nonzero()[0], 1.0), {}
+            for k in checks:
+                credit = {a: c * K[k].get(a, 1) for a, c in credit.items()}
+                left[f"{prefix}_{k}"] = sum(credit.values())
+            if raw and lost is not None:
+                left[f"{prefix}_relaxation"] = sum(
+                    c * (1 - lost[a]) for a, c in credit.items()
+                )
+            out[tab] = (len(credit), left)
+        return out
 
     sg = (
         "space_group_number_symprec0p1"
         if "space_group_number_symprec0p1" in df
         else "space_group_number"
     )
-    out = {"raw": pct([lost(df[sg], found("raw_sun", "raw_msun"))])}
-    relaxed = [
-        lost(
-            df[f"relaxed_space_group_number_symprec0p1_{m}"],
-            found(f"relaxed_sun_{m}", f"relaxed_msun_{m}"),
+    views = {"raw": [steps(sg, "raw_sun", "raw_msun", True)]}
+    views["relaxed"] = [
+        steps(
+            f"relaxed_space_group_number_symprec0p1_{m}",
+            f"relaxed_sun_{m}",
+            f"relaxed_msun_{m}",
+            False,
         )
         for m in ENERGY_MODELS
         if f"relaxed_space_group_number_symprec0p1_{m}" in df
     ]
-    if (
-        relaxed
-    ):  # pooled over the energy models, as the relaxed SUN + mSUN is their mean
-        out["relaxed"] = pct(relaxed)
-    return out
+    # Relaxed pools the energy models, as the relaxed SUN + mSUN is their mean
+    return {
+        mode: {
+            k: x
+            for tab in tabs
+            for k, x in waterfall([p[tab] for p in parts], len(df), tab).items()
+        }
+        for mode, parts in views.items()
+        if parts
+    }
 
 
 def tab_terms(sid, group):
@@ -759,7 +803,6 @@ def tab_terms(sid, group):
 
 def novel_chemistry(df, terms):
     """Novel chemistry steps and rediscoveries of one run, raw and relaxed, from its tab terms."""
-    n = len(df)
 
     def steps(view, sun, msun):
         """Discoveries, what is left after each step, and rediscoveries of one view."""
@@ -788,20 +831,15 @@ def novel_chemistry(df, terms):
             continue
         # Relaxed pools the energy models, as the relaxed SUN + mSUN is their mean
         parts = [steps(*v) for v in vs]
-        base, scale = sum(d for d, _, _ in parts), 100 / (n * len(parts))
-        prev, v = base, {}
-        for k in parts[0][1]:
-            now = sum(p[k] for _, p, _ in parts)
-            v[k] = (-round(100 * (prev - now) / base, 1) or 0.0) if base else None
-            v[f"{k}_left"] = round(scale * now, 2)
-            prev = now
-        v["novel_chemistry"] = round(scale * prev, 2)
-        v["novel_chemistry_drop"] = (
-            (-round(100 * (base - prev) / base, 1) or 0.0) if base else None
+        out[mode] = waterfall(
+            [(d, left) for d, left, _ in parts], len(df), "novel_chemistry"
         )
         found = [r for _, _, r in parts]
-        v["rediscoveries"] = None if None in found else round(scale * sum(found), 2)
-        out[mode] = v
+        out[mode]["rediscoveries"] = (
+            None
+            if None in found
+            else round(100 * sum(found) / (len(df) * len(parts)), 2)
+        )
     return out
 
 
@@ -1071,13 +1109,13 @@ def build_v2_run(sub, models, v1_papers, fields):
         import pandas as pd
 
         df = pd.read_parquet(sub["folder"] / "structures.parquet")
-    # Drift from the run's training set, private runs included since only the aggregate leaves the build.
+    # Composition and Symmetry from the run's training set, private runs included since only the aggregate leaves the build.
     train = read_optional_json(TRAINING_SETS).get(run["group"])
-    if train and df is not None:
-        for mode, v in drift(df, train).items():
-            modes[mode]["values"].update(v)
-    # Novel chemistry for every package set, baselines and private runs included, as drift
     terms = tab_terms(sub["folder"].name, run["group"]) if "folder" in sub else None
+    if train and df is not None:
+        for mode, v in band_tabs(df, train, terms and terms["lost"]).items():
+            modes[mode]["values"].update(v)
+    # Novel chemistry for every package set, baselines and private runs included
     if terms and df is not None:
         for mode, v in novel_chemistry(df, terms).items():
             modes[mode]["values"].update(v)
@@ -1134,9 +1172,13 @@ PLAIN = {
     "points_hhi": "Score points earned by the supply risk grade.",
     "points_lost": "Yield points lost to imperfect quality.",
     "grade_speed": "How fast the model samples, from 0 to 1.",
-    "drift_space_group": "The part of the discoveries lost because the model crowds into symmetries more than its training data does.",
-    "drift_arity": "The part of the discoveries lost because the model crowds into element counts more than its training data does.",
-    "drift_elements": "The part of the discoveries lost because the model uses elements more often than its training data does.",
+    "comp_arity": "The part of the discoveries lost because the model crowds into element counts more than its training data does.",
+    "comp_elements": "The part lost because the model uses elements more often than its training data does.",
+    "comp_relaxation": "The part lost because a structure turns out to be a known one once it is relaxed.",
+    "composition": "The discoveries left once crowded element counts and elements are taken out.",
+    "sym_space_group": "The part of the discoveries lost because the model crowds into symmetries more than its training data does.",
+    "sym_relaxation": "The part lost because a structure turns out to be a known one once it is relaxed.",
+    "symmetry": "The discoveries left once crowded space groups are taken out.",
     "chem_swaps": "The part of the discoveries that are known materials with an element swapped for a similar one.",
     "chem_repeats": "The part lost because the model makes the same prototype again with other elements.",
     "chem_relaxation": "The part lost because a structure turns out to be a known one once it is relaxed.",
@@ -1162,7 +1204,7 @@ def columns(fields):
     for c in cols:
         # Whether the column changes with the v2 Raw | Relaxed switch, and whether its relaxed value is provisional.
         c["relaxed"] = ("mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_hhi", "grade_speed"))
-                        else "none" if c["key"] in ("unique_in_stable", "unique_in_metastable", "chem_relaxation") else "raw")
+                        else "none" if c["key"] in ("unique_in_stable", "unique_in_metastable", "chem_relaxation", "comp_relaxation", "sym_relaxation") else "raw")
         c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional")) or c["key"] in ("score", "yield") or c["key"].startswith("points_")
         c["experimental"] = c["key"] in DERIVED and c["key"] != "n"
         c["plain"] = PLAIN[c["key"]]
@@ -1203,7 +1245,7 @@ def board(rows, v2, snapshot, models=None):
         "training_sets": {k: v for k, v in read_optional_json(TRAINING_SETS).items() if k != "_comment"},
         "groups": [dict(id=g, label=label, description=d) for g, label, d in GROUPS],
         "columns": cols,
-        "views": [dict(id=v, label=label, description=d, columns=c, experimental=v in ("points", "drift", "chemistry"), groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
+        "views": [dict(id=v, label=label, description=d, columns=c, experimental=v in ("points", "composition", "symmetry", "chemistry"), groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
         "score": {
             "version": "0.1",
             "status": "provisional",
@@ -1241,7 +1283,7 @@ def main():
     v2["submissions"] = [sub for sub in v2["submissions"] if sub["submission_id"] not in replaced] + local
     for sub in v2["submissions"]:
         sub["timing_gpu"] = gpus.get(sub.get("timing_gpu"), sub.get("timing_gpu"))
-    # Every run's structures, for its drift. Only public runs' structures are exported.
+    # Every run's structures, for its Composition and Symmetry. Only public runs' structures are exported.
     snapshot_download(V2_REPO, repo_type="space", allow_patterns=[f"data/{sub['path']}/structures.parquet" for sub in v2["submissions"] if "path" in sub])
     for old in [*STRUCTURES.glob("*.json*"), *STATS.glob("*.json*"), *HULL.glob("*.json*")]:
         old.unlink()

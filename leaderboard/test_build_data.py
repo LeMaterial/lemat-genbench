@@ -3,7 +3,7 @@ import json
 import build_data
 import pandas as pd
 import pytest
-from build_data import build_v2_run, drift, prototype
+from build_data import band_tabs, build_v2_run, prototype
 
 
 def test_board_builds_without_operator_inputs(monkeypatch, tmp_path):
@@ -116,14 +116,14 @@ def test_missing_geometry_has_no_prototype(cell):
     assert prototype(cell) == ""
 
 
-def test_drift_takes_credit_from_discoveries_in_overfilled_bins():
+def test_band_tabs_take_credit_from_discoveries_in_overfilled_bins():
     train = {
         "space_group": [0] * 224 + [1000] + [0] * 5,
         "n_elements": [0, 1000],
         "elements": {"Na": 1000, "Cl": 1000},
     }
 
-    def run(relaxed_group, formula, found=True):
+    def run(relaxed_group, formula, found=True, lost=None):
         flags = {
             f"{k}_{m}": [found] * 50
             for k in ("relaxed_sun", "relaxed_msun")
@@ -143,25 +143,36 @@ def test_drift_takes_credit_from_discoveries_in_overfilled_bins():
                 **groups,
             }
         )
-        return drift(df, train)
+        return band_tabs(df, train, lost)
 
-    keys = ("drift_space_group", "drift_arity", "drift_elements")
-    assert run(225, "NaCl") == {
-        mode: {**dict.fromkeys(keys, 0.0), **{f"{k}_left": 100.0 for k in keys}}
-        for mode in ("raw", "relaxed")
+    keys = ("comp_arity", "comp_elements", "sym_space_group")
+    assert run(225, "NaCl")["relaxed"] == {
+        **dict.fromkeys(keys, 0.0),
+        **{f"{k}_left": 100.0 for k in keys},
+        **dict.fromkeys(("composition", "symmetry"), 100.0),
+        **dict.fromkeys(("composition_drop", "symmetry_drop"), 0.0),
     }
     moved = run(1, "NaFeO2")
-    # An empty training bin has a band of 2 sqrt(1/50 * 1/50) = 0.04 at 50 structures, so a discovery there keeps 4%
+    # An empty training bin has a band of 2 sqrt(1/50 * 1/50) = 0.04 at 50 structures, so a discovery there keeps 4%,
+    # and elements then keep 41.33% of that
     assert moved["relaxed"] == {
-        "drift_space_group": -96.0,
-        "drift_space_group_left": 4.0,
-        "drift_arity": -96.0,
-        "drift_arity_left": 4.0,
-        "drift_elements": -58.7,
-        "drift_elements_left": 41.33,
+        "comp_arity": -96.0,
+        "comp_arity_left": 4.0,
+        "comp_elements": -2.3,
+        "comp_elements_left": 1.65,
+        "composition": 1.65,
+        "composition_drop": -98.3,
+        "sym_space_group": -96.0,
+        "sym_space_group_left": 4.0,
+        "symmetry": 4.0,
+        "symmetry_drop": -96.0,
     }
-    assert moved["raw"]["drift_space_group"] == 0.0
-    assert run(1, "NaFeO2", found=False)["relaxed"]["drift_space_group"] is None
+    assert moved["raw"]["sym_space_group"] == 0.0
+    # On Raw, novelty lost after relaxation comes out last
+    raw = run(1, "NaFeO2", lost=[0.5] * 50)["raw"]
+    assert (raw["comp_relaxation"], raw["composition"]) == (-0.8, 0.83)
+    assert (raw["sym_relaxation"], raw["symmetry"]) == (-50.0, 50.0)
+    assert run(1, "NaFeO2", found=False)["relaxed"]["sym_space_group"] is None
 
 
 def test_novel_chemistry_takes_out_swaps_then_repeats_then_relaxation():
