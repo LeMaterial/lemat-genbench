@@ -209,11 +209,6 @@ scripts/calculate_fid_after_relax.py
 
 data/reference_fingerprints/
 data/reference_fingerprints_new/
-data/augmented_fingerprints/fingerprint_mapping.json
-data/augmented_fingerprints/fingerprint_mapping.pkl
-data/augmented_fingerprints/structure_index.csv
-data/augmented_fingerprints/unique_fingerprints.pkl
-data/augmented_fingerprints/unique_fingerprints.txt
 
 LeMat-GenBench_Flowchart.md
 LeMat-GenBench_Documentation.md
