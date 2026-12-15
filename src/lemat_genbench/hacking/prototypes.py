@@ -270,9 +270,9 @@ def set_types(root, set_id, view, swaps=(), jobs=1):
 
     ``view`` is "raw" (submitted structures, board flags) or an energy model (its
     relaxed endpoints). Attempts in ``swaps``, the substitution matches of the same
-    view, leave first, so a type never links two structures through a swap. Counted
-    once, each member of a type of n keeps 1/n of its credit, so each non-swap
-    prototype counts once.
+    view, leave first, so a type never links two structures through a swap. Each
+    member of a type of n keeps 1/n of its credit, so each non-swap prototype counts
+    once.
     """
     flags = (
         ("raw_sun", "raw_msun")

@@ -142,7 +142,7 @@ def substitution_set(root, set_id, index, count="board", relaxed=False, jobs=1):
         Which SUN and MSUN flags define the raw-view attempts: the leaderboard's
         ``raw_sun | raw_msun`` or the inherited ``sun | msun``.
     relaxed : bool
-        Add the relaxed views: per energy model m the attempts with
+        Add the relaxed views, per energy model m the attempts with
         ``relaxed_sun_m | relaxed_msun_m``, each checked on model m's endpoint alone,
         the structure that view scores.
     jobs : int
