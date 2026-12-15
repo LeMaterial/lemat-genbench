@@ -100,6 +100,11 @@ def test_substitution_groups_and_disorder():
         {sv.Element("Fe"), sv.Element("Co")}
     ]
     assert sv.substitution_groups(["Na", "Cl"]) == []
+    # A cation never shares a site with an anion, metalloids taking their role from the compound.
+    assert sv.substitution_groups(["Ga", "As"]) == []  # without the guard: one group
+    assert sv.substitution_groups(["Eu", "Te"]) == []
+    assert sv.substitution_groups(["Al", "Si", "O"]) == [{sv.Element("Al"), sv.Element("Si")}]
+    assert {sv.Element("Cd"), sv.Element("Te")} in sv.substitution_groups(["Cd", "Te", "O"])
     s = Structure(
         Lattice.cubic(2.86), ["Fe", "Co"], [[0, 0, 0], [0.5, 0.5, 0.5]]
     )  # B2 FeCo
@@ -193,7 +198,7 @@ def test_swap_relabellings_are_one_to_one_except_rare_earth_merges():
 ROCKSALT_COORDS = [[0, 0, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [0.5, 0.5, 0], [0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5], [0.5, 0.5, 0.5]]
 
 
-def test_easy_swap_matches_ordered_supercells_but_not_disordered_fits():
+def test_easy_swap_matches_supercells_and_disordered_fits():
     nacl = Structure(Lattice.cubic(5.64), ["Na"] * 4 + ["Cl"] * 4, ROCKSALT_COORDS)
     kcl = Structure(Lattice.cubic(6.29), ["K"] * 4 + ["Cl"] * 4, ROCKSALT_COORDS)
     kcl.make_supercell([2, 1, 1])
@@ -201,11 +206,13 @@ def test_easy_swap_matches_ordered_supercells_but_not_disordered_fits():
     assert not sv.ORDERED.fit(sv.relabel(kcl, {"K": "Na"}), nacl)
     assert sv.easy_swap(kcl, nacl)
     feco_b2 = Structure(Lattice.cubic(2.86), ["Fe", "Co"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    # Layered FeNi: Ni -> Co gives another ordering of B2 FeCo, an easy swap though not site for site.
     layered = Structure(Lattice.cubic(2.86), ["Fe", "Fe"], [[0, 0, 0], [0.5, 0.5, 0.5]])
     layered.make_supercell([1, 1, 2])
-    layered.replace(1, "Co")
-    layered.replace(2, "Co")
-    assert sv.same_material(layered, feco_b2) and not sv.easy_swap(layered, feco_b2)
+    layered.replace(1, "Ni")
+    layered.replace(2, "Ni")
+    assert not sv.SWAP.fit(sv.relabel(layered, {"Ni": "Co"}), feco_b2)
+    assert not sv.same_material(layered, feco_b2) and sv.easy_swap(layered, feco_b2)
     fe3o4 = Structure(
         Lattice.cubic(4.2), ["Fe2+", "Fe3+", "O2-", "O2-"], [[0, 0, 0], [0.5, 0.5, 0.5], [0.5, 0, 0], [0, 0.5, 0]]
     )

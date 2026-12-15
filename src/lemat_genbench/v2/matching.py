@@ -56,9 +56,10 @@ def _reduce(structure):
     return ORDERED._get_reduced_structure(structure)
 
 
-def _match_material(rq, fq, q, mixed_box, rr, fr):
-    """Equivalent of ``same_material(q, r)`` using pre-reduced cells and lazy disordering of ``q``."""
-    if ORDERED.fit(rq, rr, skip_structure_reduction=True):
+def _match_material(rq, fq, q, mixed_box, rr, fr, ordered=ORDERED):
+    """Equivalent of ``same_material(q, r)`` (``easy_swap`` of a relabelled ``q`` with ``ordered=SWAP``) using
+    pre-reduced cells and lazy disordering of ``q``."""
+    if ordered.fit(rq, rr, skip_structure_reduction=True):
         return True
     if fq != fr:
         return False
@@ -172,11 +173,7 @@ def _match_ref_group(task, dataset):
                     (_reduce(ref), ref.composition.reduced_formula, item["immutable_id"])
                 )
             rr, fr, imm_id = ref_cache[pos]
-            if (
-                SWAP.fit(rq, rr, skip_structure_reduction=True)
-                if swap
-                else _match_material(rq, fq, q, mixed_box, rr, fr)
-            ):
+            if _match_material(rq, fq, q, mixed_box, rr, fr, SWAP if swap else ORDERED):
                 hit = imm_id
                 break
         results.append((idx, hit))
@@ -257,8 +254,8 @@ def easy_swap_matches(structures, index: ReferenceIndex, jobs=1, batch=20_000):
     """For each structure, ``immutable_id`` of an entry in ``index`` matching it via ``easy_swap``, else None.
 
     Only the ``swap_relabellings`` whose composition some entry has are built (pruned as soon as no entry has all
-    their elements, by the ``elements`` metadata or the site species), and they are matched with
-    ``SWAP`` in batches of ``batch``, skipping structures already matched. ``None`` entries return None. Structures
+    their elements, by the ``elements`` metadata or the site species), and they are matched as in ``easy_swap``
+    in batches of ``batch``, skipping structures already matched. ``None`` entries return None. Structures
     without a composition key (``match_key``, e.g. mixed valence) are relabelled from their elements and matched
     against every candidate.
     """
