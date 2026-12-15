@@ -193,6 +193,7 @@ DERIVED = {
     "novel_chemistry": ("Novel chemistry", "%", 1, "discovery", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
     "drop_2500": ("Drop from 2,500", "%", 1, "discovery", 1, "How much SUN + mSUN falls from a random 2,500 of the run's attempts to all of them, as a share of the 2,500 value. The 2,500 value is the mean over every such sample, so the drop comes only from the run repeating its own discoveries. More attempts would likely drop it further. The hover gives how many discoveries repeat an earlier one. Faded when the drop is under 1%. Relaxed values average the three energy models."),
     "novelty_lost": ("Known once relaxed", "%", 1, "discovery", 2, "Raw only. Raw SUN + mSUN per 100 attempts that is no longer novel once relaxed, because the energy model moves it onto a LeMat-Bulk structure. A structure counts for the share of the three energy models that do this. The small grey number is the same loss as a share of SUN + mSUN. Under Relaxed these structures are not in SUN + mSUN, and those that match nothing in the training set can count as rediscoveries."),
+    "novelty_lost_rediscovered": ("Back as rediscoveries once relaxed", "%", 1, "discovery", 2, "Raw only. The part of Known once relaxed that counts as a rediscovery under Relaxed, per 100 attempts, averaged over the three energy models. The rest relaxes onto a training structure, or fails validity, stability or uniqueness once relaxed."),
     "rediscoveries": ("Rediscoveries", "%", 0, "discovery", 2, "Valid, stable or metastable, unique structures that match LeMat-Bulk but nothing in the run's training set (train and validation splits), per 100 attempts. Shown next to SUN + mSUN, not added to it. Only comparable between runs trained on the same data."),
     "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board."),
     "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board."),
@@ -831,9 +832,13 @@ def novelty_lost(n, terms):
     """Raw SUN + mSUN lost to structures that stop being novel once relaxed, per 100 attempts and as a share."""
     disc = terms["hits"]["raw"]
     lost = sum(terms["lost"][a] for a in disc)
+    # The part that comes back as Relaxed rediscoveries, per energy model then averaged
+    found = [terms.get("views", {}).get(m, {}).get("rediscoveries") for m in ENERGY_MODELS]
+    back = None if None in found else sum(len(set(disc) & set(r)) for r in found) / len(found)
     return {
         "novelty_lost": -round(100 * lost / n, 2) or 0.0,
         "novelty_lost_drop": (-round(100 * lost / len(disc), 1) or 0.0) if disc else None,
+        "novelty_lost_rediscovered": None if back is None else round(100 * back / n, 2),
     }
 
 
@@ -1224,6 +1229,7 @@ PLAIN = {
     "novel_chemistry": "The discoveries left once easy swaps are out and each prototype counts once.",
     "drop_2500": "How much the model's discovery rate falls as it samples more, because it repeats itself.",
     "novelty_lost": "The discoveries per 100 attempts that match a LeMat-Bulk entry once relaxed.",
+    "novelty_lost_rediscovered": "The structures known once relaxed that turn up as rediscoveries under Relaxed.",
     "rediscoveries": "LeMat-Bulk entries the model found without having them in its training data.",
     "n": "How many structures were submitted.",
     "gpu_hours": "How long sampling 10,000 structures took on a GPU.",
@@ -1244,7 +1250,7 @@ def columns(fields):
         cols.append(dict(key=key, label=label, unit=unit, dir=direction, group=group, digits=digits, kind=kind, def_=definition))
     for c in cols:
         # Whether the column changes with the v2 Raw | Relaxed switch, and whether its relaxed value is provisional.
-        c["relaxed"] = ("none" if c["key"] in ("unique_in_stable", "unique_in_metastable", "novelty_lost")
+        c["relaxed"] = ("none" if c["key"] in ("unique_in_stable", "unique_in_metastable", "novelty_lost", "novelty_lost_rediscovered")
                         else "mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_speed")) else "raw")
         c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional"))
         c["experimental"] = c["key"] in DERIVED and c["key"] != "n"

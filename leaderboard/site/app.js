@@ -1218,6 +1218,7 @@ const STRIP_KEYS = new Set(STRIP_SECTIONS.flatMap(([, keys]) => keys));
 // Secondary numbers shown in the hover of a value rather than as columns or strips.
 const CONTEXT = {
   sun_msun: ["sun", "msun"],
+  novelty_lost: ["novelty_lost_rediscovered"],
   valid: ["charge_neutral", "distance_valid", "plausibility_valid"],
   stable: ["unique_in_stable"],
   metastable: ["unique_in_metastable"],
