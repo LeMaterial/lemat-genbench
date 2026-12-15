@@ -190,9 +190,20 @@ def structure_labels(structure, symprec=0.1):
 
 def substitution_groups(elements, radius_tol=0.3, x_tol=1.0):
     """Groups of elements that can share a site: relative atomic-radius difference <= 0.3 and
-    Pauling electronegativity difference <= 1.0, merged transitively (MatterGen's rule)."""
+    Pauling electronegativity difference <= 1.0, merged transitively (MatterGen's rule), except that
+    a cation never shares a site with an anion. Metals are cations and non-metals anions; metalloids
+    (B, Si, Ge, As, Sb, Te) are cations next to a non-metal (Si in silicates, Te in tellurates) and
+    anions otherwise (As in arsenides, Te in tellurides)."""
+    elements = sorted({Element(str(e)) for e in elements})
+    nonmetal = any(not e.is_metal and not e.is_metalloid for e in elements)
+
+    def cation(e):
+        return e.is_metal or (e.is_metalloid and nonmetal)
+
     groups = []
-    for a, b in combinations(sorted({Element(str(e)) for e in elements}), 2):
+    for a, b in combinations(elements, 2):
+        if cation(a) != cation(b):
+            continue
         if (
             a.atomic_radius is None
             or b.atomic_radius is None
@@ -238,20 +249,22 @@ DISORDERED = StructureMatcher(
 )
 
 
-# Easy swaps match ordered only, so every element takes exactly one substitute: a relabelled cell may be a supercell
-# of the known one, but never a subset of it or a disordering of it.
+# Ordered fit of a relabelled cell for easy swaps: it may be a supercell of the known one, never a subset of it.
 SWAP = StructureMatcher(**TOLERANCE, attempt_supercell=True, allow_subset=False)
 
 
-def same_material(a, b):
-    """Whether two structures match, directly or as two orderings of one disordered crystal: the same
-    reduced formula, and a match once the interchangeable elements of one share their sites."""
-    if ORDERED.fit(a, b):
-        return True
+def mixed_fit(a, b):
+    """Whether ``a`` and ``b`` have the same reduced formula and match once the interchangeable elements of ``a``
+    share their sites."""
     if a.composition.reduced_formula != b.composition.reduced_formula:
         return False
     mixed = disorder(a)
     return mixed is not None and DISORDERED.fit(mixed, b)
+
+
+def same_material(a, b):
+    """Whether two structures match, directly or as two orderings of one disordered crystal."""
+    return ORDERED.fit(a, b) or mixed_fit(a, b)
 
 
 # Easy swaps: pairs of elements commonly exchanged in known crystals, frozen (version 1) so scores do not move with
@@ -319,12 +332,12 @@ def relabel(structure, mapping):
 
 
 def easy_swap(a, b):
-    """Whether ``a``, with at least one element exchanged as in ``swap_relabellings``, matches ``b`` site for site
-    (``SWAP``: ordered, possibly as a supercell of ``b``)."""
+    """Whether ``a``, with at least one element exchanged as in ``swap_relabellings``, is the same material as ``b``:
+    site for site (``SWAP``: possibly as a supercell of ``b``) or once its interchangeable elements share sites."""
     b = b.copy().remove_oxidation_states()
     return any(
-        SWAP.fit(relabel(a, h), b)
-        for h in swap_relabellings(e.symbol for e in a.composition)
+        SWAP.fit(r, b) or mixed_fit(r, b)
+        for r in (relabel(a, h) for h in swap_relabellings(e.symbol for e in a.composition))
     )
 
 
