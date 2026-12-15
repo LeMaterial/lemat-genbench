@@ -51,10 +51,11 @@ it cannot be re-run without retraining. Baselines have no tier.
 
 ## 2. Family and post-training
 
-- `family`: `llm` (language model on crystal text), `autoregressive` (other
-  sequence models, e.g. over Wyckoff or symmetry tokens), `diffusion`, `flow`
-  (flow matching and stochastic interpolants), `other` (GFlowNets and the
-  rest). Baselines keep their dataset and non-ML labels.
+- `family`: `autoregressive` (one token at a time, over crystal text such as CIF
+  files or over Wyckoff or symmetry tokens, and older `llm` submissions count
+  here), `diffusion`, `flow` (flow matching and stochastic interpolants),
+  `other` (GFlowNets and the rest). Baselines keep their dataset and non-ML
+  labels.
 - `post_training`: none, or `rl` with a short method note (e.g. "GRPO with
   an MLIP energy reward"). RL-tuned models optimise the very quantities the
   benchmark measures, so they are flagged everywhere they appear: an `RL` chip
@@ -82,13 +83,14 @@ pretrained-only ranking; search does not change ranks.
   has no values for is not offered. Model and compare
   pages keep SUN + mSUN as their headline.
 - **Radar**, beside the title on wide screens and above the table on narrow
-  ones: the top five of the current ranking, or the picked rows, listed beside
-  it so the card is no taller than the filters. Eight axes,
-  each on a fixed 0 to 1 scale with better outward, so a model's shape does not
-  depend on the others drawn: SUN + mSUN, valid, unique, novel, low energy
-  (energy grade), like known data (1 − JS distance), symmetries (space-group
-  coverage) and fast ($1/(1 + t/10)$). A missing value is a gap; an axis no run
-  measures is dropped. The compare page draws the same radar.
+  ones. It draws the top five of the current ranking, or the reader's own set. A
+  row click adds a run in place of the lowest-ranked run left from the top five,
+  × in the card removes one, and Top 5 resets the set. A run keeps its colour
+  while it stays. Six axes, each on a fixed 0 to 1 scale with better outward:
+  SUN + mSUN, the share of it Composition drift, Symmetry drift and Novel
+  chemistry keep, low energy ($1/(1 + E/0.1)$) and fast ($1/(1 + t/10)$). A
+  missing value is a gap, and an axis no run measures is dropped. The compare
+  page draws the same radar.
 - **Column names** are right-aligned with their numbers, on one line when there is
   room and on two balanced lines when there isn't. The flask stays with the first
   word, the direction arrow with the last, and a unit is the second line.

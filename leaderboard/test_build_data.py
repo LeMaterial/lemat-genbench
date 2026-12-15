@@ -273,8 +273,8 @@ def test_novelty_lost_counts_raw_discoveries_once():
     # Attempt 3 loses its novelty on two of three relaxations, attempt 5 is not a discovery
     terms = {"hits": {"raw": [0, 1, 2, 3, 4]}, "lost": [0, 0, 0, 2 / 3, 0, 1]}
 
-    assert build_data.novelty_lost(6, terms) == {"novelty_lost": -13.3, "novelty_lost_left": 72.22}
-    assert build_data.novelty_lost(6, {"hits": {"raw": []}, "lost": [0] * 6}) == {"novelty_lost": None, "novelty_lost_left": 0.0}
+    assert build_data.novelty_lost(6, terms) == {"novelty_lost": -11.11, "novelty_lost_drop": -13.3}
+    assert build_data.novelty_lost(6, {"hits": {"raw": []}, "lost": [0] * 6}) == {"novelty_lost": 0.0, "novelty_lost_drop": None}
 
 
 def test_tab_check_finds_a_package_that_is_another_run():

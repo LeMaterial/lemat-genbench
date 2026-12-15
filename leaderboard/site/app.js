@@ -44,11 +44,10 @@ const BASELINE_TIP = {
 };
 
 // Model families (not the score families above) and provenance tiers; see design.md.
-const KINDS = ["llm", "autoregressive", "diffusion", "flow", "other", "unknown"];
-const KIND_LABEL = { llm: "LLM", autoregressive: "Autoregressive", diffusion: "Diffusion", flow: "Flow", other: "Other", unknown: "Not known" };
+const KINDS = ["autoregressive", "diffusion", "flow", "other", "unknown"];
+const KIND_LABEL = { autoregressive: "Autoregressive", diffusion: "Diffusion", flow: "Flow", other: "Other", unknown: "Not known" };
 const KIND_TIP = {
-  llm: "Language model trained on crystal text such as CIF files.",
-  autoregressive: "Sequence model over other tokens, for example Wyckoff positions or symmetry.",
+  autoregressive: "Generates a structure one token at a time, as crystal text such as CIF files or as Wyckoff and symmetry tokens. Language models on CIF text are in this family.",
   diffusion: "Diffusion model, including latent diffusion.",
   flow: "Flow matching or stochastic interpolants.",
   other: "GFlowNets and other generators.",
@@ -120,7 +119,8 @@ function counterpart(r, protocol) {
   const cost = (o) => 2 * (trainingText(o) !== trainingText(r)) + o.prerelaxed;
   return D.runs.filter((o) => o.protocol === protocol && o.model === r.model).sort((a, b) => cost(a) - cost(b))[0];
 }
-const kindOf = (r) => r.family ?? "unknown";
+// Language models on crystal text are autoregressive too, so older "llm" submissions sit with them.
+const kindOf = (r) => (r.family === "llm" ? "autoregressive" : r.family ?? "unknown");
 const markOf = (r) => (r.protocol !== "v2" || r.baseline ? null : r.sampled_by === "benchmark" ? "checked" : r.checkpoint ? "open" : "structures");
 // A run's provenance as [label, meaning]: its mark under protocol v2, its tier under v1.
 const provenance = (r) => {
@@ -128,7 +128,6 @@ const provenance = (r) => {
   return k ? [`${MARKS[k][0]} ${MARKS[k][1]}`, MARKS[k][2]] : r.tier ? TIERS[r.tier] : null;
 };
 const rejection = (r) => (r.sampling?.n_drawn ? 1 - r.values.n / r.sampling.n_drawn : null);
-const shownCol = (k) => S.exp || !COL[k].experimental;
 
 // A column's tooltip: the plain sentence first, then the direction, then the exact definition.
 function colTip(c) {
@@ -374,7 +373,6 @@ const S = {
   kind: store.get("kind", "All"),
   view: store.get("view", "overview"),
   baselines: store.get("baselines", true),
-  exp: store.get("exp", false),
   rl: store.get("rl", true),
   samples: store.get("samples", false),
   codeAndCheckpoint: store.get("codeAndCheckpoint", false),
@@ -383,6 +381,9 @@ const S = {
   filters: false,
   q: "",
   picked: [],
+  slot: new Map(),
+  own: new Set(),
+  full: false,
   sort: null,
 };
 let boardModelLink = null;
@@ -403,7 +404,7 @@ function setProto(protocol, remember = false) {
   if (protocol === S.proto) return;
   S.proto = protocol;
   S.sort = { key: boardKey(), dir: -1 };
-  S.picked = S.picked.filter((id) => RUN[id].protocol === protocol);
+  setPicked(S.picked.filter((id) => RUN[id].protocol === protocol));
   syncProto();
 }
 function syncProto() {
@@ -422,16 +423,19 @@ function setRelax(on, remember = false) {
   for (const r of D.runs) if (r.modes) Object.assign(r, r.modes[on ? "relaxed" : "raw"]);
   syncRelax();
 }
+// The board has its own Relaxed | Raw row, so the header switch shows on the other pages only.
 function syncRelax() {
   const box = $("#relax");
-  box.classList.toggle("hidden", S.proto !== "v2");
-  box.classList.toggle("inline-flex", S.proto === "v2");
-  for (const b of $$("#relax [data-relax]")) {
+  const shown = S.proto === "v2" && app.dataset.page !== "board";
+  box.classList.toggle("hidden", !shown);
+  box.classList.toggle("inline-flex", shown);
+  for (const b of $$("[data-relax]")) {
     const on = (b.dataset.relax === "relaxed") === S.relax;
     b.setAttribute("aria-pressed", on);
-    b.className = `rounded px-1.5 py-0.5 ${on ? "bg-brand-soft text-brand-ink" : "text-muted hover:text-ink"}`;
+    b.className = b.closest("#filters") ? pillClass(on) : `rounded ${b.closest("#relax") ? "px-1.5 py-0.5" : "px-3 py-1.5"} ${on ? "bg-brand-soft text-brand-ink" : "text-muted hover:text-ink"}`;
   }
 }
+const relaxTip = () => $("#relax").dataset.tip;
 // Each energy model's own value behind a relaxed mean.
 const perModel = (r, k) => (r.models?.[k] ? Object.entries(r.models[k]).map(([m, x]) => `${GEOMETRY_LABEL[m]} ${fmt(k, x)}`).join(" · ") : null);
 const countLine = (r, k) => `${int(r.counts[k])} of ${int(r.values.n)} structures${r.models?.[k] ? ", averaged over the energy models" : ""}`;
@@ -516,6 +520,16 @@ const moveTip = (m) => [`Rank change against SUN + mSUN: ${moveText(m)}`, `Runs 
 const tieTip = (above, ctx) => `≈ Too close to call with #${ctx.rank.get(above.id)} ${fullName(above)}: the gap is within the margin of error.`;
 // Up to five runs are picked for comparison; each keeps one color and letter, in pick order.
 const PICK_MAX = 5;
+// The chart's runs: the reader's set once they change it, else the top five of the current ranking.
+// A run keeps its color while it stays, and a freed color goes to the next run added.
+const chartIds = () => (S.picked.length ? S.picked : boardRows(boardKey()).ranked.slice(0, PICK_MAX).map((r) => r.id));
+const slotOf = (id) => S.slot.get(id) ?? chartIds().indexOf(id);
+function setPicked(ids) {
+  for (const id of [...S.slot.keys()]) if (!ids.includes(id)) S.slot.delete(id);
+  for (const id of ids) if (!S.slot.has(id)) S.slot.set(id, [0, 1, 2, 3, 4].find((i) => ![...S.slot.values()].includes(i)));
+  S.own = new Set([...S.own].filter((id) => ids.includes(id)));
+  S.picked = ids;
+}
 const pickColor = (i) => `var(--c${i + 1})`;
 const PICK_INK = ["#fff", "#fff", "#17181c", "#fff", "#17181c"];
 const pickBadge = (i, size = "size-5 text-[11px]") =>
@@ -611,12 +625,19 @@ function renderBoard() {
     ${S.proto === "v1" ? `<p class="mt-3 max-w-3xl text-[14px] text-ink-2"><strong class="font-semibold text-ink">v1</strong>: ${int(D.protocols.v1)} structures per run, raw or pre-relaxed: the runs of the current leaderboard. Not comparable with v2.</p>` : ""}
   </section>
 
-  <button type="button" id="filters-btn" aria-controls="filters" class="flex w-full items-center gap-2 rounded-lg border border-line-2 bg-surface px-3 py-2 text-left text-[14px] sm:hidden">${CHEVRON}<span class="font-semibold">Filters</span><span id="filters-sum" class="min-w-0 truncate text-muted"></span></button>
+  <div class="flex items-center gap-2 sm:hidden">
+    <button type="button" id="filters-btn" aria-controls="filters" class="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-line-2 bg-surface px-3 py-2 text-left text-[14px]">${CHEVRON}<span class="font-semibold">Filters</span><span id="filters-sum" class="min-w-0 truncate text-muted"></span></button>
+    ${S.proto === "v2" ? `<div role="group" aria-label="Structures scored" class="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-line-2 p-0.5 text-[13px] font-semibold"${tipAttr(relaxTip())}>${["relaxed", "raw"].map((m) => `<button type="button" data-relax="${m}" class="rounded px-3 py-1.5">${m === "raw" ? "Raw" : "Relaxed"}</button>`).join("")}</div>` : ""}
+  </div>
   <div id="filters" class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 max-sm:mt-3">
     <span class="text-[13px] font-semibold text-muted">Trained on</span>
     <div role="group" aria-label="Training set" class="flex flex-wrap gap-1.5" id="pills">
       ${[...D.training_groups, "All"].map((g) => pill("data-group", g, g)).join("")}
     </div>
+    ${S.proto === "v2" ? `<span class="cursor-help text-[13px] font-semibold text-muted max-sm:hidden"${tipAttr(relaxTip())}>Scored on</span>
+    <div role="group" aria-label="Structures scored" class="flex flex-wrap gap-1.5 max-sm:hidden">
+      ${["relaxed", "raw"].map((m) => `<button type="button" data-relax="${m}" class="rounded-full border px-3 py-1 text-[14px] font-semibold">${m === "raw" ? "Raw" : "Relaxed"}</button>`).join("")}
+    </div>` : ""}
     <span class="text-[13px] font-semibold text-muted">Family</span>
     <div role="group" aria-label="Model family" class="flex flex-wrap gap-1.5" id="kinds">
       ${["All", ...KINDS.filter((k) => ranked.some((r) => kindOf(r) === k))].map((k) => pill("data-kind", k, k === "All" ? "All" : KIND_LABEL[k], KIND_TIP[k] ? `${KIND_LABEL[k]}\n${KIND_TIP[k]}` : "")).join("")}
@@ -633,20 +654,24 @@ function renderBoard() {
   <section id="profile" class="scroll-mt-20 self-start rounded-2xl border border-line bg-surface p-4 max-sm:mt-3 sm:p-5"></section>
   </div>
 
-  <div class="mt-6 hidden border-b border-line sm:block">
-    <div role="tablist" aria-label="View" class="-mb-px flex gap-1 overflow-x-auto" id="tabs">
-      ${TAB_GROUPS.map(([label, ranking], i) => `<span role="presentation" class="${i ? "pl-4 " : ""}self-center px-1 text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap text-muted">${label}</span>${D.views.filter((v) => !!v.ranking === ranking).map((v) => {
-        const paths = VIEW_ICON[v.id];
-        const mark = paths ? icon(paths, "hidden size-3.5 shrink-0 group-aria-selected:text-brand-ink lg:block") : "";
-        return `<button type="button" role="tab" id="tab-${v.id}" aria-controls="board-panel" data-view="${v.id}">${mark}${v.label}</button>`;
-      }).join("")}`).join("")}
+  <div class="mt-6 hidden sm:block">
+    <div role="tablist" aria-label="View" id="tabs">
+      ${TAB_GROUPS.map(([label, hint, ranking]) => {
+        const buttons = D.views.filter((v) => !!v.ranking === ranking).map((v) => {
+          const paths = VIEW_ICON[v.id];
+          const mark = paths ? icon(paths, "hidden size-3.5 shrink-0 group-aria-selected:text-brand-ink lg:block") : "";
+          return `<button type="button" role="tab" id="tab-${v.id}" aria-controls="board-panel" data-view="${v.id}">${mark}${v.label}</button>`;
+        }).join("");
+        const name = `<span role="presentation" class="w-36 shrink-0 self-center pr-2 text-[12px] font-semibold leading-tight text-muted">${label}<span class="block font-normal">${hint}</span></span>`;
+        return ranking ? `<div role="presentation" class="border-b border-line"><div role="presentation" data-row class="-mb-px flex items-end gap-1 overflow-x-auto">${name}${buttons}</div></div>` : `<div role="presentation" data-row class="flex items-center gap-1 overflow-x-auto border-b border-line py-1.5">${name}${buttons}</div>`;
+      }).join("")}
     </div>
   </div>
   <div id="board-panel" role="tabpanel">
   <div class="mt-3 flex items-center gap-2 sm:mt-4 sm:flex-wrap sm:gap-x-4 sm:gap-y-3">
     <label for="board-view" class="shrink-0 text-[13px] font-semibold text-ink-2 sm:hidden">View</label>
     <select id="board-view" class="min-h-10 max-w-[43%] rounded-lg border border-muted/80 bg-surface px-2 text-[14px] font-semibold sm:hidden">
-      ${TAB_GROUPS.map(([label, ranking]) => `<optgroup label="${label}">${D.views.filter((v) => !!v.ranking === ranking).map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join("")}</optgroup>`).join("")}
+      ${TAB_GROUPS.map(([label, hint, ranking]) => `<optgroup label="${label}, ${hint}">${D.views.filter((v) => !!v.ranking === ranking).map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join("")}</optgroup>`).join("")}
     </select>
     <label class="relative block min-w-0 flex-1 sm:w-64 sm:flex-none">
       <span class="sr-only">Search models</span>
@@ -756,10 +781,10 @@ function selectView(id) {
 }
 
 // The ranking metric leads every view, so the rank is always explained.
-const viewKeys = (view, rankKey) => [rankKey, ...view.columns.filter((k) => k !== rankKey && (view.ranking || shownCol(k)) && !(S.proto === "v2" && S.relax && COL[k].relaxed === "none"))];
+const viewKeys = (view, rankKey) => [rankKey, ...view.columns.filter((k) => k !== rankKey && !(S.proto === "v2" && S.relax && COL[k].relaxed === "none"))];
 
-// The tab bar's two groups, ranking tabs first, then metric tabs.
-const TAB_GROUPS = [["Ranking", true], ["Metrics, not in the ranking", false]];
+// The tab bar's two rows, ranking tabs first, then metric tabs, each with its label and hint.
+const TAB_GROUPS = [["Rankings", "each tab sets the order", true], ["Metrics", "in SUN + mSUN order", false]];
 
 const pillClass = (on) => `rounded-full border px-3 py-1 text-[14px] font-semibold ${on ? "border-brand bg-brand-soft text-brand-ink" : "border-line-2 bg-surface text-ink-2 hover:border-brand"}`;
 
@@ -785,6 +810,7 @@ function updateBoard() {
     b.className = pillClass(g === S.group);
     $("[data-count]", b).textContent = models.filter((r) => keep(r, "group") && (g === "All" || r.group === g)).length;
   }
+  syncRelax();
   for (const b of $$("#kinds [data-kind]")) {
     const k = b.dataset.kind;
     b.setAttribute("aria-pressed", k === S.kind);
@@ -798,11 +824,14 @@ function updateBoard() {
     const on = v.id === S.view;
     b.setAttribute("aria-selected", on);
     b.tabIndex = on ? 0 : -1;
-    b.className = `group inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[14px] font-semibold ${on ? "border-brand text-ink" : "border-transparent text-muted hover:text-ink"}`;
+    const soft = v.id === "overview" && !D.views.find((x) => x.id === S.view).ranking;
+    b.className = v.ranking
+      ? `group inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[14px] font-semibold ${on ? "border-brand text-ink" : soft ? "border-line-2 text-ink-2 hover:text-ink" : "border-transparent text-muted hover:text-ink"}`
+      : `whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-semibold ${on ? "bg-track text-ink" : "text-muted hover:bg-track hover:text-ink"}`;
   }
   $("#board-view").value = view.id;
   $("#board-panel").setAttribute("aria-labelledby", `tab-${view.id}`);
-  const tabs = $("#tabs");
+  const tabs = $("[aria-selected=true]", $("#tabs")).closest("[data-row]");
   if (tabs.scrollWidth > tabs.clientWidth) {
     const active = $("[aria-selected=true]", tabs).getBoundingClientRect();
     const bounds = tabs.getBoundingClientRect();
@@ -890,6 +919,8 @@ function updateBoard() {
   const nMissing = rows.filter((r) => !r.baseline && !partial(r) && r.values[rk] == null).length;
   $("#caption").innerHTML = [
     `<strong class="font-semibold text-ink">Ranked by ${esc(COL[rk].label)} ${arrow(COL[rk].dir)}</strong>`,
+    S.proto === "v2" ? `<strong class="font-semibold text-ink">${S.relax ? "Relaxed" : "Raw"}</strong>` : "",
+    S.proto === "v2" && S.relax && view.columns.some((k) => COL[k].relaxed === "none") ? "Known once relaxed shows under Raw only" : "",
     `<strong class="font-semibold text-ink">${esc(S.group === "All" ? "All training sets" : S.group)}${S.kind === "All" ? "" : ` · ${esc(kindText)}`}</strong>`,
     `${ranked.length} ranked${S.q.trim() ? `, ${rows.length - nBase} matching` : ""}`,
     nMissing ? `${nMissing} without a recorded sampling time, not ranked` : "",
@@ -904,13 +935,16 @@ function updateBoard() {
   markPicked();
 }
 
-// Picked rows are tinted and carry their compare color on the left edge.
+// Rows on the chart carry their color on the left edge, and rows the reader added are tinted too.
 function markPicked() {
+  const ids = chartIds();
   for (const tr of $$("#table tbody tr[data-row]")) {
-    const i = S.picked.indexOf(tr.dataset.row);
-    tr.classList.toggle("picked", i >= 0);
-    tr.style.setProperty("--pick", i >= 0 ? pickColor(i) : "");
-    $("[data-pick]", tr).setAttribute("aria-pressed", i >= 0);
+    const id = tr.dataset.row;
+    const on = ids.includes(id);
+    tr.classList.toggle("picked", on);
+    tr.style.setProperty("--pick", on ? pickColor(slotOf(id)) : "");
+    tr.style.setProperty("--picked", on && !S.own.has(id) ? "transparent" : "");
+    $("[data-pick]", tr).setAttribute("aria-pressed", on);
   }
   renderTray();
   renderProfile();
@@ -918,17 +952,15 @@ function markPicked() {
 
 // ---------- profile (radar) ----------
 
-// Each axis is one column on a fixed 0 to 1 scale, outward better, so a shape never depends on the other runs.
-// Rates and coverage keep their natural scale. Energy and time, which have none, are ½ at a fixed anchor, 0.1 eV/atom and 10 GPU-hours per 10,000 structures.
+// Six axes, each on a fixed 0 to 1 scale with better outward, so a shape never depends on the other runs.
+// SUN + mSUN is a rate, the tab axes are the share of it each preset tab keeps, and energy and time are ½ at 0.1 eV/atom and 10 GPU-hours per 10,000 structures.
 const kept = (k) => (r) => (r.values.sun_msun > 0 && r.values[k] != null ? r.values[k] / r.values.sun_msun : null);
 const AXES = [
   ["sun_msun", "SUN + mSUN", (r) => r.values.sun_msun / 100, "0 to 100%"],
-  ["composition", "Composition", kept("composition"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
-  ["symmetry", "Symmetry", kept("symmetry"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
+  ["composition", "Composition drift", kept("composition"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
+  ["symmetry", "Symmetry drift", kept("symmetry"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
   ["novel_chemistry", "Novel chemistry", kept("novel_chemistry"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
   ["ehull", "Low energy", (r) => (r.values.ehull == null ? null : 1 / (1 + Math.max(r.values.ehull, 0) / 0.1)), "0 eV/atom at the edge, 0.1 halfway"],
-  ["js", "Close to LeMat-Bulk", (r) => 1 - r.values.js, "1 minus the distance, so distance 0 is at the edge. The distance is at most 0.83, so no run reaches the centre"],
-  ["space_group", "Space-group coverage", (r) => r.values.space_group, "all 230 space groups at the edge"],
   ["gpu_hours", "Fast", (r) => r.values.grade_speed, "no time at the edge, 10 GPU-hours per 10,000 structures halfway"],
 ];
 
@@ -973,16 +1005,18 @@ function radar(marks) {
 // The picked runs, or the top five of the current ranking until a row is picked.
 function renderProfile() {
   const rk = boardKey();
-  const { ranked, rank } = boardRows(rk);
-  const picked = S.picked.map((id) => RUN[id]);
-  const runs = picked.length ? picked : ranked.slice(0, PICK_MAX);
-  $("#profile").innerHTML = `<h2 class="font-display text-lg font-semibold">${picked.length ? "Your picks" : `${COL[rk].experimental ? `${FLASK} ` : ""}Top ${runs.length}: ${esc(COL[rk].label)}`}</h2>
-    <p class="text-[13px] text-muted">${picked.length ? "Further out is better on every axis." : "Further out is better. Click rows in the table to draw other models."}</p>
+  const { rank } = boardRows(rk);
+  const mine = S.picked.length > 0;
+  const runs = chartIds().map((id) => RUN[id]);
+  const mode = S.proto === "v2" ? ` · ${S.relax ? "Relaxed" : "Raw"}` : "";
+  $("#profile").innerHTML = `<div class="flex items-baseline justify-between gap-3"><h2 class="font-display text-lg font-semibold">${mine ? "Your picks" : `${COL[rk].experimental ? `${FLASK} ` : ""}Top ${runs.length}: ${esc(COL[rk].label)}`}${mode}</h2>${mine ? `<button type="button" data-unpick="*" class="shrink-0 text-[13px] font-semibold text-brand-ink hover:underline">Top 5</button>` : ""}</div>
+    <p class="text-[13px] text-muted">${S.full ? "5 at most. Remove one to add another." : "Further out is better. Click rows to add models, × to remove."}</p>
     ${runs.length ? "" : `<p class="py-16 text-center text-[14px] text-muted">No ranked model matches the filters.</p>`}
-    <div class="mt-2 items-center gap-5 sm:flex lg:block xl:flex"><div class="min-w-0 flex-1">${runs.length ? radar(runs.map((run, i) => ({ run, color: pickColor(i) }))) : ""}</div>
-    <ul class="space-y-2 text-[14px] max-sm:mt-2 sm:w-48 sm:shrink-0 lg:mt-2 lg:w-auto xl:mt-0 xl:w-48">${runs
-      .map((r, i) => `<li class="flex items-center gap-2"><span class="h-0.5 w-5 shrink-0 rounded-full" style="background:${pickColor(i)}"></span><span class="min-w-0 leading-tight lg:flex lg:items-baseline lg:gap-2 xl:block"><a href="#/m/${r.id}" class="block truncate font-semibold text-ink no-underline hover:underline">${esc(r.model)}</a><span class="block truncate text-[12px] text-muted">${esc(trainingText(r))}</span></span><span class="num ml-auto shrink-0 text-ink-2"${tipAttr(COL[rk].label)}>${fmt(rk, r.values[rk])}</span><span class="num w-7 shrink-0 text-right text-[12px] text-muted">${rank.has(r.id) ? `#${rank.get(r.id)}` : "—"}</span></li>`)
-      .join("")}</ul></div>`;
+    <div class="mt-2 items-center gap-5 sm:flex lg:block xl:flex"><div class="min-w-0 flex-1">${runs.length ? radar(runs.map((run) => ({ run, color: pickColor(slotOf(run.id)) }))) : ""}</div>
+    <ul class="space-y-2 text-[14px] max-sm:mt-2 sm:w-60 sm:shrink-0 lg:mt-2 lg:w-auto xl:mt-0">${runs
+      .map((r) => `<li class="flex items-center gap-2"><span class="h-0.5 w-5 shrink-0 rounded-full" style="background:${pickColor(slotOf(r.id))}"></span><span class="min-w-0 leading-tight lg:flex lg:items-baseline lg:gap-2 xl:block"><a href="#/m/${r.id}" class="block truncate font-semibold text-ink no-underline hover:underline">${esc(r.model)}</a><span class="block truncate text-[12px] text-muted">${esc(trainingText(r))}</span></span><span class="num ml-auto shrink-0 text-ink-2"${tipAttr(COL[rk].label)}>${fmt(rk, r.values[rk])}</span><span class="num w-7 shrink-0 text-right text-[12px] text-muted">${rank.has(r.id) ? `#${rank.get(r.id)}` : "—"}</span><button type="button" data-unpick="${r.id}" class="grid size-5 shrink-0 place-items-center rounded-full text-muted hover:bg-track" aria-label="Remove ${esc(r.model)}">×</button></li>`)
+      .join("")}</ul></div>
+    ${!mine && runs.length > 1 ? `<a href="#/compare/${runs.map((r) => r.id).join("/")}" class="mt-3 inline-block text-[13px] font-semibold text-brand-ink no-underline hover:underline">Compare these ${runs.length} →</a>` : ""}`;
 }
 
 // The header row sticks under the site header, unless the table has to scroll sideways:
@@ -1019,7 +1053,7 @@ function legendCards(rankKey, hasRates) {
       ${S.proto === "v1" ? item(muted("pre-relaxed"), "Relaxed before submission, so its relaxation RMSD can't be compared with raw runs.") : ""}
       ${item(muted("1,000 structures"), S.proto === "v2" ? "Fewer attempts than protocol v2 asks for. Shown greyed and not ranked." : "Fewer structures than the protocol asks for. Rates use this smaller count, so the margin of error is wider.")}
       ${item(`<span class="block rounded px-1.5 text-ink-2 baseline-swatch">baseline</span>`, "Dataset samples and simple non-ML generators. Shown for reference, not ranked.")}
-      ${S.exp || COL[boardKey()].experimental ? item(FLASK, "Experimental: not an agreed benchmark number yet.") : ""}
+      ${viewKeys(D.views.find((v) => v.id === S.view), rankKey).some((k) => COL[k].experimental) ? item(FLASK, "Experimental: not an agreed benchmark number yet.") : ""}
     </ul></div>
   <div class="rounded-xl border border-line bg-surface p-4 text-[13px] text-ink-2"><h3 class="font-display text-[14px] font-semibold text-ink">Reading the table</h3>
     <ul class="mt-2 list-disc space-y-1.5 pl-4">
@@ -1039,7 +1073,7 @@ function renderTray() {
   const n = S.picked.length;
   tray.classList.toggle("hidden", !n);
   if (!n) return;
-  const chip = (id, i) => `<span class="inline-flex items-center gap-1.5 rounded-full border border-line-2 bg-surface py-0.5 pr-1 pl-1 text-[13px]">${pickBadge(i, "size-4 text-[10px]")}<span${tipAttr(fullName(RUN[id]))}>${esc(RUN[id].model)}</span>
+  const chip = (id) => `<span class="inline-flex items-center gap-1.5 rounded-full border border-line-2 bg-surface py-0.5 pr-1 pl-1 text-[13px]">${pickBadge(slotOf(id), "size-4 text-[10px]")}<span${tipAttr(fullName(RUN[id]))}>${esc(RUN[id].model)}</span>
       <button type="button" data-unpick="${id}" class="grid size-5 place-items-center rounded-full text-muted hover:bg-track" aria-label="Remove ${esc(RUN[id].model)}">×</button></span>`;
   const note = n < 2 ? "click another row" : n === PICK_MAX ? `${PICK_MAX} at most` : "";
   tray.innerHTML = `<div class="mx-auto mb-3 flex max-w-6xl flex-wrap items-center gap-2 rounded-2xl border border-line-2 bg-raised px-4 py-2.5 shadow-xl sm:w-fit">
@@ -1108,8 +1142,14 @@ app.addEventListener("click", (e) => {
   }
   if (row && !getSelection().toString()) {
     const id = row.dataset.row;
-    if (S.picked.includes(id)) S.picked = S.picked.filter((x) => x !== id);
-    else if (S.picked.length < PICK_MAX) S.picked = [...S.picked, id];
+    const ids = chartIds();
+    const rank = boardRows(boardKey()).rank;
+    const out = ids.filter((x) => !S.own.has(x)).sort((a, b) => (rank.get(b) ?? Infinity) - (rank.get(a) ?? Infinity))[0];
+    S.full = !ids.includes(id) && ids.length >= PICK_MAX && !out;
+    if (ids.includes(id)) setPicked(ids.filter((x) => x !== id));
+    else if (ids.length < PICK_MAX) setPicked([...ids, id]);
+    else if (out) setPicked(ids.map((x) => (x === out ? id : x)));
+    if (!ids.includes(id) && !S.full) S.own.add(id);
     return markPicked();
   }
   const t = e.target.closest("[data-group],[data-kind],[data-view],[data-sort],[data-unpick],[data-rank],[data-profile]");
@@ -1133,7 +1173,8 @@ app.addEventListener("click", (e) => {
     if (e.detail) hideTip();
     return;
   } else if (t.dataset.unpick) {
-    S.picked = t.dataset.unpick === "*" ? [] : S.picked.filter((id) => id !== t.dataset.unpick);
+    S.full = false;
+    setPicked(t.dataset.unpick === "*" ? [] : chartIds().filter((id) => id !== t.dataset.unpick));
     return markPicked();
   }
   updateBoard();
@@ -1308,7 +1349,6 @@ function renderModel(id, query) {
       .map(
         (column) =>
           `<div>${column
-            .map(([title, keys]) => [title, keys.filter(shownCol)])
             .filter(([, keys]) => keys.length)
             .map(([title, keys]) => `<div class="mb-4"><h3 class="text-[12px] font-semibold uppercase tracking-wide text-muted">${title}</h3>${stripRows(keys)}</div>`)
             .join("")}</div>`,
@@ -1353,9 +1393,9 @@ function renderModel(id, query) {
     if (e.target.value) location.hash = `#/compare/${r.id}/${e.target.value}`;
   });
   $("#run-csv").addEventListener("click", () =>
-    saveCsv(`lemat-genbench_${r.id}.csv`, [
+    saveCsv(`lemat-genbench_${r.id}${r.protocol === "v2" ? (S.relax ? "_relaxed" : "_raw") : ""}.csv`, [
       ["metric", "unit", "value", "count", "experimental"],
-      ...D.columns.filter((c) => shownCol(c.key)).map((c) => [c.label, c.unit, v[c.key], r.counts[c.key], c.experimental]),
+      ...D.columns.filter((c) => !(r.protocol === "v2" && S.relax && c.relaxed === "none")).map((c) => [c.label, c.unit, v[c.key], r.counts[c.key], c.experimental]),
     ]),
   );
   if (r.structures?.url) return renderStats(r, query);
@@ -1461,7 +1501,7 @@ function renderCompare(ids) {
   ${card(
     `${h2("Metric by metric", `Dots are the other ${peers.label}; the better end is on the right. ${two ? "≈ marks a rate difference within its 95% interval." : "The best value among these models is in bold."}`)}
     <div class="${gridCls} mt-3 pb-1 text-[12px] font-semibold text-muted" ${grid}><span class="${two ? "" : "max-sm:hidden"}"></span><span class="max-sm:hidden"></span>${runs.map((_, i) => `<span class="flex justify-end">${pickBadge(i)}</span>`).join("")}${two ? `<span class="hidden text-right sm:block">A − B, better</span>` : ""}</div>
-    ${COMPARE_ROWS.map(([title, keys]) => [title, keys.filter(shownCol)])
+    ${COMPARE_ROWS
       .filter(([, keys]) => keys.length)
       .map(([title, keys]) => `<h3 class="mt-4 text-[12px] font-semibold uppercase tracking-wide text-muted">${title}</h3>${keys.map(row).join("")}`)
       .join("")}`,
@@ -1537,7 +1577,7 @@ const FIELDS = {
   recipe_url: { group: "Route", type: "url", when: [(m) => m.route === "script", "with route: script"], forbid: true, label: "Recipe link", hint: "A public repository or archive, or a private repository or image shared with LeMat-GenBench. The link is never published.", placeholder: "https://github.com/…" },
   // The board's model column is sized for 25 characters and the RL chip (modelCell).
   model_name: { group: "Model", type: "string", required: true, maxLength: 25, label: "Model name", hint: "As the board will show it; up to 25 characters.", placeholder: "MyModel-v2" },
-  family: { group: "Model", type: "enum", values: ["llm", "autoregressive", "diffusion", "flow", "other"], labels: { llm: "LLM on crystal text", autoregressive: "Autoregressive (Wyckoff or symmetry tokens)", diffusion: "Diffusion", flow: "Flow (flow matching, interpolants)", other: "Other" }, required: true, label: "Family" },
+  family: { group: "Model", type: "enum", values: ["autoregressive", "diffusion", "flow", "other"], labels: { autoregressive: "Autoregressive (crystal text, Wyckoff or symmetry tokens)", diffusion: "Diffusion", flow: "Flow (flow matching, interpolants)", other: "Other" }, required: true, label: "Family" },
   family_note: { group: "Model", type: "string", when: [(m) => m.family === "other", "with family: other"], label: "Model type", placeholder: "which kind of model" },
   training_set: { group: "Model", type: "enum", values: ["mp-20", "alex-mp-20", "other"], labels: { "mp-20": "MP-20", "alex-mp-20": "Alex-MP-20", other: "Other" }, required: true, label: "Training set" },
   training_set_note: { group: "Model", type: "string", when: [(m) => m.training_set === "other", "with training_set: other"], label: "Training data", placeholder: "which data" },
@@ -1992,7 +2032,7 @@ function renderAbout() {
     <h1 class="mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl">What LeMat-GenBench measures</h1>
     <div class="mt-4 space-y-4 text-[15px] text-ink-2">
       <p>LeMat-GenBench is a benchmark for generative models of inorganic crystals, by <a href="https://lematerial.org">LeMaterial</a>. It asks how many generated structures are <strong class="text-ink">stable, unique and novel</strong>, and reports the energies, distribution distances, diversity and supply risk of the whole set. It is described in the <a href="${paper}" class="inline-flex items-center gap-1.5">${linkIcon(paper)}LeMat-GenBench paper</a> (spotlight at the <a href="https://openreview.net/forum?id=ZfPGcTfDWn">NeurIPS 2025 AI4Mat workshop</a>); the code is on <a href="https://github.com/LeMaterial/lemat-genbench" class="inline-flex items-center gap-1.5">${GITHUB_ICON}GitHub</a>.</p>
-      <p>This board is the revamp of the <a href="${leaderboard}" class="inline-flex items-center gap-1.5">${linkIcon(leaderboard)}current leaderboard</a>: the same metrics and ranking, its runs under protocol v1 and new runs under protocol v2, with the provenance and family of each model, views by metric family, model pages, comparisons and a new submission protocol with raw structures only. New metrics are shown behind the Experimental switch.</p>
+      <p>This board is the revamp of the <a href="${leaderboard}" class="inline-flex items-center gap-1.5">${linkIcon(leaderboard)}current leaderboard</a>: the same metrics and ranking, its runs under protocol v1 and new runs under protocol v2, with the provenance and family of each model, views by metric family, model pages, comparisons and a new submission protocol with raw structures only. New metrics carry a flask mark.</p>
     </div>
 
     <h2 class="mt-10 font-display text-xl font-semibold">Ranking</h2>
@@ -2001,6 +2041,7 @@ function renderAbout() {
       ${tex(String.raw`p \pm 1.96\sqrt{\frac{p\,(1-p)}{n}},`, true)}
       <p>and a row is marked ≈ when it is within the 95% interval of its difference from the row ranked above: ${tex(String.raw`|p_1 - p_2| < 1.96\sqrt{\mathrm{SE}_1^2 + \mathrm{SE}_2^2}`)}.</p>
       <p>Composition, Symmetry and Novel chemistry rank by what each leaves of SUN + mSUN, with the same binomial interval and ≈ rule. <strong class="text-ink">SUN only</strong>, the stable structures alone, is a column of Discovery.</p>
+      <p>Under Relaxed the interval covers sampling only. The three energy models can disagree by several times more than that, and each model's value is in the hover of the cell. Their rankings mostly agree.</p>
       <p>The radar draws the top five models, or the rows you pick. Every axis has a fixed scale with the better end outside, so a model's shape does not change with the models next to it.</p>
       <p>Ranks are counted among the rows the training set, family and switches keep, so hiding RL-tuned runs gives a ranking of the others. Search does not change ranks. Baselines are shown for reference and never ranked.</p>
     </div>
@@ -2034,7 +2075,7 @@ function renderAbout() {
 
     <h2 class="mt-10 flex items-center gap-2 font-display text-xl font-semibold">${FLASK} Experimental metrics</h2>
     <div class="mt-3 space-y-3 text-[15px] text-ink-2">
-      <p>The Experimental switch at the top of every page shows new metrics that are not agreed benchmark results yet. Each carries the flask mark in its header and tooltip.</p>
+      <p>New metrics that are not agreed benchmark results yet carry the flask mark in their header and tooltip. That includes the columns of the three preset tabs.</p>
     </div>
     <div class="mt-3 overflow-x-auto"><table class="w-full min-w-[30rem] text-[14px]">
       <thead><tr class="text-left text-[12px] text-muted"><th class="pb-1.5 pr-4 font-semibold">Metric</th><th class="pb-1.5 font-semibold">Status</th></tr></thead>
@@ -4232,6 +4273,7 @@ function route({ keepScroll = false } = {}) {
   const saved = changed && pagePositions.get(key);
   let ready;
   app.dataset.page = page;
+  syncRelax();
   SV.view?.destroy();
   SV.view = null;
   SV.active = page === "s";
@@ -4255,7 +4297,7 @@ function route({ keepScroll = false } = {}) {
       setProto(saved.scoring.proto);
       setRelax(saved.scoring.relax);
     }
-    if (saved?.scoring?.proto === S.proto) S.picked = saved.scoring.picked;
+    if (saved?.scoring?.proto === S.proto) setPicked(saved.scoring.picked);
     renderBoard();
   } else if (page === "m") ready = renderModel(parts[1], query);
   else if (page === "s") {
@@ -4316,7 +4358,7 @@ async function main() {
     else route();
   });
   setRelax(S.relax);
-  $("#relax").addEventListener("click", (e) => {
+  document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-relax]");
     if (!b || (b.dataset.relax === "relaxed") === S.relax) return;
     setRelax(b.dataset.relax === "relaxed", true);
@@ -4325,18 +4367,6 @@ async function main() {
     else route({ keepScroll: true });
   });
   syncProto();
-  const exp = $("#exp");
-  const syncExp = () => {
-    exp.setAttribute("aria-pressed", S.exp);
-    exp.className = `ml-1 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[13px] font-semibold ${S.exp ? "border-warn-ink/40 bg-warn-bg text-warn-ink" : "border-line-2 text-ink-2 hover:bg-track"}`;
-  };
-  exp.addEventListener("click", () => {
-    S.exp = !S.exp;
-    store.set("exp", S.exp);
-    syncExp();
-    route({ keepScroll: true });
-  });
-  syncExp();
   const header = $("body > header");
   new ResizeObserver(() => {
     document.documentElement.style.setProperty("--site-header-height", `${header.offsetHeight}px`);

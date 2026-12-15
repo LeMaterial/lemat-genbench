@@ -192,7 +192,7 @@ DERIVED = {
     "chem_repeats": ("Then to repeated prototypes", "%", 1, "discovery", 1, "Share of the SUN + mSUN lost, after swaps, to repeated prototypes. Two structures match when pymatgen's StructureMatcher fits them with element labels ignored (an anonymous match, both ways round), at the same tolerances as swaps, and structures linked by such matches, directly or through others, share a prototype. A prototype the run makes n times keeps 1/n per member, so each counts once."),
     "novel_chemistry": ("Novel chemistry", "%", 1, "discovery", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
     "drop_2500": ("Drop from 2,500", "%", 1, "discovery", 1, "How much SUN + mSUN falls from a random 2,500 of the run's attempts to all of them, as a share of the 2,500 value. The 2,500 value is the mean over every such sample, so the drop comes only from the run repeating its own discoveries. More attempts would likely drop it further. The hover gives how many discoveries repeat an earlier one. Faded when the drop is under 1%. Relaxed values average the three energy models."),
-    "novelty_lost": ("Lost to relaxation", "%", 1, "discovery", 1, "Raw only. Share of the raw SUN + mSUN that stops being novel once relaxed, because the energy model moves it onto a LeMat-Bulk structure. A structure counts for the share of the three energy models that do this. The small grey number is the SUN + mSUN left, per 100 attempts."),
+    "novelty_lost": ("Known once relaxed", "%", 1, "discovery", 2, "Raw only. Raw SUN + mSUN per 100 attempts that is no longer novel once relaxed, because the energy model moves it onto a LeMat-Bulk structure. A structure counts for the share of the three energy models that do this. The small grey number is the same loss as a share of SUN + mSUN. Under Relaxed these structures are not in SUN + mSUN, and those that match nothing in the training set can count as rediscoveries."),
     "rediscoveries": ("Rediscoveries", "%", 0, "discovery", 2, "Valid, stable or metastable, unique structures that match LeMat-Bulk but nothing in the run's training set (train and validation splits), per 100 attempts. Shown next to SUN + mSUN, not added to it. Only comparable between runs trained on the same data."),
     "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board."),
     "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board."),
@@ -203,9 +203,9 @@ VIEWS = [
     # The main tab ranks by SUN + mSUN, then shows what each preset tab leaves of it and the sampling cost.
     ("overview", "SUN + mSUN", "",
      ["sun_msun", "rediscoveries", "drop_2500", "novelty_lost", "composition", "symmetry", "novel_chemistry", "gpu_hours"]),
-    ("composition", "Composition", "Read left to right. First the SUN + mSUN lost to element counts the run uses more than its own training data (MP-20 or Alex-MP-20), then to elements. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
+    ("composition", "Composition drift", "Read left to right. First the SUN + mSUN lost to element counts the run uses more than its own training data (MP-20 or Alex-MP-20), then to elements. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
      ["comp_arity", "comp_elements", "composition"]),
-    ("symmetry", "Symmetry", "Read left to right. The SUN + mSUN lost to space groups the run fills more than its own training data (MP-20 or Alex-MP-20). Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
+    ("symmetry", "Symmetry drift", "Read left to right. The SUN + mSUN lost to space groups the run fills more than its own training data (MP-20 or Alex-MP-20). Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Runs trained on other data show —.",
      ["sym_space_group", "symmetry"]),
     ("chemistry", "Novel chemistry", "Read left to right. Easy swaps of known structures come out first, then each remaining prototype counts once. Every percentage is of SUN + mSUN, and the small grey number is what is left after that step. Each structure that stays is a new prototype or new chemistry in a known one.",
      ["chem_swaps", "chem_repeats", "novel_chemistry"]),
@@ -229,6 +229,7 @@ RANKING = ("overview", *RANK)  # tabs in the ranking group, the rest are metrics
 # Column groups drawn as a header row: (label, tooltip, columns).
 VIEW_GROUPS = {
     "overview": [
+        ("Beside SUN + mSUN", "Shown next to SUN + mSUN, not added to it or taken off it.", ["rediscoveries", "drop_2500", "novelty_lost"]),
         ("Left after each tab", "SUN + mSUN left after each preset tab's steps, per 100 attempts. The arrow is the rank change against SUN + mSUN, counting only runs clearly above or below it.", ["composition", "symmetry", "novel_chemistry"]),
     ],
     "discovery": [
@@ -809,14 +810,12 @@ def tab_check(df, terms):
 
 
 def novelty_lost(n, terms):
-    """Raw SUN + mSUN lost to structures that stop being novel once relaxed, from the tab terms."""
+    """Raw SUN + mSUN lost to structures that stop being novel once relaxed, per 100 attempts and as a share."""
     disc = terms["hits"]["raw"]
-    kept = len(disc) - sum(terms["lost"][a] for a in disc)
+    lost = sum(terms["lost"][a] for a in disc)
     return {
-        "novelty_lost": (-round(100 * (len(disc) - kept) / len(disc), 1) or 0.0)
-        if disc
-        else None,
-        "novelty_lost_left": round(100 * kept / n, 2),
+        "novelty_lost": -round(100 * lost / n, 2) or 0.0,
+        "novelty_lost_drop": (-round(100 * lost / len(disc), 1) or 0.0) if disc else None,
     }
 
 
@@ -1206,7 +1205,7 @@ PLAIN = {
     "chem_repeats": "The part lost because the model makes the same prototype again with other elements.",
     "novel_chemistry": "The discoveries left once easy swaps and repeated prototypes are taken out.",
     "drop_2500": "How much the model's discovery rate falls as it samples more, because it repeats itself.",
-    "novelty_lost": "The part of the discoveries that match a LeMat-Bulk entry once relaxed.",
+    "novelty_lost": "The discoveries per 100 attempts that match a LeMat-Bulk entry once relaxed.",
     "rediscoveries": "Known materials the model found without having seen them in training.",
     "n": "How many structures were submitted.",
     "gpu_hours": "How long sampling 10,000 structures took on a GPU.",
