@@ -213,3 +213,45 @@ def test_runner_calls_library_configure_hull_method(monkeypatch, runner):
         runner.main()
     load.assert_called_once_with("test")
     configure.assert_called_once_with(config)
+
+
+@pytest.mark.parametrize(
+    "settings, expected",
+    [
+        ({}, None),
+        ({"execution_mode": "batched"}, "highest"),
+        ({"execution_mode": "batched", "matmul_precision": "high"}, "high"),
+        ({"matmul_precision": None}, None),
+    ],
+)
+def test_runner_preserves_mode_dependent_precision_default(
+    monkeypatch, runner, settings, expected
+):
+    from lemat_genbench.preprocess.multi_mlip_preprocess import (
+        MultiMLIPStabilityPreprocessor,
+    )
+
+    class Configured(BaseException):
+        pass
+
+    def capture(**kwargs):
+        assert ("matmul_precision" in kwargs) == ("matmul_precision" in settings)
+        assert (
+            MultiMLIPStabilityPreprocessor(**kwargs).config.matmul_precision == expected
+        )
+        raise Configured
+
+    monkeypatch.setattr(runner, "MultiMLIPStabilityPreprocessor", capture)
+    monkeypatch.setattr(runner, "log_memory_usage", lambda *args, **kwargs: None)
+    with pytest.raises(Configured):
+        runner.run_remaining_preprocessors(
+            [object()],
+            {
+                "fingerprint": False,
+                "distribution": False,
+                "stability": True,
+                "embeddings": False,
+            },
+            {"preprocessor_config": settings},
+            "precision-default-test",
+        )

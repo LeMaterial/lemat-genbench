@@ -68,8 +68,9 @@ stability_settings:
 
 # Preprocessor configuration for multi-MLIP hull calculations
 preprocessor_config:
-  # The hull is computed with pymatgen's PhaseDiagram by default. linprog gives the same values
-  # (to about 1e-13 eV/atom) in milliseconds, without timeouts on many-element structures (see README).
+  # Per-structure mode defaults to PhaseDiagram; batched mode defaults to linprog.
+  # linprog gives the same values (to about 1e-13 eV/atom) in milliseconds,
+  # without timeouts on many-element structures (see README).
   # hull_method: linprog
   model_name: multi_mlip
   mlip_configs:
@@ -93,9 +94,19 @@ preprocessor_config:
   calculate_energy_above_hull: true  # This will use hull-specific calculations
   extract_embeddings: true
   timeout: 300
-  # Float32 matmul precision set after loading the models. null keeps whatever the loaders set
-  # (loading ORB turns TF32 on for all models). highest turns TF32 off and is recommended (see README).
-  matmul_precision: null
+  # Float32 matmul precision set after loading the models. Per-structure mode defaults to null
+  # (keep loader settings); batched mode defaults to highest (TF32 off) and rejects null.
+  # matmul_precision: highest
+  execution_mode: per_structure  # or batched: one model at a time, model calls batched
+  batched:  # used only in batched mode
+    # Workers share free GPU memory after a reserve; fewer workers run if needed.
+    # Memory failures retry once in a final worker with the whole GPU; losses warn.
+    workers_per_model: 8  # maximum worker processes per model
+    structures_per_worker: 16  # single-point batch size and relaxations in flight
+    # auto uses the memory share; an integer sets the initial budget, null starts without one.
+    max_atoms_per_worker: auto  # a larger structure runs alone
+    uma_fixes: true  # faster UMA batching; false keeps fairchem's code
+    max_requests: 1000  # model requests per relaxation before it is recorded as failed
 
 # Reporting configuration
 reporting:
