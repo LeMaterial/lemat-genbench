@@ -54,6 +54,11 @@ warnings.filterwarnings("ignore", "No Pauling electronegativity", UserWarning)
 BUNDLES = LOCAL / "v2_runs"
 # materialite's raw and relaxed atoms per snapshot run: raw/<id>.csv.gz and relaxed/<id>.relaxed_structures.parquet
 PACKAGE = LOCAL / "materialite_samples_v1"
+# What the preset tabs read from each package set, one JSON per set, filled on the set's first build (tab_terms)
+TABS = LOCAL / "tabs"
+SUBSTITUTION_INDEX = LOCAL / "substitution_index"  # LeMat-Bulk under Tin's element maps, built on first use
+TRAINING_SPLITS = {"MP-20": LOCAL / "training/mp_20", "Alex-MP-20": LOCAL / "training/alex_mp_20"}  # train.csv, val.csv
+JOBS = 8  # worker processes for the cached per-run computations
 STANDARD_N = 2500  # structures per run in protocol v1
 PROTOCOLS = {"v1": 2500, "v2": 10000}
 TRAINING_GROUPS = ["MP-20", "Alex-MP-20"]  # anything else is "Other"
@@ -679,6 +684,72 @@ def drift(df, train):
     return out
 
 
+def tab_terms(sid, group):
+    """Swaps, prototype types and rediscoveries per view of one package set, with its novelty lost and budgets."""
+    path = TABS / f"{sid}.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    if not (PACKAGE / "per_attempt" / f"{sid}.parquet").exists():
+        return None
+    try:
+        from lemat_genbench.fingerprinting.reference_index import load_reference_dataset
+        from lemat_genbench.hacking import (
+            budgets,
+            novelty_loss,
+            package,
+            prototypes,
+            rediscoveries,
+            substitution,
+        )
+        from lemat_genbench.hacking import substitution_index as si
+        from lemat_genbench.references import LEMAT_BULK
+    except ImportError as e:
+        raise SystemExit(
+            f"{sid} has no file in {TABS}. Run the build once in the project environment, uv run python leaderboard/build_data.py ({e})"
+        )
+
+    # The index is built once per LeMat-Bulk revision, about 70 minutes on 12 CPUs
+    if not (SUBSTITUTION_INDEX / "meta.json").exists():
+        si.build_index(
+            load_reference_dataset(LEMAT_BULK.repo_id, LEMAT_BULK.config),
+            SUBSTITUTION_INDEX,
+            JOBS,
+        )
+    index = si.SubstitutionIndex(SUBSTITUTION_INDEX)
+    _, rows = substitution.substitution_set(
+        PACKAGE, sid, index, relaxed=True, jobs=JOBS
+    )
+    swaps = rows[(rows["map"] == "M2") & rows["matched"]]
+
+    # Rediscoveries need the run's training splits, so baselines and other sets get none
+    splits = TRAINING_SPLITS.get(group)
+    found = (
+        rediscoveries.set_rediscoveries(
+            PACKAGE, sid, [splits / "train.csv", splits / "val.csv"], JOBS
+        )[0]
+        if splits
+        else {}
+    )
+    # Swaps leave first, then the types, as on the Novel chemistry tab
+    views = {}
+    for view in rediscoveries.VIEWS:
+        s = sorted(int(a) for a in swaps.attempt[swaps.view == view])
+        views[view] = {
+            "swaps": s,
+            "types": prototypes.set_types(PACKAGE, sid, view, set(s), JOBS),
+            "rediscoveries": found.get(view),
+        }
+    table = package.per_attempt(PACKAGE, sid, columns=novelty_loss.COLUMNS)
+    out = {
+        "lost": [round(float(x), 4) for x in novelty_loss.lost_per_attempt(table)],
+        "budgets": budgets.set_rows(PACKAGE, sid),
+        "views": views,
+    }
+    TABS.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, default=float, separators=(",", ":")))
+    return out
+
+
 def package_geometry(df, sid):
     """Add a snapshot run's atoms from the geometry package, in the bundle layout (lattice rows and
     fractional coordinates flat). The package is plain data read as JSON and arrays, never as objects;
@@ -947,6 +1018,9 @@ def build_v2_run(sub, models, v1_papers, fields):
 
         for mode, v in drift(pd.read_parquet(sub["folder"] / "structures.parquet"), train).items():
             modes[mode]["values"].update(v)
+    # Every package set, baselines and private runs included, as drift
+    if "folder" in sub:
+        tab_terms(sub["folder"].name, run["group"])
     if run["structures"]["visibility"] == "public":
         export_structures(sub["folder"], run, modes["raw"]["counts"], modes["relaxed"])
     return run
