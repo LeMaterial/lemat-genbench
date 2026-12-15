@@ -43,7 +43,7 @@ const BASELINE_TIP = {
   nonml: "Baseline: structures from a non-ML generator. Not ranked.",
 };
 
-// Model families (not the score families above) and provenance tiers; see design.md.
+// Model families and provenance tiers, see design.md.
 const KINDS = ["autoregressive", "diffusion", "flow", "other", "unknown"];
 const KIND_LABEL = { autoregressive: "Autoregressive", diffusion: "Diffusion", flow: "Flow", other: "Other", unknown: "Not known" };
 const KIND_TIP = {
@@ -374,6 +374,7 @@ const S = {
   view: store.get("view", "overview"),
   baselines: store.get("baselines", true),
   rl: store.get("rl", true),
+  partial: store.get("partial", false),
   samples: store.get("samples", false),
   codeAndCheckpoint: store.get("codeAndCheckpoint", false),
   proto: store.get("proto", "v2"),
@@ -444,6 +445,7 @@ const hasCodeAndCheckpoint = (r) => isHttpLink(r.code) && isHttpLink(r.checkpoin
 function boardExclusion(r) {
   if (!S.samples && r.tier === "samples" && r.protocol !== "v2") return "Samples only is off";
   if (!S.rl && r.post_training === "rl") return "RL-tuned is off";
+  if (!S.partial && partial(r)) return "Smaller runs is off";
   if (S.codeAndCheckpoint && !hasCodeAndCheckpoint(r)) return "Code + checkpoint is on";
   return "";
 }
@@ -537,6 +539,9 @@ const pickBadge = (i, size = "size-5 text-[11px]") =>
 
 const sortedCls = (key) => (S.sort.key === key ? " sorted" : "");
 
+// A step of a preset tab's waterfall, any of its columns before the result.
+const isStep = (k) => D.views.some((v) => v.ranking && v.id !== "overview" && v.rank !== k && v.columns.includes(k));
+
 function headerCell(key, ctx, rowspan = 1) {
   const c = COL[key];
   const active = S.sort.key === key;
@@ -545,7 +550,7 @@ function headerCell(key, ctx, rowspan = 1) {
   const unit = ["eV/atom", "Å", "GB"].includes(c.unit) ? c.unit : "";
   // The caret shows the sort, or on hover the order a first click gives (best first). It hangs in the cell's padding.
   const caret = active ? (S.sort.dir < 0 ? "▾" : "▴") : c.dir < 0 ? "▴" : "▾";
-  const direction = arrow(c.dir);
+  const direction = isStep(key) ? "" : arrow(c.dir);
   // A name takes one line, or two when its column is narrow: it can break only at its most balanced space.
   // Short names stay whole, and so do names with a unit, which is their second line.
   const words = c.label.split(" ");
@@ -587,9 +592,9 @@ function dataCell(r, key, ctx) {
   // A penalty shows the SUN + mSUN left after it and a tab score its total drop, small and grey like the ranking value's interval.
   // The drop from 2,500 is faded under 1%, and its hover gives the repeated discoveries.
   const left = r.values[`${key}_left`], drop = r.values[`${key}_drop`], repeats = r.values[`${key}_repeats`];
-  const grey = v == null ? "" : left != null ? nf(left) : drop != null ? `${minus(nf(drop, 0))}%` : "";
-  const note = move && v != null ? moveMark(move) : grey ? `<span class="ml-1 inline-block w-11 text-left text-[12px] text-muted max-sm:hidden">${grey}</span><span class="block text-[12px] text-muted sm:hidden">${grey}</span>` : "";
-  const dim = r.values[`${key}_dim`] ? " opacity-45" : "";
+  const grey = v == null ? "" : left != null ? `→ ${nf(left)}` : drop != null ? `${minus(nf(drop, 0))}%` : "";
+  const note = move && v != null ? moveMark(move) : grey ? `<span class="ml-1 inline-block w-14 text-left text-[12px] text-muted max-sm:hidden">${grey}</span><span class="block text-[12px] text-muted sm:hidden">${grey}</span>` : "";
+  const dim = r.values[`${key}_dim`] ? " text-muted" : "";
   const hover = repeats != null && v != null ? [tip, `Repeated discoveries: ${int(repeats)}`].filter(Boolean).join("\n") : tip;
   return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}${dim}"${tipAttr(hover)}>${fmt(key, v)}${(left ?? repeats) != null && v != null ? "%" : ""}${note}</td>`;
 }
@@ -646,6 +651,7 @@ function renderBoard() {
     <div role="group" aria-label="Show" class="flex flex-wrap gap-1.5">
       ${toggle("show-rl", '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>', "RL-tuned", "RL-tuned\nModels tuned with a reward after pretraining. Hide them for a ranking of the others.")}
       ${toggle("show-samples", '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M10 12a2 2 0 1 1 2.5 1.9c-.3.1-.5.4-.5.8v.3"/><path d="M12 18h.01"/>', "Samples only", "")}
+      ${toggle("show-partial", '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>', "Smaller runs", "Smaller runs\nRuns with fewer attempts than the protocol asks for. Hidden by default. When shown they are greyed and not ranked.")}
       ${toggle("show-baselines", '<path d="M6 20v-8M12 20V6M18 20v-5"/><path d="M3 10h18" stroke-dasharray="2 3"/>', "Baselines", "Baselines\nDataset samples and non-ML generators, sorted with the models for reference and not ranked.")}
       ${toggle("show-code-checkpoint", LINK_ICON.Checkpoint, "Code + checkpoint", "Code + checkpoint\nShow only models with links to both their public code and model weights.")}
     </div>
@@ -654,16 +660,15 @@ function renderBoard() {
   <section id="profile" class="scroll-mt-20 self-start rounded-2xl border border-line bg-surface p-4 max-sm:mt-3 sm:p-5"></section>
   </div>
 
-  <div class="mt-6 hidden sm:block">
-    <div role="tablist" aria-label="View" id="tabs">
-      ${TAB_GROUPS.map(([label, hint, ranking]) => {
+  <div class="mt-6 hidden border-b border-line sm:block">
+    <div role="tablist" aria-label="View" id="tabs" data-row class="-mb-px flex items-end overflow-x-auto">
+      ${TAB_GROUPS.map(([label, hint, ranking], i) => {
         const buttons = D.views.filter((v) => !!v.ranking === ranking).map((v) => {
           const paths = VIEW_ICON[v.id];
           const mark = paths ? icon(paths, "hidden size-3.5 shrink-0 group-aria-selected:text-brand-ink lg:block") : "";
           return `<button type="button" role="tab" id="tab-${v.id}" aria-controls="board-panel" data-view="${v.id}">${mark}${v.label}</button>`;
         }).join("");
-        const name = `<span role="presentation" class="w-36 shrink-0 self-center pr-2 text-[12px] font-semibold leading-tight text-muted">${label}<span class="block font-normal">${hint}</span></span>`;
-        return ranking ? `<div role="presentation" class="border-b border-line"><div role="presentation" data-row class="-mb-px flex items-end gap-1 overflow-x-auto">${name}${buttons}</div></div>` : `<div role="presentation" data-row class="flex items-center gap-1 overflow-x-auto border-b border-line py-1.5">${name}${buttons}</div>`;
+        return `<div role="presentation" class="flex shrink-0 flex-col${i ? " ml-2 border-l border-line pl-2" : ""}"><span role="presentation" class="cursor-help self-start px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted"${tipAttr(`${label}\n${hint[0].toUpperCase()}${hint.slice(1)}.`)}>${label}</span><div role="presentation" class="flex gap-1">${buttons}</div></div>`;
       }).join("")}
     </div>
   </div>
@@ -680,7 +685,8 @@ function renderBoard() {
     </label>
     <button type="button" id="csv" class="text-[14px] font-semibold text-brand-ink hover:underline max-sm:hidden sm:ml-auto">Download this view (CSV)</button>
   </div>
-  <p id="view-desc" class="mt-3 text-[14px] text-ink-2" hidden></p>
+  <p id="view-facts" class="mt-3 text-[13px] text-muted"></p>
+  <p id="view-desc" class="mt-2 text-[14px] text-ink-2" hidden></p>
   <div id="compute-chart" class="mt-3 max-w-3xl rounded-xl border border-line bg-surface p-3" hidden></div>
 
   <div class="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 sm:mt-4"><p id="caption" class="text-[13px] text-ink-2"></p><p id="marks-key" class="text-[12px] text-muted empty:hidden"></p><p class="text-[12px] text-muted"><span class="sm:hidden">Tap rows to compare.</span><span class="hidden sm:inline">Click rows to compare up to ${PICK_MAX} models.</span></p><p id="table-scroll-hint" class="text-[12px] text-muted sm:hidden" hidden>Swipe for more metrics.</p></div>
@@ -698,6 +704,7 @@ function renderBoard() {
     ["show-baselines", "baselines"],
     ["show-rl", "rl"],
     ["show-samples", "samples"],
+    ["show-partial", "partial"],
     ["show-code-checkpoint", "codeAndCheckpoint"],
   ])
     $(`#${id}`).addEventListener("change", (e) => {
@@ -786,6 +793,19 @@ const viewKeys = (view, rankKey) => [rankKey, ...view.columns.filter((k) => k !=
 // The tab bar's two rows, ranking tabs first, then metric tabs, each with its label and hint.
 const TAB_GROUPS = [["Rankings", "each tab sets the order", true], ["Metrics", "in SUN + mSUN order", false]];
 
+// One grey line opens each tab: what a preset tab does to SUN + mSUN, what the tab compares with, and what Relaxed | Raw changes.
+function viewFacts(view, keys) {
+  const shown = keys.filter((k) => view.columns.includes(k));
+  const follow = shown.filter((k) => COL[k].relaxed !== "raw").map((k) => COL[k].label);
+  const same = shown.filter((k) => COL[k].relaxed === "raw").map((k) => COL[k].label);
+  const kind = view.ranking && view.id !== "overview" ? "Takes credit off SUN + mSUN" : "";
+  const n = follow.length;
+  const mode = S.proto !== "v2" ? "" : !n ? "Same under Relaxed and Raw" : same.length ? `Relaxed | Raw changes ${n} of ${shown.length} columns` : "Relaxed | Raw changes every column";
+  const tip = [n ? `Follows the switch: ${follow.join(", ")}` : "", same.length ? `Same in both: ${same.join(", ")}` : ""].filter(Boolean).join("\n");
+  const modeText = mode && tip ? `<span class="cursor-help underline decoration-dotted underline-offset-4"${tipAttr(tip)}>${esc(mode)}</span>` : esc(mode);
+  return [esc(kind), esc(view.ref), modeText].filter(Boolean).join(" · ");
+}
+
 const pillClass = (on) => `rounded-full border px-3 py-1 text-[14px] font-semibold ${on ? "border-brand bg-brand-soft text-brand-ink" : "border-line-2 bg-surface text-ink-2 hover:border-brand"}`;
 
 function updateBoard() {
@@ -825,9 +845,7 @@ function updateBoard() {
     b.setAttribute("aria-selected", on);
     b.tabIndex = on ? 0 : -1;
     const soft = v.id === "overview" && !D.views.find((x) => x.id === S.view).ranking;
-    b.className = v.ranking
-      ? `group inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[14px] font-semibold ${on ? "border-brand text-ink" : soft ? "border-line-2 text-ink-2 hover:text-ink" : "border-transparent text-muted hover:text-ink"}`
-      : `whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] font-semibold ${on ? "bg-track text-ink" : "text-muted hover:bg-track hover:text-ink"}`;
+    b.className = `group inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[14px] font-semibold ${on ? "border-brand text-ink" : soft ? "border-line-2 text-ink-2 hover:text-ink" : "border-transparent text-muted hover:text-ink"}`;
   }
   $("#board-view").value = view.id;
   $("#board-panel").setAttribute("aria-labelledby", `tab-${view.id}`);
@@ -843,6 +861,7 @@ function updateBoard() {
   for (const [id, n] of [
     ["show-rl", eligible.filter((r) => r.post_training === "rl").length],
     ["show-samples", samplesOnly.length],
+    ["show-partial", eligible.filter(partial).length],
     ["show-baselines", boardBaselines().length],
   ]) {
     $(`#${id}-label [data-count]`).textContent = n;
@@ -850,9 +869,11 @@ function updateBoard() {
   }
   $("#show-rl").checked = S.rl;
   $("#show-samples").checked = S.samples;
+  $("#show-partial").checked = S.partial;
   $("#show-code-checkpoint").checked = S.codeAndCheckpoint;
   $("#show-code-checkpoint-label [data-count]").textContent = models.filter((r) => keep(r) && hasCodeAndCheckpoint(r)).length;
   $("#show-baselines").checked = S.baselines;
+  $("#view-facts").innerHTML = viewFacts(view, keys);
   $("#view-desc").textContent = view.description;
   $("#view-desc").hidden = !view.description;
   $("#filters").classList.toggle("max-sm:hidden", !S.filters);
@@ -866,6 +887,7 @@ function updateBoard() {
     S.rl ? "" : "no RL",
     S.samples && !S.codeAndCheckpoint ? "samples only shown" : "",
     S.baselines ? "" : "no baselines",
+    S.partial ? "smaller runs shown" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -923,7 +945,7 @@ function updateBoard() {
     S.proto === "v2" && S.relax && view.columns.some((k) => COL[k].relaxed === "none") ? "Known once relaxed shows under Raw only" : "",
     `<strong class="font-semibold text-ink">${esc(S.group === "All" ? "All training sets" : S.group)}${S.kind === "All" ? "" : ` · ${esc(kindText)}`}</strong>`,
     `${ranked.length} ranked${S.q.trim() ? `, ${rows.length - nBase} matching` : ""}`,
-    nMissing ? `${nMissing} without a recorded sampling time, not ranked` : "",
+    nMissing ? `${nMissing} without a value, not ranked` : "",
     hasRates ? "rates in %" : "",
     S.sort.key === rk && S.sort.dir === bestFirst(rk) ? "" : `sorted by ${esc(modelSorted ? "model name" : COL[S.sort.key].label)} ${S.sort.dir < 0 ? "▾" : "▴"}`,
   ]
@@ -2040,11 +2062,14 @@ function renderAbout() {
       <p>The SUN + mSUN tab and the metric tabs rank by <strong class="text-ink">SUN + mSUN</strong>, the share of all submitted structures that are stable or metastable, unique and novel. Its 95% interval is binomial,</p>
       ${tex(String.raw`p \pm 1.96\sqrt{\frac{p\,(1-p)}{n}},`, true)}
       <p>and a row is marked ≈ when it is within the 95% interval of its difference from the row ranked above: ${tex(String.raw`|p_1 - p_2| < 1.96\sqrt{\mathrm{SE}_1^2 + \mathrm{SE}_2^2}`)}.</p>
-      <p>Composition, Symmetry and Novel chemistry rank by what each leaves of SUN + mSUN, with the same binomial interval and ≈ rule. <strong class="text-ink">SUN only</strong>, the stable structures alone, is a column of Discovery.</p>
+      <p>Composition drift, Symmetry drift and Novel chemistry rank by what each leaves of SUN + mSUN, with the same binomial interval and ≈ rule. <strong class="text-ink">SUN only</strong>, the stable structures alone, is a column of Discovery.</p>
       <p>Under Relaxed the interval covers sampling only. The three energy models can disagree by several times more than that, and each model's value is in the hover of the cell. Their rankings mostly agree.</p>
       <p>The radar draws the top five models, or the rows you pick. Every axis has a fixed scale with the better end outside, so a model's shape does not change with the models next to it.</p>
       <p>Ranks are counted among the rows the training set, family and switches keep, so hiding RL-tuned runs gives a ranking of the others. Search does not change ranks. Baselines are shown for reference and never ranked.</p>
     </div>
+
+    <h2 class="mt-10 font-display text-xl font-semibold">How the tabs work</h2>
+    <div class="mt-3 space-y-3 text-[15px] text-ink-2"><p>The tabs sit in two rows. Rankings set their own order. SUN + mSUN ranks by the share of attempts that are stable or metastable, unique and novel. Composition drift, Symmetry drift and Novel chemistry each take credit off SUN + mSUN and rank by what is left. Metrics show more numbers and keep the SUN + mSUN order.</p><p>Each tab opens with three chips. The first says whether it takes credit off SUN + mSUN, the second what it compares against, the third what Relaxed | Raw changes. Hover the third to see which columns follow the switch.</p><p>A preset tab reads as a waterfall. Each step is a share of SUN + mSUN, the grey number after it is the SUN + mSUN left per 100 attempts, and the result column is what stays. On the SUN + mSUN tab the arrow next to each result is the rank change against SUN + mSUN, counting only runs clearly above or below.</p><p>Composition drift and Symmetry drift compare a run with its own training data. A bin or space group is over-filled when the run's share of it is above the training share plus 2 binomial sigmas, and SUN + mSUN structures in it lose part of their credit. Novel chemistry compares with LeMat-Bulk and with the run itself.</p></div>
 
     <h2 class="mt-10 font-display text-xl font-semibold">Provenance</h2>
     <div class="mt-3 space-y-3 text-[15px] text-ink-2">
@@ -2067,6 +2092,7 @@ function renderAbout() {
       <p>Each protocol is ranked on its own: the v2 | v1 switch at the top of the page picks one, v2 by default. A model with runs under both links one from the other on its page.</p>
       <p><strong class="text-ink">Protocol v1</strong>, the runs of the current leaderboard: ${int(D.protocols.v1)} structures, submitted raw or pre-relaxed.</p>
       <p><strong class="text-ink">Protocol v2</strong>: ${int(D.protocols.v2)} raw attempts, failures counted. Nothing is relaxed, filtered or deduplicated before submission, apart from a disclosed rejection filter; the benchmark relaxes every structure with ORB, MACE and UMA. Submissions disclose rejection sampling, sampling settings and compute. A row with another count than its protocol asks for shows that count next to its name.</p>
+      <p>Relaxed, the default, shows what the three energy models make of each structure after relaxing it. Raw scores the structures as submitted. Relaxation lifts every run, random decorations of AFLOW prototypes (RandomEnum) included, so the ranking tabs draw RandomEnum's Relaxed value as a floor row.</p>
       ${D.protocol_caveats?.v2 ? `<p>${esc(D.protocol_caveats.v2)}</p>` : ""}
     </div>
 
@@ -2081,9 +2107,7 @@ function renderAbout() {
       <thead><tr class="text-left text-[12px] text-muted"><th class="pb-1.5 pr-4 font-semibold">Metric</th><th class="pb-1.5 font-semibold">Status</th></tr></thead>
       <tbody>${[
         ["Space-group Jensen–Shannon distance to LeMat-Bulk", "computed today inside the averaged distance; reported on its own in v2 results"],
-        ["Space-group retention after relaxation", "v2: the share of structures whose space group survives relaxation by each energy model"],
         ["Relaxed view of validity, uniqueness, novelty, distribution and diversity", "v2: the same metrics on the relaxed structures"],
-        ["Looks pre-relaxed", "v2: the median largest force on the submitted structures is below 0.35 eV/Å for all three energy models; flagged for review"],
         ["Disagreement between energy models per structure", "later"],
         ["DFT check of a sample of SUN structures", "later"],
       ]
@@ -2094,8 +2118,8 @@ function renderAbout() {
     <dl class="mt-3 space-y-3 text-[15px] text-ink-2">
       ${[
         ["Validity", "Charge neutrality from oxidation-state and bond-valence analysis, minimum interatomic distances from atomic radii, and physical plausibility: density, lattice parameters, file format and symmetry."],
-        ["Uniqueness and novelty", "BAWL structure fingerprints compare each structure with the others in the set and with about 5 million known materials in LeMat-Bulk."],
-        ["Stability", "Three machine-learned energy models, ORB, MACE and UMA, relax each structure and give its energy above a convex hull built from LeMat-Bulk with the same model. The ensemble mean decides: stable at ≤ 0 eV/atom, metastable at ≤ 0.1 eV/atom."],
+        ["Uniqueness and novelty", "Protocol v2 counts a structure as unique when no other structure of the set with the same reduced formula matches it under pymatgen's StructureMatcher, and as novel when it matches no LeMat-Bulk entry, about 5 million computed structures from Materials Project, Alexandria and OQMD. Protocol v1 used BAWL fingerprints. A novel structure can still be in other databases such as AFLOW or ICSD."],
+        ["Stability", "Three machine-learned energy models, ORB, MACE and UMA, each give an energy above a convex hull built from LeMat-Bulk with the same model. Raw uses the structure as submitted, and the mean of the three energies decides. Relaxed lets each model relax the structure and judge its own result, and the board shows the mean of the three verdicts. Stable is ≤ 0 eV/atom, metastable 0 to 0.1 eV/atom. A relaxed structure is novel only when both the submitted and the relaxed structure are absent from LeMat-Bulk."],
         ["SUN and mSUN", "Stable, unique and novel structures; metastable ones (0 < E ≤ 0.1 eV/atom) that are unique and novel count as mSUN."],
         ["Distribution", "Jensen–Shannon distance on categorical properties, maximum mean discrepancy on volume and density against a 15,000-structure reference sample, and Fréchet distance between energy-model embeddings."],
         ["Diversity", "Coverage of elements and space groups, a Vendi score of the number of sites per cell, and the entropy of physical size."],
@@ -2158,7 +2182,7 @@ const getJson = (url) =>
 const OUTCOMES = [
   ["valid", "Valid", "Passes every validity check: the charges balance, no atoms are too close and the cell is plausible."],
   ["unique", "Unique", "No other attempt in this run is the same structure."],
-  ["novel", "Novel", "Not in LeMat-Bulk, about 5 million known materials."],
+  ["novel", "Novel", "Absent from LeMat-Bulk, about 5 million computed entries."],
   ["stable", "Stable", "Energy above hull ≤ 0 eV/atom, averaged over the three energy models."],
   ["metastable", "Metastable", "Energy above hull between 0 and 0.1 eV/atom."],
   ["sun", "SUN", "Stable, unique and novel. These make up the board's SUN."],
@@ -3759,7 +3783,7 @@ function energyCard(kind, rowsA, rowsB) {
     ),
     note: `${series.filter((s) => !ST.hide.has(s.key)).map((s) => keyed(s, summary(lists[s.key]))).join("")}
       ${outside(series, isHull ? "−0.2" : minus(nf(lo, 1)), isHull ? "1.0" : minus(nf(hi, 1)))}
-      ${isHull ? `<div class="text-muted">Shares of the structures with a value; metastable here leaves out the stable ones. The leaderboard's metastable rate includes them and counts all attempts. ${model === "mean" ? "Mean: over the energy models, when at least two have a value." : ""}</div>` : `<div class="text-muted">Range drawn: the central 99% of every series' values.</div>`}`,
+      ${isHull ? `<div class="text-muted">Shares of the structures with a value; metastable here leaves out the stable ones, like the leaderboard's Metastable column, which counts all attempts. ${model === "mean" ? "Mean: over the energy models, when at least two have a value." : ""}</div>` : `<div class="text-muted">Range drawn: the central 99% of every series' values.</div>`}`,
   });
 }
 
@@ -4333,7 +4357,7 @@ async function main() {
   try {
     const snapshot = await fetch("data/board.json");
     if (snapshot.status === 404) {
-      app.innerHTML = '<p class="py-24 text-center text-muted">Build the local leaderboard snapshot with <code>uv run --script leaderboard/build_data.py</code>.</p>';
+      app.innerHTML = '<p class="py-24 text-center text-muted">Build the local leaderboard snapshot with <code>uv run python leaderboard/build_data.py</code>.</p>';
       return;
     }
     if (!snapshot.ok) throw new Error(`HTTP ${snapshot.status}`);

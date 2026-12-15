@@ -1,14 +1,12 @@
 # LeMat-GenBench leaderboard
 
-The checkout contains the leaderboard source. Build the preview locally with
-read access to the GenBench results dataset, the Materialite Space and the MLIP
-hull dataset. Run these commands from the repository root.
+The checkout contains the leaderboard source. Build the preview locally with read access to the GenBench results dataset, the Materialite Space and the MLIP hull dataset. The preset tabs also need the samples package and the training splits below. Run these commands from the repository root.
 
 ```sh
 uv sync --locked
 npm --prefix leaderboard ci
 npm --prefix leaderboard run css
-uv run --script leaderboard/build_data.py
+uv run python leaderboard/build_data.py
 uv run --no-sync python -m http.server 8765 --bind 127.0.0.1 --directory leaderboard/site
 ```
 
@@ -24,7 +22,10 @@ on the local preview. The operator's inputs and caches go in
 | `training_sets.json` | Reference distributions created by `build_training_sets.py` |
 | `primitive_sites.json.gz` | Seed cache for primitive-cell counts |
 | `v2_runs/<submission_id>/` | Local summaries and per-attempt tables |
-| `materialite_samples_v1/` | Raw and relaxed geometry for the structure viewer |
+| `materialite_samples_v1/` | Raw and relaxed geometry for the structure viewer, and the per-attempt tables the preset tabs read |
+| `training/` | `mp_20/` and `alex_mp_20/` with `train.csv` and `val.csv`, for the drift bands and rediscoveries |
+| `tabs/` | What the preset tabs read from each set, written by the build and recomputed when its inputs change |
+| `substitution_index/` | LeMat-Bulk under the swap element groups, built on first use (over an hour) |
 
 Contributors can run `uv run --no-sync pytest leaderboard/test_build_data.py`
 without access to private results.

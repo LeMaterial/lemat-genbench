@@ -51,6 +51,8 @@ def test_board_builds_without_operator_inputs(monkeypatch, tmp_path):
     assert "score" not in snapshot and "score" not in run["values"] and "se" not in run
     # A Raw-only column is left out under Relaxed, even when the board computes it
     assert {c["key"]: c["relaxed"] for c in snapshot["columns"]}["novelty_lost"] == "none"
+    # Every tab says what it compares against
+    assert all(v["ref"] for v in snapshot["views"])
 
 
 @pytest.mark.parametrize("seconds, speed", [(0, 1), (3600, 0.5), (None, None)])  # 3600 s per 1000 is 10 GPU-hours per 10k
