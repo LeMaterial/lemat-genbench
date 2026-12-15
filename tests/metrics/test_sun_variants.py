@@ -1,4 +1,5 @@
 import importlib.util
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -129,16 +130,13 @@ def test_matches_known():
     )  # the benchmark's matcher rescales volume
 
 
-FAMILIES = [["Na", "K", "Rb", "Cs", "Fr"], ["Cl", "Br", "I", "At"]]  # synthetic test families
-
-
 def test_easy_swap_and_prototype_are_wider_than_the_same_material():
     nacl = rocksalt()
     cases = {  # other structure: (same material, easy swap, same prototype)
-        "itself": (rocksalt(lattice=5.7), (True, True, True)),
+        "itself": (rocksalt(lattice=5.7), (True, False, True)),
         "K for Na": (rocksalt("K"), (False, True, True)),
         "K for Na, Br for Cl": (rocksalt("K", "Br"), (False, True, True)),
-        "Li for Na": (rocksalt("Li"), (False, False, True)),
+        "Ca for Na": (rocksalt("Ca"), (False, False, True)),
         "CsCl type": (
             Structure(Lattice.cubic(3.5), ["Na", "Cl"], [[0, 0, 0], [0.5] * 3]),
             (False, False, False),
@@ -146,7 +144,7 @@ def test_easy_swap_and_prototype_are_wider_than_the_same_material():
     }
     for name, (other, expected) in cases.items():
         for a, b in ((nacl, other), (other, nacl)):
-            got = (sv.same_material(a, b), sv.easy_swap(a, b, FAMILIES), sv.same_prototype(a, b))
+            got = (sv.same_material(a, b), sv.easy_swap(a, b), sv.same_prototype(a, b))
             assert got == expected, name
 
 
@@ -156,3 +154,30 @@ def test_duplicates_checks_all_earlier_structures_not_only_kept(monkeypatch):
     pairs = {(id(b), id(a)), (id(c), id(b))}
     monkeypatch.setattr(sv, "same_material", lambda x, y: (id(x), id(y)) in pairs)
     assert sv.duplicates([a, b, c]) == [None, 0, 1]
+
+
+def test_swap_pairs_are_pymatgen_pairs_plus_partners_for_the_elements_it_leaves_out():
+    from pymatgen.analysis.structure_prediction.substitution_probability import (
+        SubstitutionProbability,
+    )
+
+    table = SubstitutionProbability()
+    best = defaultdict(lambda: -np.inf)
+    for a in table.species:
+        for b in table.species:
+            if a.symbol != b.symbol and a.oxi_state == b.oxi_state:
+                pair = frozenset((a.symbol, b.symbol))
+                best[pair] = max(best[pair], table.get_lambda(a, b))
+    pymatgen_pairs, gap_pairs = ({frozenset(p.split("-")) for p in s.split()} for s in sv.SWAP_PAIRS)
+    assert pymatgen_pairs == {p for p, x in best.items() if x >= 2.5}
+    covered = {e for p in pymatgen_pairs for e in p}
+    assert all(not p <= covered for p in gap_pairs) and not gap_pairs & pymatgen_pairs
+
+
+def test_swap_relabellings_are_one_to_one_except_rare_earth_merges():
+    maps = list(sv.swap_relabellings(["Ce", "Nd", "N"]))
+    assert {"Ce": "La", "Nd": "La", "N": "N"} in maps  # two rare earths onto one parent
+    assert {"Ce": "Ce", "Nd": "Nd", "N": "N"} not in maps  # at least one exchange
+    assert all(set(m.values()) - {"N"} <= sv.RARE_EARTHS for m in maps)
+    assert {"Na": "K", "K": "K", "Cl": "Cl"} not in list(sv.swap_relabellings(["Na", "K", "Cl"]))
+    assert list(sv.swap_relabellings(["C"])) == []  # no partner

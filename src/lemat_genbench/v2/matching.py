@@ -5,7 +5,7 @@ and which match a LeMat-Bulk entry directly or after an easy element swap:
 
 - ``matching_pairs``: every matching index pair ``(i, j)`` with ``i < j`` inside a run.
 - ``known_matches``: first ``ReferenceIndex`` entry matching each structure via ``same_material``.
-- ``easy_swap_matches``: first ``ReferenceIndex`` entry matching each structure via ``easy_swap``.
+- ``easy_swap_matches``: a ``ReferenceIndex`` entry matching each structure via ``easy_swap``.
 
 Argument direction matters because ``same_material(a, b)`` disorders ``a`` (merging
 interchangeable elements onto shared sites) and keeps ``b`` ordered. All functions
@@ -15,35 +15,30 @@ never match anything.
 """
 
 import multiprocessing
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
-import pyarrow.compute as pc
-from pymatgen.core import Element
 
 from lemat_genbench.fingerprinting.encode_compositions import (
     lematbulk_item_to_structure,
 )
 from lemat_genbench.fingerprinting.reference_index import (
-    _SITE_COUNT_LIMIT,
     ReferenceIndex,
-    _encoded_column,
     _key_hash,
-    _mix,
     match_key,
 )
 from lemat_genbench.metrics.sun_variants import (
     DISORDERED,
     ORDERED,
     disorder,
-    family_labels,
+    relabel,
     same_material,
     same_prototype,
+    swap_relabellings,
 )
 
 _UNSET = object()
-_EMPTY_ROWS = np.empty(0, dtype=np.int64)
 _GROUP_KEY = {
     same_material: lambda s: s.composition.reduced_formula,
     same_prototype: lambda s: s.composition.anonymized_formula,
@@ -155,7 +150,7 @@ def _init_ref_worker(dataset):
 
 
 def _match_ref_group(task, dataset):
-    idxs, queries, cand_rows, families = task
+    idxs, queries, cand_rows = task
     q_red = [_reduce(q) for q in queries]
     q_formula = [q.composition.reduced_formula for q in queries]
     ref_cache = []
@@ -168,8 +163,6 @@ def _match_ref_group(task, dataset):
             if pos == len(ref_cache):
                 item = dataset[int(row)]
                 ref = lematbulk_item_to_structure(item)
-                if families is not None:
-                    ref = family_labels(ref, families)
                 ref_cache.append(
                     (_reduce(ref), ref.composition.reduced_formula, item["immutable_id"])
                 )
@@ -185,80 +178,13 @@ def _match_ref_worker(task):
     return _match_ref_group(task, _WORKER_DATASET)
 
 
-def _family_lookup(index: ReferenceIndex, target_hashes, families):
-    """Map family-relabeled composition hashes to sorted candidate row IDs in ``index``.
-
-    Scans ``index.dataset``'s ``species_at_sites`` column once in Arrow batches without
-    constructing structures.
-    """
-    remap = np.arange(128, dtype=np.int64)
-    first = {el: family[0] for family in families for el in family}
-    for el, rep in first.items():
-        remap[Element(el).Z] = Element(rep).Z
-
-    target = np.sort(np.unique(np.asarray(list(target_hashes), dtype=np.uint64)))
-    by_hash = defaultdict(list)
-    oversized = []
-    if len(target) == 0:
-        return {}, np.empty(0, dtype=np.int64)
-
-    dataset = index.dataset.select(range(index.row_count)).select_columns(
-        ["species_at_sites"]
-    )
-    offset = 0
-    for batch in dataset.with_format("arrow").iter(batch_size=65_536):
-        size = len(batch)
-        site_counts = pc.list_value_length(batch["species_at_sites"]).to_numpy()
-        oversized.extend(offset + np.flatnonzero(site_counts >= _SITE_COUNT_LIMIT))
-        rows, codes = _encoded_column(batch["species_at_sites"])
-        if len(rows):
-            codes = remap[codes]
-            pairs, counts = np.unique(rows * 128 + codes, return_counts=True)
-            pair_rows, pair_codes = pairs // 128, pairs % 128
-            starts = np.r_[0, np.flatnonzero(np.diff(pair_rows)) + 1]
-            divisors = np.gcd.reduceat(counts, starts)
-            reduced = counts // np.repeat(
-                divisors, np.diff(np.r_[starts, len(pairs)])
-            )
-            row_ids = pair_rows[starts]
-            row_hashes = np.add.reduceat(
-                _mix(
-                    reduced.astype(np.uint64) * np.uint64(128)
-                    + pair_codes.astype(np.uint64)
-                ),
-                starts,
-            )
-            pos = np.searchsorted(target, row_hashes)
-            matched = (pos < len(target)) & (
-                target[np.minimum(pos, len(target) - 1)] == row_hashes
-            )
-            hit_pos = np.flatnonzero(matched)
-            if len(hit_pos):
-                hit_hashes = row_hashes[hit_pos]
-                hit_rows = offset + row_ids[hit_pos]
-                order = np.argsort(hit_hashes, kind="stable")
-                sorted_h = hit_hashes[order]
-                sorted_r = hit_rows[order]
-                cuts = np.r_[0, np.flatnonzero(np.diff(sorted_h)) + 1, len(sorted_h)]
-                for a, b in zip(cuts, cuts[1:]):
-                    by_hash[int(sorted_h[a])].append(sorted_r[a:b])
-        offset += size
-
-    merged = {h: np.concatenate(chunks) for h, chunks in by_hash.items()}
-    return merged, np.asarray(oversized, dtype=np.int64)
-
-
-def _match_references(structures, index: ReferenceIndex, families=None, jobs=1):
+def _match_references(structures, index: ReferenceIndex, jobs=1):
     out = [None] * len(structures)
     valid = [(i, s) for i, s in enumerate(structures) if s is not None]
     if not valid or index.row_count == 0:
         return out
 
-    if families is not None:
-        families = [list(f) for f in families]
-        queries = {i: family_labels(s, families) for i, s in valid}
-    else:
-        queries = {i: s for i, s in valid}
+    queries = dict(valid)
 
     by_key = defaultdict(list)
     unkeyed = []
@@ -270,29 +196,10 @@ def _match_references(structures, index: ReferenceIndex, families=None, jobs=1):
             by_key[key].append(i)
 
     raw_tasks = []
-    if families is None:
-        for idxs in by_key.values():
-            rows = index.candidates(queries[idxs[0]])
-            if len(rows):
-                raw_tasks.append((idxs, [queries[i] for i in idxs], rows, None))
-        for i in unkeyed:
-            rows = index.candidates(queries[i])
-            if len(rows):
-                raw_tasks.append(([i], [queries[i]], rows, None))
-    else:
-        key_hashes = {key: int(_key_hash(key)) for key in by_key}
-        by_hash, oversized = _family_lookup(index, key_hashes.values(), families)
-        for key, idxs in by_key.items():
-            rows = by_hash.get(key_hashes[key], _EMPTY_ROWS)
-            if len(oversized):
-                rows = np.union1d(rows, oversized)
-            if len(rows):
-                raw_tasks.append((idxs, [queries[i] for i in idxs], rows, families))
-        if unkeyed:
-            all_rows = np.arange(index.row_count, dtype=np.int64)
-            raw_tasks.append(
-                (unkeyed, [queries[i] for i in unkeyed], all_rows, families)
-            )
+    for idxs in [*by_key.values(), *([i] for i in unkeyed)]:
+        rows = index.candidates(queries[idxs[0]])
+        if len(rows):
+            raw_tasks.append((idxs, [queries[i] for i in idxs], rows))
 
     if not raw_tasks:
         return out
@@ -301,14 +208,14 @@ def _match_references(structures, index: ReferenceIndex, families=None, jobs=1):
     tasks = raw_tasks
     if jobs > 1 and len(raw_tasks) < jobs:
         tasks = []
-        for idxs, qs, rows, fam in raw_tasks:
+        for idxs, qs, rows in raw_tasks:
             if len(idxs) <= 1:
-                tasks.append((idxs, qs, rows, fam))
+                tasks.append((idxs, qs, rows))
             else:
                 step = max(1, (len(idxs) + jobs - 1) // jobs)
                 for start in range(0, len(idxs), step):
                     tasks.append(
-                        (idxs[start : start + step], qs[start : start + step], rows, fam)
+                        (idxs[start : start + step], qs[start : start + step], rows)
                     )
 
     if jobs <= 1 or len(tasks) == 1:
@@ -334,16 +241,31 @@ def known_matches(structures, index: ReferenceIndex, jobs=1):
     Uses ``same_material(generated, reference)`` (disordering the generated structure against
     the reference) and skips ``None`` entries.
     """
-    return _match_references(structures, index, families=None, jobs=jobs)
+    return _match_references(structures, index, jobs=jobs)
 
 
-def easy_swap_matches(structures, index: ReferenceIndex, families, jobs=1):
-    """For each structure, ``immutable_id`` of the first entry in ``index`` matching via ``easy_swap``.
+def easy_swap_matches(structures, index: ReferenceIndex, jobs=1):
+    """For each structure, ``immutable_id`` of an entry in ``index`` matching it via ``easy_swap``, else None.
 
-    Checks ``easy_swap(generated, reference, families)`` — i.e. ``same_material`` after replacing
-    elements with the first of their swap family via ``family_labels`` (disordering the relabeled
-    generated structure). Candidate rows are found once per call from ``index``'s composition
-    column without constructing structures for entries that cannot match. ``None`` entries return
-    ``None``.
+    Each ``swap_relabellings`` of a structure whose reduced formula some entry has is matched like ``known_matches``;
+    the others are never built. ``None`` entries, and structures without a safe composition key (``match_key``),
+    return ``None``.
     """
-    return _match_references(structures, index, families=families, jobs=jobs)
+    hashes, anything = index.composition_hashes, len(index._oversized_rows) > 0
+    owners, swapped = [], []
+    for i, s in enumerate(structures):
+        key = None if s is None else match_key(s)
+        for h in swap_relabellings(dict(key)) if key else ():
+            counts = Counter()
+            for el, n in key:
+                counts[h[el]] += n
+            divisor = int(np.gcd.reduce(list(counts.values())))
+            hashed = _key_hash(sorted((el, n // divisor) for el, n in counts.items()))
+            pos = np.searchsorted(hashes, hashed)
+            if anything or (pos < len(hashes) and hashes[pos] == hashed):
+                owners.append(i)
+                swapped.append(relabel(s, h))
+    out = [None] * len(structures)
+    for i, hit in zip(owners, known_matches(swapped, index, jobs=jobs)):
+        out[i] = out[i] or hit
+    return out
