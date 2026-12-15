@@ -231,6 +231,37 @@ def test_band_tabs_take_credit_from_discoveries_in_overfilled_bins():
     assert (pooled["sym_space_group"], pooled["symmetry"]) == (-95.9, 1.37)
 
 
+def test_oxidation_states_scores_compounds_with_an_anion():
+    pytest.importorskip("smact")
+
+    assert build_data.oxidation_states("NaCl")[:2] == [{"Na": {"1": 1.0}, "Cl": {"-1": 1.0}}, 0.9717]
+    # Mixed valence only when one state per element cannot balance, so magnetite is Fe2+ and two Fe3+
+    assert build_data.oxidation_states("Fe3O4")[0]["Fe"] == {"2": 0.3333, "3": 0.6667}
+    assert build_data.oxidation_states("NaN3") == [None, 0.0, None]
+    # Alloys, elements and searches over the cap are out of scope
+    assert [build_data.oxidation_states(f) for f in ("SrAg2", "O2", "NbGaCuBiTe3MoAsPbSe3SI")] == [None] * 3
+
+
+def test_oxidation_tab_takes_off_failures_and_charges_states_above_the_training_band(monkeypatch, tmp_path):
+    pytest.importorskip("smact")
+    monkeypatch.setattr(build_data, "OXIDATION", tmp_path / "oxidation.json.gz")
+    train = ["NaCl"] * 90 + ["FeO"] * 10
+    monkeypatch.setattr(build_data, "OXIDATION_TRAINING", {"MP-20": build_data.oxidation_counts(train, build_data.oxidation_cache(train))})
+
+    def run(formulas):
+        df = pd.DataFrame({"reduced_formula": formulas, "valid": True, "raw_sun": True, "raw_msun": False})
+        return build_data.oxidation_tab(df, "MP-20")["raw"]
+
+    # A discovery that cannot balance loses all its credit, whatever the training set does
+    out = run(["NaCl"] * 95 + ["NaN3"] * 5)
+    assert (out["ox_balance"], out["ox_states"], out["oxidation"], out["os_scope"]) == (-5.0, 0.0, 95.0, 100.0)
+    assert (out["os_frequency"], out["os_frequency_train"], out["os_distance"]) == (97.2, 93.5, 0.0)
+    # Fe3+ never appears in training, so Fe2O3 discoveries keep only the band, 2 sqrt(1/50 (1/50 + 1/10)) = 0.10, of their Fe share
+    assert run(["NaCl"] * 50 + ["Fe2O3"] * 50)["ox_states"] == -22.6
+    # Runs trained on other data get the columns that need no training set, and no tab
+    assert set(build_data.oxidation_tab(pd.DataFrame({"reduced_formula": ["NaCl"], "valid": True, "raw_sun": True, "raw_msun": False}), "Other")["raw"]) == {"os_scope", "os_frequency"}
+
+
 def test_waterfall_steps_add_up_to_the_shown_drop():
     out = build_data.waterfall([(3, {"a": 2, "b": 1})], 100, "s")
 

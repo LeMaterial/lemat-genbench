@@ -26,6 +26,7 @@ on the local preview. The operator's inputs and caches go in
 | `training/` | `mp_20/` and `alex_mp_20/` with `train.csv` and `val.csv`, for the drift bands and rediscoveries |
 | `tabs/` | What the preset tabs read from each set, written by the build and recomputed when its inputs change |
 | `substitution_index/` | LeMat-Bulk under the swap element groups, built on first use (over an hour) |
+| `oxidation_states.json.gz` | Oxidation states of every formula seen, written by the build |
 
 Contributors can run `uv run --no-sync pytest leaderboard/test_build_data.py`
 without access to private results.

@@ -81,9 +81,9 @@ pretrained-only ranking; search does not change ranks.
   ones. It draws the top five of the current ranking, or the reader's own set. A
   row click adds a run in place of the lowest-ranked run left from the top five,
   × in the card removes one, and Top 5 resets the set. A run keeps its colour
-  while it stays. Six axes, each on a fixed 0 to 1 scale with better outward:
-  SUN + mSUN, the share of it Composition drift, Symmetry drift and Novel
-  chemistry keep, low energy ($1/(1 + E/0.1)$) and fast ($1/(1 + t/10)$). A
+  while it stays. Seven axes, each on a fixed 0 to 1 scale with better outward:
+  SUN + mSUN, the share of it Composition drift, Symmetry drift, Novel
+  chemistry and Oxidation states keep, low energy ($1/(1 + E/0.1)$) and fast ($1/(1 + t/10)$). A
   missing value is a gap, and an axis no run measures is dropped. The compare
   page draws the same radar.
 - **Column names** are right-aligned with their numbers, on one line when there is
@@ -104,8 +104,9 @@ pretrained-only ranking; search does not change ranks.
   Only the sorted column is tinted.
 - **SUN + mSUN tab** shows the headline, then Rediscoveries, the drop from 2,500
   and Known once relaxed beside it (not added or taken off), what each preset
-  tab leaves of it with the rank change, and GPU-hours. Three chips and the view
-  description appear below the search bar.
+  tab leaves of it with the rank change, and GPU-hours. A grey line (whether the
+  tab takes credit off SUN + mSUN, what it compares with, what Relaxed | Raw
+  changes) and the view description appear below the search bar.
 - **Comparing.** Clicking a row picks it (up to five, lettered A to E in pick
   order, each with its own colour, checked pairwise for colour-vision
   deficiency); the rank number is the keyboard toggle. Picks survive sorting
@@ -234,9 +235,9 @@ structures: {visibility, url}
 Columns gain `experimental: true` where it applies.
 
 Views (`VIEWS` in `build_data.py`, the ranking metric is prepended by the board)
-are SUN + mSUN, Composition drift, Symmetry drift and Novel chemistry in the
-Rankings row, then Discovery, Energy, Distances to LeMat-Bulk, Diversity, Supply
-risk and Compute in the Metrics row. The two drift tabs take credit off a run's
+are SUN + mSUN, Composition drift, Symmetry drift, Novel chemistry and
+Oxidation states in the Rankings row, then Discovery, Energy, Distances,
+Diversity, Supply risk and Compute in the Metrics row. The two drift tabs take credit off a run's
 SUN + mSUN in element counts, elements and space groups it fills above its own
 training set (training share plus 2 binomial sigmas), with the SUN + mSUN left
 after each step in small grey. Runs trained on other data show —. Discovery
@@ -246,6 +247,46 @@ unique, novel: separate checks on every structure), "Stable" (stable → unique
 stable structures are not counted as metastable. Secondary numbers (validity
 sub-checks, energy spreads, unique-within-set) sit in value tooltips, and the
 CSV export includes them.
+
+**Oxidation states tab.** The Charge neutral check accepts any balanced
+assignment and passes metallic compositions outright, so it says nothing about
+how unusual the oxidation states are. A low energy does not rule that out
+either. The tab checks it, following Dylan John's os-metrics.
+
+- **Scoring.** Each element takes an oxidation state seen at least 3 times in
+  SMACT's ICSD24 table. A set of states is admissible when it sums to zero over
+  the reduced formula and cations are less electronegative than anions. The
+  most common admissible set is the one with the highest product of ICSD
+  proportions. NaCl has Na+ Cl- (frequency 0.97), LiCrCoSe4 needs rarer states
+  (0.32), and NaN3 has no admissible set.
+- **Mixed valence.** When no set balances, atoms of 24 elements such as Fe, Mn
+  and Cu may take different states, as in SMACT. Fe3O4 then passes as one Fe2+
+  and two Fe3+. Without it 5.1% of MP-20 fails in scope, with it 2.4%.
+- **Steps.** No charge balance takes all the credit off discoveries with no
+  admissible set. Unusual oxidation states takes credit off discoveries whose
+  elements take states the run uses more often than its training set, per
+  element, and a discovery keeps band / share of it.
+- **No band for charge balance.** A set either balances or it does not, so the
+  training data is no excuse. Alex-MP-20 fails 10.8% in scope, mostly
+  hypothetical compounds, and a band would let Alex-MP-20 runs fail as often.
+  The cost is the 2.4% of known MP-20 compounds that still fail, mostly azides
+  and metal-rich or subvalent compounds.
+- **Band for unusual states.** Rare states are real, so no fixed cut fits. A run
+  only loses credit for using a state more often than its training data, with
+  the drift band.
+- **Scope.** Only compounds with O, N, F, Cl, Br, I, S or Se. Oxidation states
+  mislead in alloys and intermetallics, and in tellurides, phosphides,
+  arsenides, antimonides, carbides, borides and silicides, where atoms of one
+  element often bond to each other.
+- **Cap.** Compositions with more than a million candidate sets are left out
+  (17 of about 258,000 formulas in scope, all with 8 to 12 elements).
+- **Raw and Relaxed.** The checks read the composition only, so the two differ
+  only in which structures are valid and which are discoveries.
+- **Columns.** In the Distances tab, Oxidation-state frequency is the mean
+  frequency over valid structures in scope, and Oxidation-state distance is the
+  Jensen–Shannon distance to the training set's oxidation states per element,
+  averaged over elements. Every element counts equally, so small sets read
+  higher.
 
 ## 10. What ships now and what waits for v2 data
 

@@ -72,7 +72,7 @@ const LINK_ICON = {
   Structures: '<circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><circle cx="12" cy="12" r="2.2"/><path d="m7.8 7.8 2.4 2.4M16.2 7.8l-2.4 2.4M7.8 16.2l2.4-2.4M16.2 16.2l-2.4-2.4"/>',
 };
 const MINUS_ICON = '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>';
-const VIEW_ICON = { composition: MINUS_ICON, symmetry: MINUS_ICON, chemistry: MINUS_ICON };
+const VIEW_ICON = { composition: MINUS_ICON, symmetry: MINUS_ICON, chemistry: MINUS_ICON, oxidation: MINUS_ICON };
 const icon = (paths, cls = "link-icon") =>
   `<svg viewBox="0 0 24 24" width="16" height="16" class="${cls}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const GITHUB_ICON = '<span class="link-icon link-icon-github" aria-hidden="true"></span>';
@@ -974,7 +974,7 @@ function markPicked() {
 
 // ---------- profile (radar) ----------
 
-// Six axes, each on a fixed 0 to 1 scale with better outward, so a shape never depends on the other runs.
+// Seven axes, each on a fixed 0 to 1 scale with better outward, so a shape never depends on the other runs.
 // SUN + mSUN is a rate, the tab axes are the share of it each preset tab keeps, and energy and time are ½ at 0.1 eV/atom and 10 GPU-hours per 10,000 structures.
 const kept = (k) => (r) => (r.values.sun_msun > 0 && r.values[k] != null ? r.values[k] / r.values.sun_msun : null);
 const AXES = [
@@ -982,6 +982,7 @@ const AXES = [
   ["composition", "Composition drift", kept("composition"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
   ["symmetry", "Symmetry drift", kept("symmetry"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
   ["novel_chemistry", "Novel chemistry", kept("novel_chemistry"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
+  ["oxidation", "Oxidation states", kept("oxidation"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
   ["ehull", "Low energy", (r) => (r.values.ehull == null ? null : 1 / (1 + Math.max(r.values.ehull, 0) / 0.1)), "0 eV/atom at the edge, 0.1 halfway"],
   ["gpu_hours", "Fast", (r) => r.values.grade_speed, "no time at the edge, 10 GPU-hours per 10,000 structures halfway"],
 ];
@@ -1219,6 +1220,8 @@ const STRIP_KEYS = new Set(STRIP_SECTIONS.flatMap(([, keys]) => keys));
 const CONTEXT = {
   sun_msun: ["sun", "msun"],
   novelty_lost: ["novelty_lost_rediscovered"],
+  os_frequency: ["os_scope", "os_frequency_train"],
+  os_distance: ["os_scope"],
   valid: ["charge_neutral", "distance_valid", "plausibility_valid"],
   stable: ["unique_in_stable"],
   metastable: ["unique_in_metastable"],
@@ -2070,7 +2073,7 @@ function renderAbout() {
     </div>
 
     <h2 class="mt-10 font-display text-xl font-semibold">How the tabs work</h2>
-    <div class="mt-3 space-y-3 text-[15px] text-ink-2"><p>The tabs sit in two rows. Rankings set their own order. SUN + mSUN ranks by the share of attempts that are stable or metastable, unique and novel. Composition drift, Symmetry drift and Novel chemistry each take credit off SUN + mSUN and rank by what is left. Metrics show more numbers and keep the SUN + mSUN order.</p><p>Each tab opens with three chips. The first says whether it takes credit off SUN + mSUN, the second what it compares against, the third what Relaxed | Raw changes. Hover the third to see which columns follow the switch.</p><p>A preset tab reads as a waterfall. Each step is a share of SUN + mSUN, the grey number after it is the SUN + mSUN left per 100 attempts, and the result column is what stays. On the SUN + mSUN tab the arrow next to each result is the rank change against SUN + mSUN, counting only runs clearly above or below.</p><p>Composition drift and Symmetry drift compare a run with its own training data. A bin or space group is over-filled when the run's share of it is above the training share plus 2 binomial sigmas, and SUN + mSUN structures in it lose part of their credit. Novel chemistry compares with LeMat-Bulk and with the run itself.</p></div>
+    <div class="mt-3 space-y-3 text-[15px] text-ink-2"><p>The tabs sit in one row, Rankings then Metrics. Rankings set their own order. SUN + mSUN ranks by the share of attempts that are stable or metastable, unique and novel. Composition drift, Symmetry drift, Novel chemistry and Oxidation states each take credit off SUN + mSUN and rank by what is left. Metrics show more numbers and keep the SUN + mSUN order.</p><p>Each tab opens with a grey line. It says whether the tab takes credit off SUN + mSUN, what it compares with and what Relaxed | Raw changes. Hover the last part to see which columns follow the switch.</p><p>A preset tab reads as a waterfall. Each step is a share of SUN + mSUN, the grey number after it is the SUN + mSUN left per 100 attempts, and the result column is what stays. On the SUN + mSUN tab the arrow next to each result is the rank change against SUN + mSUN, counting only runs clearly above or below.</p><p>Composition drift and Symmetry drift compare a run with its own training data. A bin or space group is over-filled when the run's share of it is above the training share plus 2 binomial sigmas, and SUN + mSUN structures in it lose part of their credit. Oxidation states takes off structures that cannot be charge balanced, then charges oxidation states the run uses more often than its training data in the same way. Novel chemistry compares with LeMat-Bulk and with the run itself.</p></div>
 
     <h2 class="mt-10 font-display text-xl font-semibold">Provenance</h2>
     <div class="mt-3 space-y-3 text-[15px] text-ink-2">

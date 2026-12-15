@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15", "pymatgen>=2024.6", "spglib>=2.5"]
+# dependencies = ["huggingface_hub>=0.30", "pandas>=2", "pyarrow>=15", "pymatgen>=2024.6", "smact>=3.2", "spglib>=2.5"]
 # ///
 """Build site/data/board.json from the LeMat-GenBench results.
 
@@ -46,6 +46,10 @@ TRAINING_SETS = LOCAL / "training_sets.json"
 PRIMITIVE_SITES = LOCAL / "primitive_sites.json.gz"
 PRIMITIVE_SITES_CACHE = LOCAL / "primitive_sites_cache.json.gz"
 TYPES = LOCAL / "structure_types.json.gz"
+OXIDATION = LOCAL / "oxidation_states.json.gz"  # oxidation states of every formula seen, see oxidation_states
+ANIONS = ("O", "N", "F", "Cl", "Br", "I", "S", "Se")  # the Oxidation states tab scores compounds with one of these, see design.md
+MIXED_VALENCE = ("Ag", "Au", "Bi", "Ce", "Co", "Cr", "Cu", "Eu", "Fe", "Mn", "Mo", "Nb", "Ni", "Os", "Pd", "Re", "Ru", "Sb", "Sn", "Ti", "U", "V", "W", "Yb")  # SMACT 4's list, not in SMACT 3.2
+MAX_ASSIGNMENTS = 10**6  # compositions with more candidate assignments are left out, as SMACT caps its mixed-valence search
 COMPUTE = LOCAL / "compute.json"
 STRUCTURES = OUT.parent / "structures"
 STATS = OUT.parent / "stats"
@@ -191,6 +195,13 @@ DERIVED = {
     "chem_swaps": ("Known structures and easy swaps", "%", 1, "discovery", 1, "Share of SUN + mSUN that matches a LeMat-Bulk structure with elements swapped for chemically similar ones (15 element groups), or matches one with the same elements at these looser tolerances. Raw checks the submitted structure, Relaxed each energy model's relaxed one. Lengths are compared after both cells are scaled to the same volume, and ltol 0.2 lets the axes change by different amounts, as they do when a larger ion goes in. Atom positions (stol 0.3) are loose to stand in for relaxing the known structure with the new elements, which the check does not do. Angles keep a low tolerance of 5°."),
     "chem_repeats": ("Repeated prototypes (counted once)", "%", 1, "discovery", 1, "Share of SUN + mSUN lost, after swaps, because structures of one prototype count once together. Two structures match when pymatgen's StructureMatcher fits them with element labels ignored, at the same tolerances as swaps, and structures linked by such matches share a prototype. A prototype the run makes n times keeps 1/n per member, so the tab counts distinct structure types."),
     "novel_chemistry": ("Novel chemistry", "%", 1, "discovery", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
+    "ox_balance": ("No charge balance", "%", 1, "validity", 1, "Share of SUN + mSUN lost to structures that no set of oxidation states charge-balances. A set uses each element's oxidation states seen in known crystals (ICSD), sums to zero, and puts cations below anions in electronegativity. When no set balances, atoms of elements such as Fe, Mn or Cu may take different states, so Fe3O4 passes as one Fe2+ and two Fe3+. These structures lose all their credit, whatever the training data has. About 2% of known MP-20 compounds still fail, mostly azides and metal-rich or subvalent compounds. Relaxed values pool the three energy models."),
+    "ox_states": ("Unusual oxidation states", "%", 1, "validity", 1, "Share of SUN + mSUN lost, after charge balance, to oxidation states the run gives an element more often than its training set does, with the same band as Composition drift. Each structure takes its most common balanced set. Shares are per element, so using a lot of iron costs nothing here, only using Fe4+ where the training data has Fe3+. A structure's loss is the mean over its elements."),
+    "oxidation": ("Oxidation states", "%", 1, "validity", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
+    "os_frequency": ("Oxidation-state frequency", "%", 1, "distribution", 1, "How common the oxidation states of the valid structures in scope are in known crystals. Per structure, the geometric mean over its elements of how often each takes its state in the ICSD, on the most common balanced set, then the mean over structures. 100% means every element takes its usual state. Structures with no balanced set are left out. Computed by the board."),
+    "os_distance": ("Oxidation-state distance", "", -1, "distribution", 3, "How far the oxidation states of the valid structures in scope are from the training set's, as a Jensen–Shannon distance per element, averaged over elements. 0 is the same and 1 is completely different. Every element counts equally, so runs with few structures in scope read higher. Runs trained on other data show —."),
+    "os_scope": ("In scope", "%", 0, "distribution", 1, "Share of valid structures the oxidation-state checks score, compounds of at least two elements with O, N, F, Cl, Br, I, S or Se."),
+    "os_frequency_train": ("Training set", "%", 0, "distribution", 1, "Oxidation-state frequency of the run's training set."),
     "drop_2500": ("Drop from 2,500", "%", 1, "discovery", 1, "How much SUN + mSUN falls from a random 2,500 of the run's attempts to all of them, as a share of the 2,500 value. The 2,500 value is the mean over every such sample, so the drop comes only from the run repeating its own discoveries. More attempts would likely drop it further. The hover gives how many discoveries repeat an earlier one. Faded when the drop is under 1%. Relaxed values average the three energy models."),
     "novelty_lost": ("Known once relaxed", "%", 1, "discovery", 2, "Raw only. Raw SUN + mSUN per 100 attempts that is no longer novel once relaxed, because the energy model moves it onto a LeMat-Bulk structure. A structure counts for the share of the three energy models that do this. The small grey number is the same loss as a share of SUN + mSUN. Under Relaxed these structures are not in SUN + mSUN, and those that match nothing in the training set can count as rediscoveries."),
     "novelty_lost_rediscovered": ("Back as rediscoveries once relaxed", "%", 1, "discovery", 2, "Raw only. The part of Known once relaxed that counts as a rediscovery under Relaxed, per 100 attempts, averaged over the three energy models. The rest relaxes onto a training structure, or fails validity, stability or uniqueness once relaxed."),
@@ -203,19 +214,21 @@ DERIVED = {
 VIEWS = [
     # The main tab ranks by SUN + mSUN, then shows what each preset tab leaves of it and the sampling cost.
     ("overview", "SUN + mSUN", "",
-     ["sun_msun", "rediscoveries", "drop_2500", "novelty_lost", "composition", "symmetry", "novel_chemistry", "gpu_hours"]),
+     ["sun_msun", "rediscoveries", "drop_2500", "novelty_lost", "composition", "symmetry", "novel_chemistry", "oxidation", "gpu_hours"]),
     ("composition", "Composition drift", "SUN + mSUN after taking off structures in element counts, then elements, that the run makes more often than its own training data (MP-20 or Alex-MP-20). Compounds of many elements often sit in chemical systems where LeMat-Bulk has no phase, so they pass novelty and stability easily. Every percentage is of SUN + mSUN, and the grey number is what is left after that step. Runs trained on other data show —.",
      ["comp_arity", "comp_elements", "composition"]),
     ("symmetry", "Symmetry drift", "SUN + mSUN after taking off structures in space groups the run fills more than its own training data (MP-20 or Alex-MP-20), mostly P1 and other low-symmetry groups of distorted structures. Under Raw this mostly charges unrelaxed atom positions, so read Relaxed for symmetry. Every percentage is of SUN + mSUN, and the grey number is what is left after that step. Runs trained on other data show —.",
      ["sym_space_group", "symmetry"]),
     ("chemistry", "Novel chemistry", "SUN + mSUN after taking off known structures and easy element swaps of LeMat-Bulk entries, then counting each prototype once. What stays is a structure type absent from LeMat-Bulk, including ordered superstructures of known ones, or a known type with elements outside the 15 swap groups. Fe, Co and Ni are not grouped, so swaps among them pass here. More attempts give more repeats, so compare runs of the same size. Every percentage is of SUN + mSUN, and the grey number is what is left after that step.",
      ["chem_swaps", "chem_repeats", "novel_chemistry"]),
+    ("oxidation", "Oxidation states", "The Valid check already asks for charge neutrality, but it accepts any balancing assignment and passes metallic compositions outright. This tab is stricter. It takes off SUN + mSUN structures that no set of known oxidation states can charge balance, then structures with oxidation states the run uses more often than its own training data (MP-20 or Alex-MP-20). Only compounds with O, N, F, Cl, Br, I, S or Se count, since oxidation states mean little in alloys and intermetallics. Every percentage is of SUN + mSUN, and the grey number is what is left after that step. Runs trained on other data show —.",
+     ["ox_balance", "ox_states", "oxidation"]),
     ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
      ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
     ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
      ["ehull", "ehull_ensemble_std", "rmsd"]),
-    ("distribution", "Distances to LeMat-Bulk", "Distances between the set and the reference data. Lower is closer.",
-     ["js", "mmd", "fid"]),
+    ("distribution", "Distances", "Distances between the set and its reference data. Lower is closer, except for Oxidation-state frequency.",
+     ["js", "mmd", "fid", "os_frequency", "os_distance"]),
     ("diversity", "Diversity", "Coverage of elements and space groups and the spread of cell sizes.",
      ["element", "space_group", "site", "size", "formula_types", "prototypes"]),
     ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
@@ -224,7 +237,7 @@ VIEWS = [
      ["gpu_hours", "batch", "peak_vram", "gb_hours"]),
 ]
 
-RANK = {"composition": "composition", "symmetry": "symmetry", "chemistry": "novel_chemistry"}
+RANK = {"composition": "composition", "symmetry": "symmetry", "chemistry": "novel_chemistry", "oxidation": "oxidation"}
 RANKING = ("overview", *RANK)  # tabs in the ranking group, the rest are metrics
 
 # What each tab compares with, shown in the grey line above its description.
@@ -233,9 +246,10 @@ VIEW_REF = {
     "composition": "Compared with the run's training set",
     "symmetry": "Compared with the run's training set",
     "chemistry": "Compared with LeMat-Bulk and the run itself",
+    "oxidation": "Charge balance on its own, states compared with the run's training set",
     "discovery": "Compared with LeMat-Bulk and its hull",
     "energy": "Compared with each energy model's LeMat-Bulk hull",
-    "distribution": "Compared with LeMat-Bulk",
+    "distribution": "Compared with LeMat-Bulk, and the run's training set for oxidation states",
     "diversity": "Measured on the run itself",
     "hhi": "On a fixed 0 to 10 scale",
     "compute": "Measured cost per 10,000 structures",
@@ -245,12 +259,17 @@ VIEW_REF = {
 VIEW_GROUPS = {
     "overview": [
         ("Beside SUN + mSUN", "Shown next to SUN + mSUN, not added to it or taken off it.", ["rediscoveries", "drop_2500", "novelty_lost"]),
-        ("Left after each tab", "SUN + mSUN left after each preset tab's steps, per 100 attempts. The arrow is the rank change against SUN + mSUN, counting only runs clearly above or below it.", ["composition", "symmetry", "novel_chemistry"]),
+        ("Left after each tab", "SUN + mSUN left after each preset tab's steps, per 100 attempts. The arrow is the rank change against SUN + mSUN, counting only runs clearly above or below it.", ["composition", "symmetry", "novel_chemistry", "oxidation"]),
         ("Compute", "GPU-hours to sample 10,000 structures. The Compute tab has batch size, memory and the cost chart.", ["gpu_hours"]),
     ],
     "composition": [("SUN + mSUN lost to", "Each step is a share of SUN + mSUN, taken in order. The grey number is the SUN + mSUN left after it, per 100 attempts.", ["comp_arity", "comp_elements"])],
     "symmetry": [("SUN + mSUN lost to", "Each step is a share of SUN + mSUN, taken in order. The grey number is the SUN + mSUN left after it, per 100 attempts.", ["sym_space_group"])],
     "chemistry": [("SUN + mSUN lost to", "Each step is a share of SUN + mSUN, taken in order. The grey number is the SUN + mSUN left after it, per 100 attempts.", ["chem_swaps", "chem_repeats"])],
+    "oxidation": [("SUN + mSUN lost to", "Each step is a share of SUN + mSUN, taken in order. The grey number is the SUN + mSUN left after it, per 100 attempts.", ["ox_balance", "ox_states"])],
+    "distribution": [
+        ("LeMat-Bulk", "Distances between the set and LeMat-Bulk. Lower is closer.", ["js", "mmd", "fid"]),
+        ("Oxidation states", "Valid structures with O, N, F, Cl, Br, I, S or Se, compared with the run's training set. Not taken off SUN + mSUN.", ["os_frequency", "os_distance"]),
+    ],
     "discovery": [
         ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
         ("Stable", "Energy above hull ≤ 0 eV/atom, then unique within the set, then novel: SUN.", ["stable", "unique_in_stable", "sun"]),
@@ -620,6 +639,11 @@ def waterfall(parts, n, score):
     return v
 
 
+def band_edge(t, n, m):
+    """Highest share a run of n can take of a bin that its training set of m fills at t, which is t plus 2 binomial sigmas of the difference."""
+    return t + 2 * math.sqrt(max(t, 1 / n) * (1 - t) * (1 / n + 1 / m))
+
+
 def band_tabs(df, train):
     """Composition and Symmetry of one run, raw and relaxed. SUN + mSUN credit lost in bins the run fills above its training set's band."""
     ref = {
@@ -656,11 +680,7 @@ def band_tabs(df, train):
         for k, b in bins.items():
             share = Counter(x for xs in b for x in xs)
             n = sum(share.values())
-            band = {
-                x: (t := ref[k].get(x, 0))
-                + 2 * math.sqrt(max(t, 1 / n) * (1 - t) * (1 / n + 1 / size[k]))
-                for x in share
-            }  # 2 binomial sigmas of the difference between the run and its training set
+            band = {x: band_edge(ref[k].get(x, 0), n, size[k]) for x in share}
             out[k] = {
                 a: sum(min(1, band[x] * n / share[x]) for x in xs) / len(xs)
                 for xs, (a, _, _) in zip(b, rows)
@@ -707,6 +727,196 @@ def band_tabs(df, train):
         for mode, parts in views.items()
         if parts
     }
+
+
+@functools.cache
+def icsd24():
+    """ICSD24 proportion of each oxidation state seen at least 3 times, per element, from SMACT."""
+    from smact.utils.oxidation import ICSD24OxStatesFilter
+
+    out = {}
+    for e, s, p in ICSD24OxStatesFilter().get_species_occurrences_df(consensus=3, include_zero=False)[["element", "species", "species_proportion (%)"]].itertuples(index=False):
+        if s.endswith(("+", "-")):
+            out.setdefault(e, {})[int(s[len(e) : -1] or 1) * (1 if s.endswith("+") else -1)] = p / 100
+    return out
+
+
+def oxidation_states(formula):
+    """Most common admissible oxidation states of one formula, their frequency score and each element's states by weight.
+
+    As in Dylan John's os-metrics, each element takes a state seen at least 3 times in SMACT's ICSD24 table, the states
+    sum to zero on the reduced formula, and cations are less electronegative than anions (SMACT's Pauling test). When
+    nothing balances, atoms of a MIXED_VALENCE element may differ, as in SMACT. The frequency score is the geometric mean
+    of the ICSD24 proportions. ``[None, 0.0, None]`` when nothing is admissible, None out of scope."""
+    from pymatgen.core import Composition
+    from smact import element_dictionary
+    from smact.screening import pauling_test
+
+    try:
+        c = Composition(formula).element_composition
+    except Exception:
+        return None
+    els = sorted(c.elements, key=lambda e: e.Z)
+    n = [c[e] for e in els]
+    els = [e.symbol for e in els]
+    P = icsd24()
+    if len(els) < 2 or not set(ANIONS) & set(els) or any(e not in P for e in els) or any(x != int(x) for x in n):
+        return None
+    if math.prod(len(P[e]) for e in els) > MAX_ASSIGNMENTS:
+        return None
+    g = math.gcd(*map(int, n))
+    n = [int(x) // g for x in n]
+    en = [element_dictionary(els)[e].pauling_eneg for e in els]
+
+    def pauling(z, x):
+        try:
+            return pauling_test(z, x)
+        except TypeError:  # no electronegativity for an element, which SMACT counts as a pass
+            return True
+
+    def admissible(mixed):
+        """(weight, states of each element's atoms) of every admissible assignment, the atoms of a mixed-valence element free to differ when mixed."""
+        options = [list(itertools.combinations_with_replacement(sorted(P[e]), k)) if mixed and e in MIXED_VALENCE else [(z,) * k for z in P[e]] for e, k in zip(els, n)]
+        if math.prod(map(len, options)) > MAX_ASSIGNMENTS:
+            return []
+        return [
+            (math.prod(math.prod(P[e][z] for z in s) ** (1 / len(s)) for e, s in zip(els, c)), c)
+            for c in itertools.product(*options)
+            if sum(map(sum, c)) == 0 and pauling([z for s in c for z in s], [x for x, s in zip(en, c) for _ in s])
+        ]
+
+    # Mixed valence only when no single state per element balances, as in SMACT
+    ok = admissible(False) or (admissible(True) if set(els) & set(MIXED_VALENCE) else [])
+    if not ok:
+        return [None, 0.0, None]
+    def share(s):
+        return {str(z): round(s.count(z) / len(s), 4) for z in set(s)}
+
+    w, best = max(ok)
+    total = sum(x for x, _ in ok)
+    marginals = {e: defaultdict(float) for e in els}
+    for x, c in ok:
+        for e, s in zip(els, c):
+            for z, f in share(s).items():
+                marginals[e][z] += f * x / total
+    return [{e: share(s) for e, s in zip(els, best)}, round(w ** (1 / len(els)), 4), {e: {z: round(q, 4) for z, q in m.items()} for e, m in marginals.items()}]
+
+
+def oxidation_cache(formulas):
+    """Oxidation states of every distinct formula, kept in OXIDATION and topped up in parallel."""
+    from concurrent.futures import ProcessPoolExecutor
+    from importlib.metadata import version
+
+    key = {"smact": version("smact"), "anions": list(ANIONS), "mixed_valence": list(MIXED_VALENCE), "cap": MAX_ASSIGNMENTS}
+    cache = json.loads(gzip.decompress(OXIDATION.read_bytes())) if OXIDATION.exists() else {}
+    if cache.get("_key") != key:
+        cache = {"_key": key}
+    todo = sorted({f for f in formulas if isinstance(f, str)} - cache.keys())
+    if todo:
+        with ProcessPoolExecutor(max_workers=JOBS) as pool:
+            cache.update(zip(todo, pool.map(oxidation_states, todo, chunksize=256)))
+        OXIDATION.parent.mkdir(parents=True, exist_ok=True)
+        OXIDATION.write_bytes(gzip.compress(json.dumps(cache, separators=(",", ":")).encode(), mtime=0))
+    return cache
+
+
+def oxidation_counts(formulas, cache, keep=None):
+    """In-scope structures among those kept, with the shares the tab and its columns need."""
+    rows = [(a, cache[f]) for a, f in enumerate(formulas) if (keep is None or keep[a]) and isinstance(f, str) and cache.get(f)]
+    states = [x for _, x in rows if x[0]]
+    per_element = Counter(e for x in states for e in x[0])
+    pairs = Counter()
+    for x in states:
+        for e, m in x[0].items():
+            pairs.update({(e, z): f for z, f in m.items()})
+    marginals = defaultdict(Counter)
+    for x in states:
+        for e, m in x[2].items():
+            marginals[e].update(m)
+    return {
+        "rows": rows,
+        "n": len(rows),
+        "fail": 1 - len(states) / len(rows) if rows else None,
+        "per_element": per_element,
+        "share": {k: c / per_element[k[0]] for k, c in pairs.items()},
+        "frequency": sum(x[1] for x in states) / len(states) if states else None,
+        "marginals": marginals,
+    }
+
+
+OXIDATION_TRAINING = {}
+
+
+def oxidation_training(group):
+    """Oxidation-state counts of a training split's train.csv, None without the split."""
+    if group not in OXIDATION_TRAINING:
+        path = TRAINING_SPLITS[group] / "train.csv" if group in TRAINING_SPLITS else None
+        OXIDATION_TRAINING[group] = None
+        if path and path.exists():
+            import pandas as pd
+
+            column = next(c for c in ("reduced_formula", "pretty_formula") if c in pd.read_csv(path, nrows=0).columns)
+            formulas = pd.read_csv(path, usecols=[column])[column].tolist()
+            OXIDATION_TRAINING[group] = {k: v for k, v in oxidation_counts(formulas, oxidation_cache(formulas)).items() if k != "rows"}
+    return OXIDATION_TRAINING[group]
+
+
+def oxidation_tab(df, group):
+    """Oxidation states tab and columns of one run, raw and relaxed.
+
+    Discoveries with no admissible assignment lose their credit, then discoveries whose states the run uses more often
+    than its training split keep band / share per element, with the drift band. Runs without a training split get the
+    frequency and scope only."""
+    from scipy.spatial.distance import jensenshannon
+
+    formulas = df.reduced_formula.tolist()
+    cache = oxidation_cache(formulas)
+    train = oxidation_training(group)
+
+    def distance(s):
+        """Mean over the elements in both sets of the base-2 Jensen–Shannon distance between their oxidation-state shares."""
+        d = []
+        for e in s["marginals"]:
+            if e in train["marginals"]:
+                p, q = s["marginals"][e], train["marginals"][e]
+                zs = sorted({*p, *q})
+                d.append(float(jensenshannon([p.get(z, 0) for z in zs], [q.get(z, 0) for z in zs], base=2)))
+        return sum(d) / len(d) if d else None
+
+    def view(valid, sun, msun):
+        """Column values of one geometry and, with a training set, its discoveries and the credit left after each step."""
+        keep = df[valid].fillna(False).astype(bool).to_numpy()
+        s = oxidation_counts(formulas, cache, keep)
+        cols = {"os_scope": 100 * s["n"] / keep.sum() if keep.sum() else None, "os_frequency": None if s["frequency"] is None else 100 * s["frequency"]}
+        if not train or not s["n"]:
+            return None, cols
+        cols |= {"os_distance": distance(s), "os_frequency_train": 100 * train["frequency"]}
+        rows = dict(s["rows"])
+        # A failing discovery loses all its credit, a balanced one keeps band / share per state, averaged over its elements
+        balance = {a: 0.0 for a, x in rows.items() if not x[0]}
+        def edge(e, z):
+            return band_edge(train["share"].get((e, z), 0), s["per_element"][e], train["per_element"].get(e) or 1)
+
+        states ={a: sum(f * min(1, edge(e, z) / s["share"][e, z]) for e, m in x[0].items() for z, f in m.items()) / len(x[0]) for a, x in rows.items() if x[0]}
+        credit = dict.fromkeys((df[sun].fillna(False) | df[msun].fillna(False)).astype(bool).to_numpy().nonzero()[0], 1.0)
+        left = {}
+        for k, K in (("ox_balance", balance), ("ox_states", states)):
+            credit = {a: c * K.get(a, 1) for a, c in credit.items()}
+            left[k] = sum(credit.values())
+        return (len(credit), left), cols
+
+    views = {"raw": [view("valid", "raw_sun", "raw_msun")]}
+    views["relaxed"] = [view(f"relaxed_valid_{m}", f"relaxed_sun_{m}", f"relaxed_msun_{m}") for m in ENERGY_MODELS if f"relaxed_valid_{m}" in df]
+    out = {}
+    for mode, parts in views.items():
+        if not parts:
+            continue
+        # Relaxed takes the mean of each column over the energy models and pools the tab, as the drift tabs do
+        values = {k: round(sum(v) / len(v), 3 if k == "os_distance" else 1) for k in ("os_scope", "os_frequency", "os_distance", "os_frequency_train") if (v := [c[k] for _, c in parts if c.get(k) is not None])}
+        if all(p for p, _ in parts):
+            values |= waterfall([p for p, _ in parts], len(df), "oxidation")
+        out[mode] = values
+    return out
 
 
 def tab_terms(sid, group):
@@ -1159,6 +1369,10 @@ def build_v2_run(sub, models, v1_papers, fields):
     if train and df is not None:
         for mode, v in band_tabs(df, train).items():
             modes[mode]["values"].update(v)
+    # Oxidation-state columns for every run with a parquet, the tab only where the run's training split is in local/training
+    if df is not None and "reduced_formula" in df:
+        for mode, v in oxidation_tab(df, run["group"]).items():
+            modes[mode]["values"].update(v)
     # The package terms count only when the package set is the same run as the parquet, attempt for attempt
     sid = sub["folder"].name if "folder" in sub else None
     terms = tab_terms(sid, run["group"]) if sid else None
@@ -1227,6 +1441,13 @@ PLAIN = {
     "chem_swaps": "The part of the discoveries that are LeMat-Bulk structures, or easy element swaps of them.",
     "chem_repeats": "The part lost because discoveries of one prototype count once together.",
     "novel_chemistry": "The discoveries left once easy swaps are out and each prototype counts once.",
+    "ox_balance": "The part of the discoveries lost because no set of known oxidation states charge-balances them.",
+    "ox_states": "The part lost because the model gives elements unusual oxidation states more often than its training data does.",
+    "oxidation": "The discoveries left once charge balance and unusual oxidation states are checked.",
+    "os_frequency": "How common the oxidation states of the structures are in known crystals.",
+    "os_distance": "How far the model's oxidation states are from those of its training data.",
+    "os_scope": "The share of structures where oxidation states are checked.",
+    "os_frequency_train": "The same frequency for the training data.",
     "drop_2500": "How much the model's discovery rate falls as it samples more, because it repeats itself.",
     "novelty_lost": "The discoveries per 100 attempts that match a LeMat-Bulk entry once relaxed.",
     "novelty_lost_rediscovered": "The structures known once relaxed that turn up as rediscoveries under Relaxed.",
