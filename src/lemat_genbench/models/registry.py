@@ -218,7 +218,7 @@ class ModelRegistry:
         Parameters
         ----------
         model_name : str
-            Name of the model (e.g., "orb", "mace", "equiformer", "uma").
+            Name of the model (e.g., "orb", "mace", "uma").
             Use :func:`~lemat_genbench.models.registry.get_available_models`
             to see which models are available.
         **kwargs
@@ -355,13 +355,6 @@ def print_model_info():
         tables.append(table)
 
     print(Group(*tables))
-
-
-def get_equiformer_calculator(**kwargs) -> BaseMLIPCalculator:
-    """Get an Equiformer calculator."""
-    if not _registry.is_model_available("equiformer"):
-        raise ValueError("Equiformer is not available")
-    return _registry.create_calculator("equiformer", **kwargs)
 
 
 def get_mace_calculator(**kwargs) -> BaseMLIPCalculator:

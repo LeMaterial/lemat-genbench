@@ -1,7 +1,7 @@
 """Models package for ML interatomic potentials.
 
 This package provides a unified interface for different ML interatomic potentials
-including ORB, MACE, Equiformer v2, and UMA.
+including ORB, MACE and UMA.
 """
 
 from lemat_genbench.models.base import (
@@ -14,7 +14,6 @@ from lemat_genbench.models.base import (
 )
 from lemat_genbench.models.registry import (
     get_calculator,
-    get_equiformer_calculator,
     get_mace_calculator,
     get_model_info,
     get_orb_calculator,
@@ -35,11 +34,6 @@ except ImportError:
     MACECalculator = None
 
 try:
-    from lemat_genbench.models.equiformer.calculator import EquiformerCalculator
-except ImportError:
-    EquiformerCalculator = None
-
-try:
     from lemat_genbench.models.uma.calculator import UMACalculator
 except ImportError:
     UMACalculator = None
@@ -57,7 +51,6 @@ __all__ = [
     "print_model_info",
     "get_orb_calculator",
     "get_mace_calculator",
-    "get_equiformer_calculator",
     "get_uma_calculator",
     # Utility functions
     "get_formation_energy_per_atom_from_total_energy",
@@ -65,6 +58,5 @@ __all__ = [
     # Specific calculators (if available)
     "ORBCalculator",
     "MACECalculator",
-    "EquiformerCalculator",
     "UMACalculator",
 ]

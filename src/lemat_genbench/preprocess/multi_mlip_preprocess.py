@@ -203,7 +203,7 @@ class MultiMLIPStabilityPreprocessorConfig(PreprocessorConfig):
     Parameters
     ----------
     mlip_names : List[str]
-        List of MLIP names to use ("orb", "mace", "uma", "equiformer")
+        List of MLIP names to use ("orb", "mace", "uma")
     mlip_configs : Dict[str, Dict[str, Any]]
         Configuration for each specific MLIP
     relax_structures : bool
