@@ -914,6 +914,7 @@ def test_a_short_v2_file_is_scored_with_its_missing_attempts_failed(
     job = hf_scoring.load()["submissions"]["f"]["job"]
     written = sorted((hf_scoring.JOBS / job / "cifs").iterdir())
     assert [p.stat().st_size > 0 for p in written] == [True, True, False, False, False]
+    assert f"job {hf_scoring.remote_job_path(job)} {hf_scoring.V2_CONFIG}" in (hf_scoring.JOBS / job / f"{job}.sh").read_text()
     assert "not published" in hf_scoring.publish_plan(scored(protocol="v2"), None, True, {})[2]
 
 
@@ -970,3 +971,20 @@ def test_csv_attempts_read_like_cifs_in_every_view(tmp_path, monkeypatch):
     assert hf_scoring.cif_text(row, 3).startswith("data_attempt")
     assert len(json.loads(hf_scoring.atoms_json(row, 0))["atoms"]) == 3
     assert hf_scoring.stored_cif(row, 1) == b"" and hf_scoring.stored_cif(row, 4) is None
+
+
+def test_a_v2_job_without_its_bundle_goes_to_review(monkeypatch, tmp_path):
+    monkeypatch.setattr(hf_scoring, "JOBS", tmp_path)
+    (tmp_path / "j").mkdir()
+
+    def rsync(*command):
+        name = Path(command[-1]).name
+        if name == hf_scoring.BUNDLE:
+            raise RuntimeError("connection reset")
+        Path(command[-1]).write_text(json.dumps({"problems": []}) if name == "scores.json" else "{}")
+        return ""
+
+    monkeypatch.setattr(hf_scoring, "run", rsync)
+    assert hf_scoring.finished({"job": "j"}, "CD")["status"] == "scored"
+    update = hf_scoring.finished({"job": "j", "protocol": "v2"}, "CD")
+    assert update["status"] == "review" and "bundle is missing structures.parquet" in update["problems"][0]

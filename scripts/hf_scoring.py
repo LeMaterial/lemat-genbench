@@ -48,6 +48,9 @@ REPO = "LeMaterial/lemat-gen-bench-submissions"
 RESULTS_REPO = "LeMaterial/lemat-genbench-results"  # Only ever changed by pull request: merged CSVs go public.
 OTHER_TRAINING = "Others (must specify)"
 CONFIG = "comprehensive_multi_mlip_hull"
+V2_CONFIG = "leaderboard_v2"
+BUNDLE = "bundle"  # protocol v2 board files, from scripts/score_v2.py
+BUNDLE_FILES = ("structures.parquet", "summary.json", "sample_size_curves.json")
 FAMILIES = {
     "validity",
     "distribution",
@@ -158,7 +161,7 @@ source .venv/bin/activate
 export HF_DATASETS_OFFLINE=1 PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1 MLIP_PREPROCESSOR_N_JOBS=2
-python -u scripts/hf_scoring.py job {remote}
+python -u scripts/hf_scoring.py job {remote} {config}
 """
 
 ACTIVE = ("launching", "pending", "running")
@@ -1190,7 +1193,10 @@ def launch(folder):
         script = job_dir / f"{job}.sh"
         remote = remote_job_path(job)
         script.write_text(
-            JOB_SCRIPT.format(job=job, remote=remote, code=REMOTE_CODE, partition=PARTITION)
+            JOB_SCRIPT.format(
+                job=job, remote=remote, code=REMOTE_CODE, partition=PARTITION,
+                config=V2_CONFIG if s.get("protocol") == "v2" else CONFIG,
+            )
         )
         run(*SSYNC, "sync", str(REPO_ROOT), "--host", HOST, "--exclude", ".git")
         out = run(
@@ -1312,6 +1318,14 @@ def finished(s, slurm_state):
         return {"status": "failed", "failure": f"no usable scores: {exc}"}
     with contextlib.suppress(RuntimeError):  # Older jobs predate per-structure records.
         run("rsync", "-a", f"{remote}/{RECORDS}", str(local / RECORDS))
+    if s.get("protocol") == "v2":
+        try:
+            run("rsync", "-a", f"{remote}/{BUNDLE}/", str(local / BUNDLE))
+            missing = [name for name in BUNDLE_FILES if not (local / BUNDLE / name).is_file()]
+        except RuntimeError:
+            missing = list(BUNDLE_FILES)
+        if missing and "the protocol v2 bundle was not written" not in scores["problems"]:
+            scores["problems"].append(f"the protocol v2 bundle is missing {', '.join(missing)}")
     status = "review" if scores["problems"] else "scored"
     return {"status": status, "scored_at": now(), **scores}
 
@@ -1341,8 +1355,11 @@ def find_problems(result, metrics):
     return problems
 
 
-def run_job(job_dir):
-    """Cluster side: run the benchmark on prepared CIFs and summarize the result."""
+def run_job(job_dir, config=CONFIG):
+    """Cluster side: run the benchmark on prepared CIFs and summarize the result.
+
+    Protocol v2 jobs (``config`` is ``V2_CONFIG``) also write the board bundle from the per-attempt records.
+    """
     from extract_benchmark_metrics import (
         extract_metrics_from_results,
         parse_benchmark_string,
@@ -1358,11 +1375,11 @@ def run_job(job_dir):
     input_list = job_dir / "attempts.txt"
     input_list.write_text("".join(f"{p.resolve()}\n" for p in attempts))
     command = [sys.executable, "-u", "scripts/run_benchmarks.py"]
-    command += ["--cifs", str(input_list), "--config", CONFIG, "--name", name]
+    command += ["--cifs", str(input_list), "--config", config, "--name", name]
     command += ["--live-records", str(job_dir / RECORDS)]
     (job_dir / RECORDS).unlink(missing_ok=True)  # A rerun must not show the previous run's.
     subprocess.run(command, check=True)
-    [output] = Path("results_final").glob(f"{name}_{CONFIG}_*.json")
+    [output] = Path("results_final").glob(f"{name}_{config}_*.json")
     result = json.loads(output.read_text())
     metrics = extract_metrics_from_results(result)
     # Problems send the row to review rather than discarding hours of computation.
@@ -1382,6 +1399,12 @@ def run_job(job_dir):
         experimental.update(relaxation_facts(job_dir / RECORDS))
     except Exception as exc:  # noqa: BLE001 - hours of scoring must not fail on an extra
         print(f"relaxation facts failed: {exc}", flush=True)
+    if config == V2_CONFIG and not problems:
+        bundle = [sys.executable, "-u", "scripts/score_v2.py", str(job_dir / BUNDLE), str(job_dir)]
+        if subprocess.run(bundle).returncode:
+            problems.append("the protocol v2 bundle was not written")
+        else:
+            experimental["v2_rankings"] = json.loads((job_dir / BUNDLE / "summary.json").read_text())["rankings"]
     run_info = result["run_info"]
     summary = {
         "scores": metrics,

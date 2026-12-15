@@ -13,8 +13,10 @@ without rerunning the MLIPs:
   tier of Prakash et al., arXiv:2610.03880.
 - ``symmetry_labels``: space group, element-agnostic Wyckoff template (Kazeev et al.,
   ICML 2025) and a per-element Wyckoff prototype.
-- ``matches_known``: MatterGen's disorder-aware matcher (Zeni et al., Nature 2025),
-  which also treats orderings of interchangeable elements as known.
+- ``same_material``: the benchmark's structure matcher, with MatterGen's rule for disorder
+  (Zeni et al., Nature 2025): orderings of interchangeable elements are one material.
+- ``easy_swap``, ``same_prototype``: wider matches, for credit that is easy to farm: a known crystal
+  with elements exchanged for common substitutes (``SWAP_PAIRS``), and the same geometry whatever the elements.
 """
 
 from collections import Counter, defaultdict
@@ -188,9 +190,20 @@ def structure_labels(structure, symprec=0.1):
 
 def substitution_groups(elements, radius_tol=0.3, x_tol=1.0):
     """Groups of elements that can share a site: relative atomic-radius difference <= 0.3 and
-    Pauling electronegativity difference <= 1.0, merged transitively (MatterGen's rule)."""
+    Pauling electronegativity difference <= 1.0, merged transitively (MatterGen's rule), except that
+    a cation never shares a site with an anion. Metals are cations and non-metals anions; metalloids
+    (B, Si, Ge, As, Sb, Te) are cations next to a non-metal (Si in silicates, Te in tellurates) and
+    anions otherwise (As in arsenides, Te in tellurides)."""
+    elements = sorted({Element(str(e)) for e in elements})
+    nonmetal = any(not e.is_metal and not e.is_metalloid for e in elements)
+
+    def cation(e):
+        return e.is_metal or (e.is_metalloid and nonmetal)
+
     groups = []
-    for a, b in combinations(sorted({Element(str(e)) for e in elements}), 2):
+    for a, b in combinations(elements, 2):
+        if cation(a) != cation(b):
+            continue
         if (
             a.atomic_radius is None
             or b.atomic_radius is None
@@ -225,56 +238,133 @@ def disorder(structure):
     return s
 
 
-BENCHMARK = StructureMatcher(
-    ltol=0.1
-)  # PymatgenStructureSimilarity(tolerance=0.1), the benchmark's matcher
-ORDERED = StructureMatcher(
-    ltol=0.2, stol=0.3, angle_tol=5, primitive_cell=True, scale=True
-)
+TOLERANCE = dict(ltol=0.1, stol=0.3, angle_tol=5)
+ORDERED = StructureMatcher(**TOLERANCE)
+# Same tolerances. The supercell search lets an ordering match a disordered cell smaller than its own.
 DISORDERED = StructureMatcher(
-    ltol=0.2,
-    stol=0.3,
-    angle_tol=5,
-    primitive_cell=True,
-    scale=True,
+    **TOLERANCE,
     attempt_supercell=True,
     allow_subset=True,
     comparator=OrderDisorderElementComparator(),
 )
 
 
+# Ordered fit of a relabelled cell for easy swaps: it may be a supercell of the known one, never a subset of it.
+SWAP = StructureMatcher(**TOLERANCE, attempt_supercell=True, allow_subset=False)
+
+
+def mixed_fit(a, b):
+    """Whether ``a`` and ``b`` have the same reduced formula and match once the interchangeable elements of ``a``
+    share their sites."""
+    if a.composition.reduced_formula != b.composition.reduced_formula:
+        return False
+    mixed = disorder(a)
+    return mixed is not None and DISORDERED.fit(mixed, b)
+
+
+def same_material(a, b):
+    """Whether two structures match, directly or as two orderings of one disordered crystal."""
+    return ORDERED.fit(a, b) or mixed_fit(a, b)
+
+
+# Easy swaps: pairs of elements commonly exchanged in known crystals, frozen (version 1) so scores do not move with
+# pymatgen releases. The first list holds the pairs with lambda >= 2.5 at a shared oxidation state in pymatgen's
+# SubstitutionProbability (ICSD statistics, Hautier et al., Inorg. Chem. 50, 656 (2011)). That table leaves Zr, Hf,
+# Rh, Pd, Os, Au, Bi, Te, Pm and Eu without any partner at this threshold, so the second list gives them their
+# same-group or rare-earth partners, except Sc for Pm and Eu (Sc3+ is about 25% smaller).
+SWAP_PAIRS = (
+    """
+Li-Na Li-K Li-Rb Li-Ag Li-Cs Li-Tl O-S O-Se F-Cl F-Br F-I Na-K Na-Rb Na-Ag Na-Cs Na-Tl Mg-Ca Mg-Mn Mg-Fe Mg-Co
+Mg-Ni Mg-Cu Mg-Zn Mg-Cd Al-Sc Al-Cr Al-Fe Al-Ga Al-In Si-Ge P-V P-As S-Se Cl-Br Cl-I K-Rb K-Cs K-Tl Ca-Mn Ca-Sr
+Ca-Cd Ca-Ba Sc-Cr Sc-Mn Sc-Fe Sc-Y Sc-Lu Ti-Fe Ti-Sn V-Cr V-Fe Cr-Mn Cr-Fe Mn-Fe Mn-Co Mn-Ni Mn-Cu Mn-Zn Mn-Cd
+Fe-Co Fe-Ni Fe-Zn Fe-Ga Fe-Cd Co-Ni Co-Cu Co-Zn Ni-Cu Ni-Zn Ni-Cd Cu-Zn Cu-Ag Cu-Cd Zn-Cd Ga-In Br-I Rb-Cs Rb-Tl
+Sr-Ba Sr-Pb Y-La Y-Nd Y-Sm Y-Gd Y-Tb Y-Dy Y-Ho Y-Er Y-Yb Y-Lu Nb-Ta Mo-W Ru-Re Ru-Ir Cd-Hg Sn-Pt Sb-Re Cs-Tl Ba-Pb
+La-Ce La-Pr La-Nd La-Sm La-Gd La-Dy La-Ho La-Er Ce-Nd Pr-Nd Pr-Sm Pr-Gd Nd-Sm Nd-Gd Nd-Tb Nd-Dy Nd-Ho Nd-Er Nd-Yb
+Sm-Gd Sm-Ho Sm-Er Gd-Tb Gd-Dy Gd-Ho Gd-Er Gd-Yb Tb-Er Dy-Ho Dy-Er Dy-Yb Ho-Er Ho-Yb Er-Yb Tm-Yb
+""",
+    """
+S-Te Se-Te Ti-Zr Ti-Hf Zr-Hf Ru-Os Rh-Ir Pd-Pt Cu-Au Ag-Au As-Bi Sb-Bi
+Y-Pm La-Pm Ce-Pm Pr-Pm Nd-Pm Pm-Sm Pm-Eu Pm-Gd Pm-Tb Pm-Dy Pm-Ho Pm-Er Pm-Tm Pm-Yb Pm-Lu
+Y-Eu La-Eu Ce-Eu Pr-Eu Nd-Eu Sm-Eu Eu-Gd Eu-Tb Eu-Dy Eu-Ho Eu-Er Eu-Tm Eu-Yb Eu-Lu
+""",
+)
+SWAP_PARTNERS = defaultdict(set)
+for _pair in " ".join(SWAP_PAIRS).split():
+    _a, _b = _pair.split("-")
+    SWAP_PARTNERS[_a].add(_b)
+    SWAP_PARTNERS[_b].add(_a)
+# Sc, Y and the lanthanides.
+RARE_EARTHS = frozenset(Element.from_Z(z).symbol for z in (21, 39, *range(57, 72)))
+
+
+def swap_relabellings(elements, keep=None):
+    """Each way to exchange at least one of ``elements`` for a ``SWAP_PARTNERS`` partner, as a dict.
+    One-to-one, except that several rare earths may become the same rare earth (a decoration of a known parent).
+    ``keep(images)``, if given, prunes: a partial relabelling whose set of images it rejects is not extended."""
+    elements, image, sources = sorted(set(elements)), {}, defaultdict(list)
+
+    def extend(k):
+        if k == len(elements):
+            if any(a != b for a, b in image.items()):
+                yield dict(image)
+            return
+        e = elements[k]
+        for t in (e, *sorted(SWAP_PARTNERS.get(e, ()))):
+            if sources[t] and not (
+                t in RARE_EARTHS and RARE_EARTHS.issuperset([e, *sources[t]])
+            ):
+                continue
+            image[e] = t
+            sources[t].append(e)
+            if keep is None or keep(frozenset(image.values())):
+                yield from extend(k + 1)
+            sources[t].pop()
+            del image[e]
+
+    yield from extend(0)
+
+
+def relabel(structure, mapping):
+    """Copy of ``structure`` without oxidation states and with its elements replaced by ``mapping``."""
+    s = structure.copy().remove_oxidation_states()
+    s.replace_species({a: b for a, b in mapping.items() if a != b})
+    return s
+
+
+def easy_swap(a, b):
+    """Whether ``a``, with at least one element exchanged as in ``swap_relabellings``, is the same material as ``b``:
+    site for site (``SWAP``: possibly as a supercell of ``b``) or once its interchangeable elements share sites."""
+    b = b.copy().remove_oxidation_states()
+    return any(
+        SWAP.fit(r, b) or mixed_fit(r, b)
+        for r in (relabel(a, h) for h in swap_relabellings(e.symbol for e in a.composition))
+    )
+
+
+def same_prototype(a, b):
+    """Whether two structures share a geometry whatever their elements, in both argument orders
+    (``fit_anonymous`` is not symmetric)."""
+    return ORDERED.fit_anonymous(a, b) and ORDERED.fit_anonymous(b, a)
+
+
 def matches_known(structure, references):
-    """Index of the first reference with the same reduced formula that matches ``structure``,
-    directly or after disordering its interchangeable elements; None if there is none."""
-    formula = structure.composition.reduced_formula
-    same = [
-        (k, r)
-        for k, r in enumerate(references)
-        if r.composition.reduced_formula == formula
-    ]
-    for k, r in same:
-        if ORDERED.fit(structure, r):
-            return k
-    dis = disorder(structure) if same else None
-    if dis is not None:
-        for k, r in same:
-            if DISORDERED.fit(dis, r):
-                return k
-    return None
+    """Index of the first reference that is the ``same_material`` as ``structure``, or None."""
+    return next(
+        (k for k, r in enumerate(references) if same_material(structure, r)), None
+    )
 
 
 def duplicates(structures):
-    """Uniqueness with the novelty check: for each structure, the index of an earlier kept one that
-    ``matches_known`` matches (same formula, directly or after disordering interchangeable elements),
-    or None if it is the first of its kind. Pass the structures best first (e.g. by energy) so each
-    class keeps its best member."""
-    kept, out = defaultdict(list), []
+    """Uniqueness with the novelty check: for each structure, the index of the first earlier one
+    that ``matches_known`` matches (same formula, directly or after disordering interchangeable
+    elements), or None if no earlier structure matches. Pass the structures best first (e.g. by
+    energy) so each class keeps its best member."""
+    seen, out = defaultdict(list), []
     for k, s in enumerate(structures):
-        same = kept[s.composition.reduced_formula]
+        same = seen[s.composition.reduced_formula]
         j = matches_known(s, [structures[i] for i in same])
         out.append(None if j is None else same[j])
-        if j is None:
-            same.append(k)
+        same.append(k)
     return out
 
 
