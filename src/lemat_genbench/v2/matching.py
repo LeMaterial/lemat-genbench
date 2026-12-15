@@ -14,6 +14,7 @@ and ``same_material(later, earlier)`` inside a run. ``None`` entries are skipped
 never match anything.
 """
 
+import multiprocessing
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 
@@ -48,6 +49,9 @@ _GROUP_KEY = {
     same_prototype: lambda s: s.composition.anonymized_formula,
 }
 _WORKER_DATASET = None
+# Fork, so workers inherit the reference index and skip re-importing the caller, whatever
+# start method the scorer set (multi_mlip_preprocess sets "spawn" globally).
+_FORK = multiprocessing.get_context("fork")
 
 
 def _reduce(structure):
@@ -140,7 +144,7 @@ def matching_pairs(structures, same=same_material, jobs=1):
     if jobs <= 1 or len(tasks) == 1:
         chunks = [_pairs_worker(t) for t in tasks]
     else:
-        with ProcessPoolExecutor(max_workers=min(jobs, len(tasks))) as pool:
+        with ProcessPoolExecutor(max_workers=min(jobs, len(tasks)), mp_context=_FORK) as pool:
             chunks = list(pool.map(_pairs_worker, tasks))
     return sorted(pair for chunk in chunks for pair in chunk)
 
@@ -312,6 +316,7 @@ def _match_references(structures, index: ReferenceIndex, families=None, jobs=1):
     else:
         with ProcessPoolExecutor(
             max_workers=min(jobs, len(tasks)),
+            mp_context=_FORK,
             initializer=_init_ref_worker,
             initargs=(index.dataset,),
         ) as pool:
