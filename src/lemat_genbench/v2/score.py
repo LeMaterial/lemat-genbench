@@ -11,6 +11,8 @@ disorder rule):
   Novel when the submitted structure and the endpoint both are.
 - Rankings, in % of attempts: SUN + mSUN, then the same after one stricter rule (easy swaps of known materials
   left out, and repeated prototypes counted once). Raw hits count only when they stay novel after relaxation.
+- ×-SUN (MatterGen2, Appendix C.2; ``cross``): SUN + mSUN once novelty and uniqueness also compare chemical
+  subsystems and supersystems, with interchangeable elements merged. Computed when a ``CrossIndex`` is given.
 """
 
 import math
@@ -21,6 +23,7 @@ from pymatgen.core import Structure
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
 from lemat_genbench.metrics.sun_variants import same_prototype
+from lemat_genbench.v2.cross import cross_matches, cross_unique
 from lemat_genbench.v2.matching import easy_swap_matches, known_matches, matching_pairs
 from lemat_genbench.v2.rankings import credited, drift_rate, rule_rate, symmetry_rate
 from lemat_genbench.v2.repetition import (
@@ -94,12 +97,33 @@ def curves(pairs, members, novel, n):
     return grid, {k: {"mean": v, "lo": v, "hi": v} for k, v in means.items()}
 
 
-def score(records, config, index, validity, jobs=1, training=None):
+def cross_rate(cross, hits, submitted, ends, e, energy, anyhit, cols, rankings, n, jobs):
+    """×-SUN as in MatterGen2: each model's credited hits that match no LeMat-Bulk entry across systems (submitted
+    cell, and for relaxed scores the endpoint too) and no hit kept before them, taking the fewest elements first,
+    then the lowest energy above hull, then the attempt order. Adds the columns and the ``sun_msun_cross`` ranking."""
+    known = {"raw": np.array([k is not None for k in cross_matches(only(submitted, anyhit), cross, jobs)])}
+    for m in MODELS:
+        known[m] = known["raw"] | np.array([k is not None for k in cross_matches(only(ends[m], hits["relaxed"][m]), cross, jobs)])
+        cols[f"relaxed_cross_known_{m}"] = known[m]
+    cols["cross_known"] = known["raw"]
+    arity = np.array([len(s.composition) if s is not None else 0 for s in submitted])
+    for mode in ("raw", "relaxed"):
+        kept = {}
+        for m, h in hits[mode].items():
+            cells, energies = (submitted, e) if mode == "raw" else (ends[m], energy[m])
+            members = h & ~known["raw" if mode == "raw" else m]
+            order = sorted(np.flatnonzero(members), key=lambda i: (arity[i], energies[i], i))
+            kept[m] = cross_unique(only(cells, members), order)
+            cols[f"{mode}_xsun_{m}"] = kept[m]
+        rankings[mode]["sun_msun_cross"] = rule_rate(hits[mode], kept, n)
+
+
+def score(records, config, index, validity, jobs=1, training=None, cross=None):
     """Per-attempt table, summary counts and rankings, and sample-size curves of one run.
 
     ``index`` is the LeMat-Bulk ``ReferenceIndex``; ``validity(structures)`` gives the endpoints' validity flags.
     ``training`` (counts over the model's training set: ``n``, ``elements``, ``n_elements`` and ``space_group`` at
-    0.1 Å) enables drift and symmetry.
+    0.1 Å) enables drift and symmetry. ``cross`` (a ``cross.CrossIndex`` over the same references) enables ×-SUN.
     """
     n = len(records)
     if not n:
@@ -222,6 +246,8 @@ def score(records, config, index, validity, jobs=1, training=None):
     cols["easy_swap"] = swap["raw"]
     rankings["raw"]["sun_msun_new_chemistry"] = rule_rate(hits["raw"], ~swap["raw"], n)
     rankings["relaxed"]["sun_msun_new_chemistry"] = rule_rate(hits["relaxed"], {m: ~swap[m] for m in MODELS}, n)
+    if cross is not None:
+        cross_rate(cross, hits, submitted, ends, e, energy, anyhit, cols, rankings, n, jobs)
     # Distinct prototypes leave the easy swaps out, so a swap is not penalised twice.
     for mode, per_model in hits.items():
         found = [prototype_yield(submitted if mode == "raw" else ends[m], h & ~swap["raw" if mode == "raw" else m], n, jobs)
