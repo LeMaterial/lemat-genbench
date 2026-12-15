@@ -280,17 +280,16 @@ def matches_known(structure, references):
 
 
 def duplicates(structures):
-    """Uniqueness with the novelty check: for each structure, the index of an earlier kept one that
-    ``matches_known`` matches (same formula, directly or after disordering interchangeable elements),
-    or None if it is the first of its kind. Pass the structures best first (e.g. by energy) so each
-    class keeps its best member."""
-    kept, out = defaultdict(list), []
+    """Uniqueness with the novelty check: for each structure, the index of the first earlier one
+    that ``matches_known`` matches (same formula, directly or after disordering interchangeable
+    elements), or None if no earlier structure matches. Pass the structures best first (e.g. by
+    energy) so each class keeps its best member."""
+    seen, out = defaultdict(list), []
     for k, s in enumerate(structures):
-        same = kept[s.composition.reduced_formula]
+        same = seen[s.composition.reduced_formula]
         j = matches_known(s, [structures[i] for i in same])
         out.append(None if j is None else same[j])
-        if j is None:
-            same.append(k)
+        same.append(k)
     return out
 
 

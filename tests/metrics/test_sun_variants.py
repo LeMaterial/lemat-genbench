@@ -148,3 +148,11 @@ def test_easy_swap_and_prototype_are_wider_than_the_same_material():
         for a, b in ((nacl, other), (other, nacl)):
             got = (sv.same_material(a, b), sv.easy_swap(a, b, FAMILIES), sv.same_prototype(a, b))
             assert got == expected, name
+
+
+def test_duplicates_checks_all_earlier_structures_not_only_kept(monkeypatch):
+    # Non-transitive chain: A matches B, B matches C, A does not match C.
+    a, b, c = rocksalt(lattice=5.5), rocksalt(lattice=5.6), rocksalt(lattice=5.7)
+    pairs = {(id(b), id(a)), (id(c), id(b))}
+    monkeypatch.setattr(sv, "same_material", lambda x, y: (id(x), id(y)) in pairs)
+    assert sv.duplicates([a, b, c]) == [None, 0, 1]
