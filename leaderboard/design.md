@@ -51,10 +51,11 @@ it cannot be re-run without retraining. Baselines have no tier.
 
 ## 2. Family and post-training
 
-- `family`: `llm` (language model on crystal text), `autoregressive` (other
-  sequence models, e.g. over Wyckoff or symmetry tokens), `diffusion`, `flow`
-  (flow matching and stochastic interpolants), `other` (GFlowNets and the
-  rest). Baselines keep their dataset and non-ML labels.
+- `family`: `autoregressive` (one token at a time, over crystal text such as CIF
+  files or over Wyckoff or symmetry tokens, and older `llm` submissions count
+  here), `diffusion`, `flow` (flow matching and stochastic interpolants),
+  `other` (GFlowNets and the rest). Baselines keep their dataset and non-ML
+  labels.
 - `post_training`: none, or `rl` with a short method note (e.g. "GRPO with
   an MLIP energy reward"). RL-tuned models optimise the very quantities the
   benchmark measures, so they are flagged everywhere they appear: an `RL` chip
@@ -74,45 +75,37 @@ pretrained-only ranking; search does not change ranks.
   2,500) instead of a zero-width interval. Two adjacent ranked rows are
   marked ≈ when $|p_1 - p_2| < 1.96\sqrt{\mathrm{SE}_1^2 + \mathrm{SE}_2^2}$;
   the tooltip names the row it is tied to.
-- **Rank by**, above the filters, changes what orders the table: SUN + mSUN
-  (default), SUN only, speed-adjusted and the overall score. The last two are
-  hand-made and carry the flask, with a line under the control saying so. The
-  choice is in the URL (`&rank=`) and remembered per browser. A run without a
-  value for the chosen ranking is listed but not ranked; a ranking the protocol
-  has no values for is not offered (v1 recorded no times). Model and compare
-  pages keep SUN + mSUN as their headline.
-- **Speed-adjusted** $= (\mathrm{SUN} + \mathrm{mSUN}) / (1 + t/10)$, with $t$
-  the GPU-hours per 10,000 structures. Minutes cost almost nothing and 10 hours
-  cost half. The 10 is picked by hand (`SPEED_ANCHOR` in `build_data.py`);
-  benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size.
+- **Ranking.** Each tab ranks by its headline, SUN + mSUN or what a preset tab
+  leaves of it. Model and compare pages keep SUN + mSUN as their headline.
 - **Radar**, beside the title on wide screens and above the table on narrow
-  ones: the top five of the current ranking, or the picked rows, listed beside
-  it so the card is no taller than the filters. Eight axes,
-  each on a fixed 0 to 1 scale with better outward, so a model's shape does not
-  depend on the others drawn: SUN + mSUN, valid, unique, novel, low energy
-  (energy grade), like known data (1 − JS distance), symmetries (space-group
-  coverage) and fast ($1/(1 + t/10)$). A missing value is a gap; an axis no run
-  measures is dropped. The compare page draws the same radar.
+  ones. It draws the top five of the current ranking, or the reader's own set. A
+  row click adds a run in place of the lowest-ranked run left from the top five,
+  × in the card removes one, and Top 5 resets the set. A run keeps its colour
+  while it stays. Six axes, each on a fixed 0 to 1 scale with better outward:
+  SUN + mSUN, the share of it Composition drift, Symmetry drift and Novel
+  chemistry keep, low energy ($1/(1 + E/0.1)$) and fast ($1/(1 + t/10)$). A
+  missing value is a gap, and an axis no run measures is dropped. The compare
+  page draws the same radar.
 - **Column names** are right-aligned with their numbers, on one line when there is
   room and on two balanced lines when there isn't. The flask stays with the first
   word, the direction arrow with the last, and a unit is the second line.
 - The footer's **Question?** link opens the discussions of the public Space.
 - **Phones and tablets**: below 64rem the header is one bar, with the links and
-  the version, Relaxed | Raw and Experimental switches behind a menu button. On
-  phones the table drops the ± from its cells (the model page has it) so three
-  metrics fit beside the names, and scrolls in a box of 80% of the screen so its
-  header row stays visible.
+  the version switch behind a menu button (Relaxed | Raw too, except on the
+  board, where it sits beside the Filters button). On phones the table drops the
+  ± from its cells (the model page has it) so three metrics fit beside the
+  names, and scrolls in a box of 80% of the screen so its header row stays
+  visible.
 - **The ranking metric leads every view**, right after the model, so the rank
   is always explained by a number on screen. Cells hold numbers only (no bars
   or percentile shading, since rows are already in order), so the table is as
   wide as its columns. Headers are labels only; the unit line appears only for
   physical units (eV/atom, Å), because the caption states that rates are in %.
   Only the sorted column is tinted.
-- **Overview** shows SUN and mSUN, then one headline per family, grouped
-  under the tab it comes from: valid, unique and novel (whole submission),
-  E above hull (energy), JS distance (distribution) and space-group coverage
-  (diversity). View descriptions appear below the search bar. Overview leaves
-  that description empty.
+- **SUN + mSUN tab** shows the headline, then Rediscoveries, the drop from 2,500
+  and Known once relaxed beside it (not added or taken off), what each preset
+  tab leaves of it with the rank change, and GPU-hours. Three chips and the view
+  description appear below the search bar.
 - **Comparing.** Clicking a row picks it (up to five, lettered A to E in pick
   order, each with its own colour, checked pairwise for colour-vision
   deficiency); the rank number is the keyboard toggle. Picks survive sorting
@@ -120,12 +113,8 @@ pretrained-only ranking; search does not change ranks.
   their difference and which is better per metric; with more, an ordering
   with ≈ where neighbours are within their 95% interval, and the best value
   per metric in bold.
-- **Experimental switch** (off by default, remembered per browser). When on:
-  - the provisional score v0.1 (column, Points view, score cards on model and
-    compare pages) and the quality and speed grades. It does not change the
-    board's order, which Rank by sets;
-  - new metrics as their data lands: space-group JS distance to LeMat-Bulk,
-    space-group retention after relaxation, the relaxed view (section 4).
+- **Experimental metrics** are always shown. They carry the flask described
+  below.
 - Every experimental column is marked with a flask glyph in its header and
   tooltip, so a screenshot cannot pass one off as an official number.
 
@@ -153,9 +142,6 @@ try it without the board endorsing it.
   the structures after relaxation. Relaxed values are the mean over the three
   MLIPs, with individual values in the tooltip. MMD and Fréchet distance use
   the submitted structures in both modes.
-- **Pre-relaxed detection.** A v2 run whose structures barely move under
-  relaxation (median RMSD near zero for all three MLIPs) is flagged "looks
-  pre-relaxed" for review; the flag is shown on the model page.
 
 ## 5. Sampling and compute disclosure
 
@@ -175,8 +161,8 @@ rest of the disclosure:
 
 A run that used rejection sampling gets a `filtered` chip with the rejection
 rate. Protocol v1 runs show "not reported; protocol v1 runs predate these
-fields". The speed-adjusted ranking (section 3) uses unified NVIDIA L4 (24 GB)
-GPU-hours measured at tuned max batch size for benchmark runs (`local/compute.json`).
+fields". Benchmark runs' GPU-hours are measured on a single NVIDIA L4 (24 GB)
+at tuned max batch size (`local/compute.json`).
 
 ## 6. Structures: anonymous by default
 
@@ -226,8 +212,7 @@ Under v2 they are redrawn at 10,000 attempts.
 | Metric | Status |
 |---|---|
 | Space-group JS distance to LeMat-Bulk | computed by the fork already (inside the averaged JS); exposed in v2 results, experimental |
-| Space-group retention, raw → relaxed | new in v2 (`code.md`), experimental |
-| Relaxed view of structural metrics | new in v2, experimental |
+| Relaxed view of structural metrics | new in v2, shown under the Relaxed | Raw switch |
 | MLIP disagreement | already reported (model disagreement); per-structure "uncertain SUN" later |
 | DFT check of a sample of SUN structures | later |
 
@@ -248,12 +233,14 @@ structures: {visibility, url}
 
 Columns gain `experimental: true` where it applies.
 
-Views (`VIEWS` in `build_data.py`; the ranking metric is prepended by the
-board): Overview (SUN + mSUN, SUN, mSUN; with Experimental, score and quality
-too), Discovery, Energy, Distribution, Drift (Experimental), Diversity, Supply
-risk, Points (Experimental) and Compute. Drift is the KL divergence of a run
-from its own training set on space groups, elements per structure and element
-presence, and their sum; runs trained on other data show —. Discovery groups its columns under "Whole submission" (valid,
+Views (`VIEWS` in `build_data.py`, the ranking metric is prepended by the board)
+are SUN + mSUN, Composition drift, Symmetry drift and Novel chemistry in the
+Rankings row, then Discovery, Energy, Distances to LeMat-Bulk, Diversity, Supply
+risk and Compute in the Metrics row. The two drift tabs take credit off a run's
+SUN + mSUN in element counts, elements and space groups it fills above its own
+training set (training share plus 2 binomial sigmas), with the SUN + mSUN left
+after each step in small grey. Runs trained on other data show —. Discovery
+groups its columns under "Whole submission" (valid,
 unique, novel: separate checks on every structure), "Stable" (stable → unique
 → SUN) and "Metastable" (0 < E above hull ≤ 0.1 eV/atom → unique → mSUN);
 stable structures are not counted as metastable. Secondary numbers (validity
@@ -266,11 +253,11 @@ CSV export includes them.
 |---|---|---|
 | Tiers, samples-only hidden, re-evaluation link | yes | `sampled_by` filled |
 | Family pills, RL chip and switch | yes | from the manifest |
-| SUN + mSUN ranking, experimental switch | yes | |
+| SUN + mSUN ranking, preset tabs, flask marks | yes | |
 | Protocol switch, v2 by default | yes | |
 | Disclosure card | "not reported" | filled |
 | Structures visibility | "not shown" | anonymous, or a link to the viewer |
-| Relaxed view, retention, SG JS | described on About | shown under Experimental |
+| Relaxed view, SG JS | Relaxed and Raw switch, SG JS inside the JS distance | SG JS on its own |
 
 ## 11. Resubmission campaign
 
@@ -287,5 +274,4 @@ without sign-off.
    today are listed in the tooltip of the board's Samples only toggle.
 3. Family taxonomy above.
 4. RL-tuned runs: flagged and filterable, ranked with the others by default.
-5. Speed-adjusted ranking: the formula, its 10-hour anchor, and whether it goes
-   public before all models are timed on one GPU.
+5. The radar's Fast axis: its 10-hour anchor, picked by hand (`SPEED_ANCHOR`).

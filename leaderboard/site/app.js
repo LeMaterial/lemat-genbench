@@ -36,27 +36,18 @@ const arrow = (dir) => (dir > 0 ? "↑" : dir < 0 ? "↓" : "");
 const directionLabel = (dir) => (dir > 0 ? "Higher is better." : dir < 0 ? "Lower is better." : "Read this metric with the other columns.");
 const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) || n % 10 > 3 ? 0 : n % 10]);
 
-const FAMILIES = ["yield", "energy", "distribution", "diversity", "hhi"];
-const FAMILY_LABEL = { yield: "Yield", energy: "Energy", distribution: "Distribution", diversity: "Diversity", hhi: "Supply risk" };
-const famColor = (f) => `var(--f-${f})`;
 const BASELINE_LABEL = { in: "dataset", out: "dataset, out of distribution", nonml: "non-ML" };
 const BASELINE_TIP = {
   in: "Baseline: a sample of a known-materials dataset, in distribution with respect to the reference. Not ranked.",
   out: "Baseline: a sample of a known-materials dataset, out of distribution with respect to the reference. Not ranked.",
   nonml: "Baseline: structures from a non-ML generator. Not ranked.",
 };
-const TRANSFORM = {
-  half_point: (a) => `1 at 0, ½ at ${a}`,
-  ratio: (a) => `full marks from ${a}`,
-  linear: (a) => `1 at 0, 0 at ${a}`,
-};
 
-// Model families (not the score families above) and provenance tiers; see design.md.
-const KINDS = ["llm", "autoregressive", "diffusion", "flow", "other", "unknown"];
-const KIND_LABEL = { llm: "LLM", autoregressive: "Autoregressive", diffusion: "Diffusion", flow: "Flow", other: "Other", unknown: "Not known" };
+// Model families and provenance tiers, see design.md.
+const KINDS = ["autoregressive", "diffusion", "flow", "other", "unknown"];
+const KIND_LABEL = { autoregressive: "Autoregressive", diffusion: "Diffusion", flow: "Flow", other: "Other", unknown: "Not known" };
 const KIND_TIP = {
-  llm: "Language model trained on crystal text such as CIF files.",
-  autoregressive: "Sequence model over other tokens, for example Wyckoff positions or symmetry.",
+  autoregressive: "Generates a structure one token at a time, as crystal text such as CIF files or as Wyckoff and symmetry tokens. Language models on CIF text are in this family.",
   diffusion: "Diffusion model, including latent diffusion.",
   flow: "Flow matching or stochastic interpolants.",
   other: "GFlowNets and other generators.",
@@ -80,15 +71,8 @@ const LINK_ICON = {
   Checkpoint: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
   Structures: '<circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><circle cx="12" cy="12" r="2.2"/><path d="m7.8 7.8 2.4 2.4M16.2 7.8l-2.4 2.4M7.8 16.2l2.4-2.4M16.2 16.2l-2.4-2.4"/>',
 };
-const VIEW_ICON = {
-  overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
-  discovery: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/>',
-  energy: '<path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/>',
-  distribution: '<path d="M3 3v18h18M7 17v-4h3v4M12 17V7h3v10M17 17v-7h3v7"/>',
-  diversity: '<circle cx="6" cy="7" r="3"/><rect x="13" y="4" width="6" height="6" rx=".8"/><path d="m12 13 4.5 7.5h-9L12 13Z"/>',
-  hhi: '<path d="M12 21s7-3 7-9V6l-7-3-7 3v6c0 6 7 9 7 9Z"/><path d="M12 8v4m0 4h.01"/>',
-  compute: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m12 0h3m-18 6h3m12 0h3"/>',
-};
+const MINUS_ICON = '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>';
+const VIEW_ICON = { composition: MINUS_ICON, symmetry: MINUS_ICON, chemistry: MINUS_ICON };
 const icon = (paths, cls = "link-icon") =>
   `<svg viewBox="0 0 24 24" width="16" height="16" class="${cls}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const GITHUB_ICON = '<span class="link-icon link-icon-github" aria-hidden="true"></span>';
@@ -115,11 +99,11 @@ function linkIcon(url, fallback = "") {
 }
 
 const FLASK = `<svg viewBox="0 0 24 24" class="inline-block size-[1.05em] shrink-0 align-[-0.15em] text-warn-ink" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="experimental" role="img"><path d="M9 3h6M10 3v6.2l-5.6 9.4A1.6 1.6 0 0 0 5.8 21h12.4a1.6 1.6 0 0 0 1.4-2.4L14 9.2V3"/><path d="M7.2 15h9.6"/></svg>`;
-const EXP_NOTE = "Experimental: shown only with the Experimental switch on; not an agreed benchmark number.";
+const EXP_NOTE = "Experimental: not an agreed benchmark number yet.";
 
 let D, COL, RUN;
 
-const fmt = (key, v) => nf(v, COL[key]?.digits ?? 2);
+const fmt = (key, v) => minus(nf(v, COL[key]?.digits ?? 2));
 const trainingText = (r) => (r.baseline ? BASELINE_LABEL[r.baseline] : r.training.join(" + ") || "not given");
 const fullName = (r) => `${r.model} (${trainingText(r)})${r.prerelaxed ? ", pre-relaxed" : ""}`;
 const protocolN = (r) => D.protocols[r.protocol] ?? D.standard_n;
@@ -135,7 +119,8 @@ function counterpart(r, protocol) {
   const cost = (o) => 2 * (trainingText(o) !== trainingText(r)) + o.prerelaxed;
   return D.runs.filter((o) => o.protocol === protocol && o.model === r.model).sort((a, b) => cost(a) - cost(b))[0];
 }
-const kindOf = (r) => r.family ?? "unknown";
+// Language models on crystal text are autoregressive too, so older "llm" submissions sit with them.
+const kindOf = (r) => (r.family === "llm" ? "autoregressive" : r.family ?? "unknown");
 const markOf = (r) => (r.protocol !== "v2" || r.baseline ? null : r.sampled_by === "benchmark" ? "checked" : r.checkpoint ? "open" : "structures");
 // A run's provenance as [label, meaning]: its mark under protocol v2, its tier under v1.
 const provenance = (r) => {
@@ -143,7 +128,6 @@ const provenance = (r) => {
   return k ? [`${MARKS[k][0]} ${MARKS[k][1]}`, MARKS[k][2]] : r.tier ? TIERS[r.tier] : null;
 };
 const rejection = (r) => (r.sampling?.n_drawn ? 1 - r.values.n / r.sampling.n_drawn : null);
-const shownCol = (k) => S.exp || !COL[k].experimental;
 
 // A column's tooltip: the plain sentence first, then the direction, then the exact definition.
 function colTip(c) {
@@ -159,13 +143,6 @@ function colTip(c) {
   return `<div class="font-semibold">${c.experimental ? `${FLASK} ` : ""}${esc(c.label)}${c.unit ? ` <span class="font-normal text-muted">${esc(c.unit)}</span>` : ""}</div>
     <div class="mt-1 text-ink">${esc(c.plain)}</div><div class="mt-1 font-semibold text-ink-2">${directionLabel(c.dir)}</div>
     <div class="mt-1.5 border-t border-line pt-1.5 text-[12px] text-muted">${esc(detail)}</div>`;
-}
-
-function familyOf(c) {
-  const m = c.key.match(/^(grade|points)_(.+)$/);
-  if (m) return m[2] === "base" ? "yield" : FAMILY_LABEL[m[2]] ? m[2] : null;
-  if (c.key === "score" || c.key === "yield" || c.group === "discovery") return "yield";
-  return ["energy", "distribution", "diversity", "hhi"].includes(c.group) ? c.group : null;
 }
 
 // ---------- tooltip ----------
@@ -278,37 +255,6 @@ const conditions = (r, training) =>
     .filter(Boolean)
     .join(" · ");
 
-function pointsSegments(r) {
-  const v = r.values;
-  return [
-    ["yield", v.points_base, "Yield base", "Half of the yield, kept whatever the quality."],
-    ...FAMILIES.slice(1).map((f) => [f, v[`points_${f}`], `${FAMILY_LABEL[f]} points`, `Grade ${nf(v[`grade_${f}`], 2)}`]),
-    ["lost", v.points_lost, "Lost to quality", "The part of the yield the quality grade did not earn."],
-  ];
-}
-
-// A stacked bar of where the score comes from; its full length is the yield.
-function pointsBar(r, scale, height = "h-2.5") {
-  const y = r.values.yield || 0;
-  if (!y) return `<div class="${height} w-full rounded-full bg-track" data-tip="No SUN or mSUN structures: yield 0"></div>`;
-  const segs = pointsSegments(r)
-    .filter(([, v]) => v > 1e-9)
-    .map(([f, v, label, note]) => {
-      const fill = f === "lost" ? `class="hatch h-full min-w-[2px]"` : `class="h-full min-w-[2px]" style="background:${famColor(f)};flex:${v} 1 0"`;
-      const style = f === "lost" ? ` style="flex:${v} 1 0"` : "";
-      return `<div ${fill}${style}${tipAttr(`${label}: ${nf(v, 2)} pts\n${note}`)}></div>`;
-    })
-    .join("");
-  return `<div class="flex ${height} gap-[2px] overflow-hidden rounded-full" style="width:${Math.max(2, (100 * y) / scale)}%">${segs}</div>`;
-}
-
-function familyLegend() {
-  return `<ul class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-2">
-    ${FAMILIES.map((f) => `<li class="flex items-center gap-1.5"><span class="size-2.5 rounded-sm" style="background:${famColor(f)}"></span>${f === "yield" ? "Yield base" : FAMILY_LABEL[f]}</li>`).join("")}
-    <li class="flex items-center gap-1.5"><span class="hatch size-2.5 rounded-sm"></span>Lost to quality</li>
-  </ul>`;
-}
-
 const SUN_FILL = "background:var(--f-yield)";
 const MSUN_FILL = "background:color-mix(in oklab, var(--f-yield) 45%, var(--surface))";
 
@@ -405,26 +351,19 @@ function rankAmong(r, key, runs) {
   return { pos: 1 + others.filter((o) => c.dir * (o.values[key] - v) > 0).length, of: others.length + 1 };
 }
 
-const hasInterval = (key) => key === "score" || COL[key].kind === "rate";
-// 95% half-width of a rate in percent (binomial); with nothing counted, the one-sided Wilson upper bound.
-// The score's comes from the build.
+const hasInterval = (key) => COL[key].kind === "rate" || D.views.some((v) => v.rank === key);
+// 95% half-width of a rate or a tab result in percent (binomial). With nothing counted, the one-sided Wilson upper bound.
 function halfWidth(r, key) {
-  if (key === "score") return 1.96 * r.se;
-  if (key === "speed_score") return r.values.grade_speed == null ? null : r.values.grade_speed * halfWidth(r, "sun_msun");
-  if (COL[key].kind !== "rate" || r.values[key] == null) return null;
+  if (!hasInterval(key) || r.values[key] == null) return null;
   const n = r.values.n;
   const p = r.values[key] / 100;
   return p > 0 ? 196 * Math.sqrt((p * (1 - p)) / n) : (100 * 1.96 ** 2) / (n + 1.96 ** 2);
 }
-const pm = (r, key, digits) => `${key !== "score" && !(r.values[key] > 0) ? "≤" : "±"} ${nf(halfWidth(r, key), digits)}`;
+const pm = (r, key, digits) => `${!(r.values[key] > 0) ? "≤" : "±"} ${nf(halfWidth(r, key), digits)}`;
 const ciTip = (r, key) =>
-  key === "score"
-    ? `Score ${nf(r.values.score, 2)} ± ${nf(halfWidth(r, key), 2)} (95%, quality held fixed)`
-    : key === "speed_score"
-      ? `Speed-adjusted ${nf(r.values[key], 2)} ± ${nf(halfWidth(r, key), 2)} (95%, sampling time held fixed)\n${nf(r.values.sun_msun, 2)}% SUN + mSUN × speed grade ${nf(r.values.grade_speed, 2)}\n${gpuTime(r.values.gpu_hours)} per 10,000 structures on ${r.compute.gpu}`
-    : r.values[key] > 0
-      ? `${nf(r.values[key], 2)}% ± ${nf(halfWidth(r, key), 2)} (95%, binomial)`
-      : `None counted; the 95% upper bound is ${nf(halfWidth(r, key), 2)}% (Wilson).`;
+  r.values[key] > 0
+    ? `${nf(r.values[key], 2)}% ± ${nf(halfWidth(r, key), 2)} (95%, binomial)`
+    : `None counted; the 95% upper bound is ${nf(halfWidth(r, key), 2)}% (Wilson).`;
 const withUnit = (r, key) => `${fmt(key, r.values[key])}${COL[key].unit === "%" ? "%" : COL[key].unit && COL[key].unit !== "0–10" ? ` ${COL[key].unit}` : ""}`;
 
 // ---------- leaderboard ----------
@@ -434,34 +373,30 @@ const S = {
   kind: store.get("kind", "All"),
   view: store.get("view", "overview"),
   baselines: store.get("baselines", true),
-  exp: store.get("exp", false),
   rl: store.get("rl", true),
+  partial: store.get("partial", false),
   samples: store.get("samples", false),
   codeAndCheckpoint: store.get("codeAndCheckpoint", false),
   proto: store.get("proto", "v2"),
   relax: store.get("relax", true),
-  rank: store.get("rank", "sun_msun"),
   filters: false,
   q: "",
   picked: [],
+  slot: new Map(),
+  own: new Set(),
+  full: false,
   sort: null,
 };
 let boardModelLink = null;
 const compactBoard = matchMedia("(width < 40rem)");
 const bestFirst = (key) => (key === "model" || COL[key].dir < 0 ? 1 : -1);
-// The headline metric of the model and compare pages: SUN + mSUN, or the score under Experimental.
-const overallRankKey = () => (S.exp ? "score" : "sun_msun");
-// The board's rankings, chosen with Rank by: column, button label, what it rewards.
-const RANKINGS = [
-  ["sun_msun", "SUN + mSUN", "The share of structures that are stable or metastable, unique and novel. The benchmark's ranking."],
-  ["sun", "SUN only", "The strict version: only structures on or below the hull count, metastable ones do not."],
-  ["speed_score", "Speed-adjusted", "SUN + mSUN, marked down for slow sampling: a model that needs 10 GPU-hours per 10,000 structures keeps half of it. Benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size; the Compute tab lists them."],
-  ["score", "Overall score", "Discovery adjusted by the quality of the whole set: energy, distribution, diversity and supply risk."],
-];
 const hasRanking = (k) => onBoard().some((r) => !r.baseline && r.values[k] != null);
-// Protocol v1 recorded no sampling times, so a ranking it cannot fill falls back to the default.
-const boardKey = () => (RANKINGS.some(([k]) => k === S.rank) && hasRanking(S.rank) ? S.rank : "sun_msun");
-S.sort = { key: S.rank, dir: -1 };
+// Each tab ranks by its headline, SUN + mSUN or a preset tab's result. Protocol v1 has no preset tabs, so it falls back to SUN + mSUN.
+const boardKey = () => {
+  const k = D.views.find((v) => v.id === S.view)?.rank;
+  return k && hasRanking(k) ? k : "sun_msun";
+};
+S.sort = { key: "sun_msun", dir: -1 };
 
 // The board shows one protocol at a time; pages of a run follow that run's protocol.
 const onBoard = () => D.runs.filter((r) => r.protocol === S.proto);
@@ -470,7 +405,7 @@ function setProto(protocol, remember = false) {
   if (protocol === S.proto) return;
   S.proto = protocol;
   S.sort = { key: boardKey(), dir: -1 };
-  S.picked = S.picked.filter((id) => RUN[id].protocol === protocol);
+  setPicked(S.picked.filter((id) => RUN[id].protocol === protocol));
   syncProto();
 }
 function syncProto() {
@@ -489,16 +424,19 @@ function setRelax(on, remember = false) {
   for (const r of D.runs) if (r.modes) Object.assign(r, r.modes[on ? "relaxed" : "raw"]);
   syncRelax();
 }
+// The board has its own Relaxed | Raw row, so the header switch shows on the other pages only.
 function syncRelax() {
   const box = $("#relax");
-  box.classList.toggle("hidden", S.proto !== "v2");
-  box.classList.toggle("inline-flex", S.proto === "v2");
-  for (const b of $$("#relax [data-relax]")) {
+  const shown = S.proto === "v2" && app.dataset.page !== "board";
+  box.classList.toggle("hidden", !shown);
+  box.classList.toggle("inline-flex", shown);
+  for (const b of $$("[data-relax]")) {
     const on = (b.dataset.relax === "relaxed") === S.relax;
     b.setAttribute("aria-pressed", on);
-    b.className = `rounded px-1.5 py-0.5 ${on ? "bg-brand-soft text-brand-ink" : "text-muted hover:text-ink"}`;
+    b.className = b.closest("#filters") ? pillClass(on) : `rounded ${b.closest("#relax") ? "px-1.5 py-0.5" : "px-3 py-1.5"} ${on ? "bg-brand-soft text-brand-ink" : "text-muted hover:text-ink"}`;
   }
 }
+const relaxTip = () => $("#relax").dataset.tip;
 // Each energy model's own value behind a relaxed mean.
 const perModel = (r, k) => (r.models?.[k] ? Object.entries(r.models[k]).map(([m, x]) => `${GEOMETRY_LABEL[m]} ${fmt(k, x)}`).join(" · ") : null);
 const countLine = (r, k) => `${int(r.counts[k])} of ${int(r.values.n)} structures${r.models?.[k] ? ", averaged over the energy models" : ""}`;
@@ -507,6 +445,7 @@ const hasCodeAndCheckpoint = (r) => isHttpLink(r.code) && isHttpLink(r.checkpoin
 function boardExclusion(r) {
   if (!S.samples && r.tier === "samples" && r.protocol !== "v2") return "Samples only is off";
   if (!S.rl && r.post_training === "rl") return "RL-tuned is off";
+  if (!S.partial && partial(r)) return "Smaller runs is off";
   if (S.codeAndCheckpoint && !hasCodeAndCheckpoint(r)) return "Code + checkpoint is on";
   return "";
 }
@@ -516,12 +455,6 @@ const inFilters = (r, skip) => (skip === "group" || S.group === "All" || r.group
 const keep = (r, skip) => inFilters(r, skip) && passesSwitches(r);
 
 function boardValue(run, key) {
-  if (key === "grade_distribution") {
-    const hasDistances = ["js", "mmd", "fid"].every((metric) => Number.isFinite(run.values[metric]));
-    // Older v2 snapshots recorded a partial FID in the notes only.
-    const fullFid = run.fid_complete ?? !run.notes?.includes("FID averages ");
-    if (!hasDistances || !fullFid) return null;
-  }
   return run.values[key];
 }
 
@@ -571,9 +504,34 @@ function boardRows(rankKey) {
   };
 }
 
+// A preset tab's result, the headline of a tab other than SUN + mSUN.
+const tabResult = (key) => key !== "sun_msun" && D.views.some((v) => v.rank === key);
+const clearly = (a, b, key) => a.values[key] - b.values[key] > Math.hypot(halfWidth(a, key), halfWidth(b, key));
+// How each run moves on a tab result against SUN + mSUN. Only gaps outside the 95% interval count, so a swap within the noise is no move.
+function rankMoves(runs, key) {
+  const xs = runs.filter((r) => Number.isFinite(r.values[key]) && Number.isFinite(r.values.sun_msun));
+  return new Map(xs.map((r) => [r.id, {
+    passes: xs.filter((o) => o.values.sun_msun > r.values.sun_msun && clearly(r, o, key)).length,
+    passed: xs.filter((o) => o.values.sun_msun < r.values.sun_msun && clearly(o, r, key)).length,
+  }]));
+}
+const moveText = (m) => (m.passes > m.passed ? `↑${m.passes - m.passed}` : m.passes < m.passed ? `↓${m.passed - m.passes}` : "=");
+const moveMark = (m) => `<span class="ml-1 inline-block w-8 text-left text-[12px] ${m.passes > m.passed ? "text-brand-ink" : m.passes < m.passed ? "text-warn-ink" : "text-muted"}">${moveText(m)}</span>`;
+const moveTip = (m) => [`Rank change against SUN + mSUN: ${moveText(m)}`, `Runs it passes: ${m.passes}. Runs that pass it: ${m.passed}. Only gaps outside the 95% interval count.`];
+
 const tieTip = (above, ctx) => `≈ Too close to call with #${ctx.rank.get(above.id)} ${fullName(above)}: the gap is within the margin of error.`;
 // Up to five runs are picked for comparison; each keeps one color and letter, in pick order.
 const PICK_MAX = 5;
+// The chart's runs: the reader's set once they change it, else the top five of the current ranking.
+// A run keeps its color while it stays, and a freed color goes to the next run added.
+const chartIds = () => (S.picked.length ? S.picked : boardRows(boardKey()).ranked.slice(0, PICK_MAX).map((r) => r.id));
+const slotOf = (id) => S.slot.get(id) ?? chartIds().indexOf(id);
+function setPicked(ids) {
+  for (const id of [...S.slot.keys()]) if (!ids.includes(id)) S.slot.delete(id);
+  for (const id of ids) if (!S.slot.has(id)) S.slot.set(id, [0, 1, 2, 3, 4].find((i) => ![...S.slot.values()].includes(i)));
+  S.own = new Set([...S.own].filter((id) => ids.includes(id)));
+  S.picked = ids;
+}
 const pickColor = (i) => `var(--c${i + 1})`;
 const PICK_INK = ["#fff", "#fff", "#17181c", "#fff", "#17181c"];
 const pickBadge = (i, size = "size-5 text-[11px]") =>
@@ -581,16 +539,18 @@ const pickBadge = (i, size = "size-5 text-[11px]") =>
 
 const sortedCls = (key) => (S.sort.key === key ? " sorted" : "");
 
+// A step of a preset tab's waterfall, any of its columns before the result.
+const isStep = (k) => D.views.some((v) => v.ranking && v.id !== "overview" && v.rank !== k && v.columns.includes(k));
+
 function headerCell(key, ctx, rowspan = 1) {
   const c = COL[key];
-  const f = S.view === "points" && familyOf(c);
   const active = S.sort.key === key;
   const aria = active ? ` aria-sort="${S.sort.dir < 0 ? "descending" : "ascending"}"` : "";
   // Rates are percentages (said in the caption) and scores have no unit; only physical units show.
   const unit = ["eV/atom", "Å", "GB"].includes(c.unit) ? c.unit : "";
   // The caret shows the sort, or on hover the order a first click gives (best first). It hangs in the cell's padding.
   const caret = active ? (S.sort.dir < 0 ? "▾" : "▴") : c.dir < 0 ? "▴" : "▾";
-  const direction = arrow(c.dir);
+  const direction = isStep(key) ? "" : arrow(c.dir);
   // A name takes one line, or two when its column is narrow: it can break only at its most balanced space.
   // Short names stay whole, and so do names with a unit, which is their second line.
   const words = c.label.split(" ");
@@ -600,7 +560,7 @@ function headerCell(key, ctx, rowspan = 1) {
   const name = lines
     .map((line, i) => `<span class="relative inline-block whitespace-nowrap">${i ? "" : `<span aria-hidden="true" class="absolute inset-y-0 right-full mr-px flex items-center text-[11px] ${active ? "" : "invisible text-muted group-hover:visible"}">${caret}</span>${c.experimental ? `${FLASK} ` : ""}`}${esc(line)}${i === lines.length - 1 && direction ? `<span aria-hidden="true" class="text-muted">&nbsp;${direction}</span><span class="sr-only"> ${directionLabel(c.dir)}</span>` : ""}</span>`)
     .join(" ");
-  return `<th scope="col"${rowspan > 1 ? ` rowspan="${rowspan}"` : ""} class="border-b border-line-2 px-2 py-1.5 text-right align-bottom sm:py-2.5${sortedCls(key)}${ctx.groupStart.has(key) ? " border-l border-l-line" : ""}"${aria}${f ? ` style="box-shadow:inset 0 3px 0 ${famColor(f)}"` : ""}>
+  return `<th scope="col"${rowspan > 1 ? ` rowspan="${rowspan}"` : ""} class="border-b border-line-2 px-2 py-1.5 text-right align-bottom sm:py-2.5${sortedCls(key)}${ctx.groupStart.has(key) ? " border-l border-l-line" : ""}"${aria}>
     <button type="button" data-sort="${key}" data-tipcol="${key}" class="group inline-flex flex-col items-end text-right text-[13px] font-semibold leading-tight ${active ? "text-brand-ink" : "text-ink-2 hover:text-ink"}">
       <span>${name}</span>
       ${unit ? `<span class="text-[11px] font-normal text-muted">${unit}</span>` : ""}
@@ -617,35 +577,26 @@ function dataCell(r, key, ctx) {
   const cls = `${sortedCls(key)}${ctx.groupStart.has(key) ? " border-l border-line" : ""}`;
   const ranking = key === ctx.rankKey && Number.isFinite(v);
   const above = ranking && ctx.tie.get(r.id);
+  const move = ctx.moves?.get(key)?.get(r.id);
   const tip = [
-    c.kind === "rate" && v != null ? `${c.label}: ${countLine(r, key)}` : c.kind === "grade" && c.key !== "quality" && v != null ? gradeTip(r, c.key.slice(6)) : "",
+    c.kind === "rate" && v != null ? `${c.label}: ${countLine(r, key)}` : "",
     perModel(r, key),
     ranking && Number.isFinite(halfWidth(r, key)) ? ciTip(r, key) : "",
     above ? tieTip(above, ctx) : "",
     ...(CONTEXT[key] ?? []).map((x) => `${COL[x].label}: ${withUnit(r, x)}`),
+    ...(move ? moveTip(move) : []),
   ]
     .filter(Boolean)
     .join("\n");
-  if (ranking) return `<td class="whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${rankValue(r, key, above)}</td>`;
-  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${fmt(key, v)}</td>`;
-}
-
-function gradeTip(r, f) {
-  const fam = D.score.families.find((x) => x.id === f);
-  if (!fam) return "";
-  return [
-    `${fam.label} grade ${nf(r.values[`grade_${f}`], 2)}`,
-    ...fam.metrics.map((m) => `${COL[m.key].label} ${fmt(m.key, r.values[m.key])} → ${nf(r.metric_grades[m.key], 2)} (weight ${nf(m.weight, 2)})`),
-  ].join("\n");
-}
-
-function scoreCell(r, ctx) {
-  if (!Number.isFinite(r.values.score)) return dataCell(r, "score", ctx);
-  const v = r.values;
-  const above = ctx.rankKey === "score" && ctx.tie.get(r.id);
-  const t = [ciTip(r, "score"), `Yield ${nf(v.yield, 2)} × (½ + ½ × Q ${nf(v.quality, 3)})`, above ? tieTip(above, ctx) : "", EXP_NOTE].filter(Boolean).join("\n");
-  const bar = S.view === "points" ? `<div class="ml-auto mt-1 w-40">${pointsBar(r, ctx.yieldMax, "h-2")}</div>` : "";
-  return `<td class="whitespace-nowrap px-2 py-2 text-right${sortedCls("score")}"${tipAttr(t)}>${rankValue(r, "score", above)}${bar}</td>`;
+  if (ranking) return `<td class="whitespace-nowrap px-2 py-2 text-right${cls}"${tipAttr(tip)}>${rankValue(r, key, above)}${move ? moveMark(move) : ""}</td>`;
+  // A penalty shows the SUN + mSUN left after it and a tab score its total drop, small and grey like the ranking value's interval.
+  // The drop from 2,500 is faded under 1%, and its hover gives the repeated discoveries.
+  const left = r.values[`${key}_left`], drop = r.values[`${key}_drop`], repeats = r.values[`${key}_repeats`];
+  const grey = v == null ? "" : left != null ? `→ ${nf(left)}` : drop != null ? `${minus(nf(drop, 0))}%` : "";
+  const note = move && v != null ? moveMark(move) : grey ? `<span class="ml-1 inline-block w-14 text-left text-[12px] text-muted max-sm:hidden">${grey}</span><span class="block text-[12px] text-muted sm:hidden">${grey}</span>` : "";
+  const dim = r.values[`${key}_dim`] ? " text-muted" : "";
+  const hover = repeats != null && v != null ? [tip, `Repeated discoveries: ${int(repeats)}`].filter(Boolean).join("\n") : tip;
+  return `<td class="num whitespace-nowrap px-2 py-2 text-right${cls}${dim}"${tipAttr(hover)}>${fmt(key, v)}${(left ?? repeats) != null && v != null ? "%" : ""}${note}</td>`;
 }
 
 // From xl up the name box is 16rem in every view: a 25-character name (the submission limit) and the
@@ -671,7 +622,7 @@ function renderBoard() {
   const toggle = (id, icon, label, tip) =>
     `<label id="${id}-label" class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-dashed border-line-2 px-3 py-1 text-[14px] font-semibold text-muted hover:border-brand has-[:checked]:border-solid has-[:checked]:border-brand has-[:checked]:bg-brand-soft has-[:checked]:text-brand-ink has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand"${tipAttr(tip)}><input type="checkbox" id="${id}" class="sr-only"><svg viewBox="0 0 24 24" class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg>${label} <span class="num font-normal text-muted" data-count></span></label>`;
   app.innerHTML = `
-  <div class="grid gap-x-10 gap-y-6 pt-6 sm:pt-12 lg:grid-cols-[minmax(0,1fr)_25rem] xl:grid-cols-[minmax(0,1fr)_36rem] 2xl:grid-cols-[minmax(0,1fr)_40rem]">
+  <div id="profile-home" class="grid gap-x-10 gap-y-6 pt-6 sm:pt-12 lg:grid-cols-[minmax(0,1fr)_25rem] xl:grid-cols-[minmax(0,1fr)_36rem] 2xl:grid-cols-[minmax(0,1fr)_40rem]">
   <div class="min-w-0">
   <section class="pb-5">
     <h1 class="font-display text-4xl font-bold tracking-tight sm:text-5xl">LeMat-<span class="gradient-text">GenBench</span></h1>
@@ -679,20 +630,19 @@ function renderBoard() {
     ${S.proto === "v1" ? `<p class="mt-3 max-w-3xl text-[14px] text-ink-2"><strong class="font-semibold text-ink">v1</strong>: ${int(D.protocols.v1)} structures per run, raw or pre-relaxed: the runs of the current leaderboard. Not comparable with v2.</p>` : ""}
   </section>
 
-  <section class="mb-5" aria-labelledby="rank-title">
-    <h2 id="rank-title" class="font-display text-[15px] font-semibold">Rank by</h2>
-    <div role="group" aria-labelledby="rank-title" class="mt-2 inline-flex flex-wrap gap-1 rounded-xl border border-line-2 bg-surface p-1" id="ranks">
-      ${RANKINGS.filter(([k]) => hasRanking(k)).map(([k, label]) => `<button type="button" data-rank="${k}">${COL[k].experimental ? `${FLASK} ` : ""}${label}</button>`).join("")}
-    </div>
-    <p id="rank-desc" class="mt-2 max-w-3xl text-[13px] text-ink-2"></p>
-  </section>
-
-  <button type="button" id="filters-btn" aria-controls="filters" class="flex w-full items-center gap-2 rounded-lg border border-line-2 bg-surface px-3 py-2 text-left text-[14px] sm:hidden">${CHEVRON}<span class="font-semibold">Filters</span><span id="filters-sum" class="min-w-0 truncate text-muted"></span></button>
+  <div class="flex items-center gap-2 sm:hidden">
+    <button type="button" id="filters-btn" aria-controls="filters" class="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-line-2 bg-surface px-3 py-2 text-left text-[14px]">${CHEVRON}<span class="font-semibold">Filters</span><span id="filters-sum" class="min-w-0 truncate text-muted"></span></button>
+    ${S.proto === "v2" ? `<div role="group" aria-label="Structures scored" class="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-line-2 p-0.5 text-[13px] font-semibold"${tipAttr(relaxTip())}>${["relaxed", "raw"].map((m) => `<button type="button" data-relax="${m}" class="rounded px-3 py-1.5">${m === "raw" ? "Raw" : "Relaxed"}</button>`).join("")}</div>` : ""}
+  </div>
   <div id="filters" class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 max-sm:mt-3">
     <span class="text-[13px] font-semibold text-muted">Trained on</span>
     <div role="group" aria-label="Training set" class="flex flex-wrap gap-1.5" id="pills">
       ${[...D.training_groups, "All"].map((g) => pill("data-group", g, g)).join("")}
     </div>
+    ${S.proto === "v2" ? `<span class="cursor-help text-[13px] font-semibold text-muted max-sm:hidden"${tipAttr(relaxTip())}>Scored on</span>
+    <div role="group" aria-label="Structures scored" class="flex flex-wrap gap-1.5 max-sm:hidden">
+      ${["relaxed", "raw"].map((m) => `<button type="button" data-relax="${m}" class="rounded-full border px-3 py-1 text-[14px] font-semibold">${m === "raw" ? "Raw" : "Relaxed"}</button>`).join("")}
+    </div>` : ""}
     <span class="text-[13px] font-semibold text-muted">Family</span>
     <div role="group" aria-label="Model family" class="flex flex-wrap gap-1.5" id="kinds">
       ${["All", ...KINDS.filter((k) => ranked.some((r) => kindOf(r) === k))].map((k) => pill("data-kind", k, k === "All" ? "All" : KIND_LABEL[k], KIND_TIP[k] ? `${KIND_LABEL[k]}\n${KIND_TIP[k]}` : "")).join("")}
@@ -701,20 +651,24 @@ function renderBoard() {
     <div role="group" aria-label="Show" class="flex flex-wrap gap-1.5">
       ${toggle("show-rl", '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>', "RL-tuned", "RL-tuned\nModels tuned with a reward after pretraining. Hide them for a ranking of the others.")}
       ${toggle("show-samples", '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M10 12a2 2 0 1 1 2.5 1.9c-.3.1-.5.4-.5.8v.3"/><path d="M12 18h.01"/>', "Samples only", "")}
+      ${toggle("show-partial", '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>', "Smaller runs", "Smaller runs\nRuns with fewer attempts than the protocol asks for. Hidden by default. When shown they are greyed and not ranked.")}
       ${toggle("show-baselines", '<path d="M6 20v-8M12 20V6M18 20v-5"/><path d="M3 10h18" stroke-dasharray="2 3"/>', "Baselines", "Baselines\nDataset samples and non-ML generators, sorted with the models for reference and not ranked.")}
       ${toggle("show-code-checkpoint", LINK_ICON.Checkpoint, "Code + checkpoint", "Code + checkpoint\nShow only models with links to both their public code and model weights.")}
     </div>
   </div>
   </div>
-  <section id="profile" class="scroll-mt-20 self-start rounded-2xl border border-line bg-surface p-4 sm:p-5"></section>
+  <section id="profile" class="scroll-mt-20 self-start rounded-2xl border border-line bg-surface p-4 max-sm:mt-3 sm:p-5"></section>
   </div>
 
   <div class="mt-6 hidden border-b border-line sm:block">
-    <div role="tablist" aria-label="View" class="-mb-px flex gap-1 overflow-x-auto" id="tabs">
-      ${D.views.map((v) => {
-        const paths = VIEW_ICON[v.id];
-        const mark = v.experimental ? FLASK : paths ? icon(paths, "hidden size-3.5 shrink-0 group-aria-selected:text-brand-ink lg:block") : "";
-        return `<button type="button" role="tab" id="tab-${v.id}" aria-controls="board-panel" data-view="${v.id}">${mark}${v.label}</button>`;
+    <div role="tablist" aria-label="View" id="tabs" data-row class="-mb-px flex items-end overflow-x-auto">
+      ${TAB_GROUPS.map(([label, hint, ranking], i) => {
+        const buttons = D.views.filter((v) => !!v.ranking === ranking).map((v) => {
+          const paths = VIEW_ICON[v.id];
+          const mark = paths ? icon(paths, "hidden size-3.5 shrink-0 group-aria-selected:text-brand-ink lg:block") : "";
+          return `<button type="button" role="tab" id="tab-${v.id}" aria-controls="board-panel" data-view="${v.id}">${mark}${v.label}</button>`;
+        }).join("");
+        return `<div role="presentation" class="flex shrink-0 flex-col${i ? " ml-2 border-l border-line pl-2" : ""}"><span role="presentation" class="cursor-help self-start px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted"${tipAttr(`${label}\n${hint[0].toUpperCase()}${hint.slice(1)}.`)}>${label}</span><div role="presentation" class="flex gap-1">${buttons}</div></div>`;
       }).join("")}
     </div>
   </div>
@@ -722,7 +676,7 @@ function renderBoard() {
   <div class="mt-3 flex items-center gap-2 sm:mt-4 sm:flex-wrap sm:gap-x-4 sm:gap-y-3">
     <label for="board-view" class="shrink-0 text-[13px] font-semibold text-ink-2 sm:hidden">View</label>
     <select id="board-view" class="min-h-10 max-w-[43%] rounded-lg border border-muted/80 bg-surface px-2 text-[14px] font-semibold sm:hidden">
-      ${D.views.filter((v) => S.exp || !v.experimental).map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join("")}
+      ${TAB_GROUPS.map(([label, hint, ranking]) => `<optgroup label="${label}, ${hint}">${D.views.filter((v) => !!v.ranking === ranking).map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join("")}</optgroup>`).join("")}
     </select>
     <label class="relative block min-w-0 flex-1 sm:w-64 sm:flex-none">
       <span class="sr-only">Search models</span>
@@ -731,10 +685,11 @@ function renderBoard() {
     </label>
     <button type="button" id="csv" class="text-[14px] font-semibold text-brand-ink hover:underline max-sm:hidden sm:ml-auto">Download this view (CSV)</button>
   </div>
-  <p id="view-desc" class="mt-3 text-[14px] text-ink-2" hidden></p>
+  <p id="view-facts" class="mt-3 text-[13px] text-muted"></p>
+  <p id="view-desc" class="mt-2 text-[14px] text-ink-2" hidden></p>
+  <div id="compute-chart" class="mt-3 max-w-3xl rounded-xl border border-line bg-surface p-3" hidden></div>
 
   <div class="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 sm:mt-4"><p id="caption" class="text-[13px] text-ink-2"></p><p id="marks-key" class="text-[12px] text-muted empty:hidden"></p><p class="text-[12px] text-muted"><span class="sm:hidden">Tap rows to compare.</span><span class="hidden sm:inline">Click rows to compare up to ${PICK_MAX} models.</span></p><p id="table-scroll-hint" class="text-[12px] text-muted sm:hidden" hidden>Swipe for more metrics.</p></div>
-  <div class="mt-2" id="score-legend">${familyLegend()}</div>
   <div class="mt-2 w-fit max-w-full overflow-x-auto rounded-xl border border-line bg-surface max-sm:max-h-[80dvh] xl:w-full" id="table" role="region" aria-label="Leaderboard results"></div>
 
   <div class="mt-6 grid gap-4 md:grid-cols-2" id="legend"></div>
@@ -749,6 +704,7 @@ function renderBoard() {
     ["show-baselines", "baselines"],
     ["show-rl", "rl"],
     ["show-samples", "samples"],
+    ["show-partial", "partial"],
     ["show-code-checkpoint", "codeAndCheckpoint"],
   ])
     $(`#${id}`).addEventListener("change", (e) => {
@@ -777,19 +733,83 @@ function renderBoard() {
   if (scroll) $("#table").scrollTo(scroll);
 }
 
+// SUN + mSUN against GPU-hours per 10k for the runs shown, following the Raw | Relaxed switch.
+// A run is on the front when no other run has both more SUN + mSUN and fewer GPU-hours.
+function computeChart(runs) {
+  const rs = runs.filter((r) => r.values.gpu_hours > 0 && Number.isFinite(r.values.sun_msun));
+  if (!rs.length) return "";
+  const [W, H, m] = [compactBoard.matches ? 400 : 760, 300, { l: 46, r: 16, t: 14, b: 40 }];
+  const h = (r) => r.values.gpu_hours;
+  const v = (r) => r.values.sun_msun;
+  const lg = rs.map((r) => Math.log10(h(r)));
+  const x0 = Math.floor(Math.min(...lg));
+  const x1 = Math.max(x0 + 1, Math.ceil(Math.max(...lg)));
+  const y1 = Math.max(10, Math.ceil(Math.max(...rs.map(v)) / 10) * 10);
+  const x = (t) => m.l + ((Math.log10(t) - x0) / (x1 - x0)) * (W - m.l - m.r);
+  const y = (t) => m.t + (H - m.t - m.b) * (1 - t / y1);
+  const beats = (b, a) => v(b) >= v(a) && h(b) <= h(a) && (v(b) > v(a) || h(b) < h(a));
+  const reported = (r) => r.compute?.measured === false;
+  const pool = rs.filter((r) => !partial(r) && !reported(r));
+  const front = pool.filter((a) => !pool.some((b) => beats(b, a))).sort((a, b) => h(a) - h(b));
+  // Not clearly beaten: every run that beats it is within the 95% interval on SUN + mSUN
+  const near = pool.filter((a) => !front.includes(a) && pool.filter((b) => beats(b, a)).every((b) => v(b) - v(a) < Math.hypot(halfWidth(a, "sun_msun"), halfWidth(b, "sun_msun"))));
+  const out = [];
+  for (const t of [0, y1 / 2, y1]) out.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${nf(t, 0)}%</text>`);
+  for (let e = x0; e <= x1; e++) out.push(`<text x="${x(10 ** e)}" y="${H - m.b + 16}" text-anchor="middle" class="fill-muted text-[11px]">${e < 0 ? (10 ** e).toPrecision(1) : int(10 ** e)}</text>`);
+  out.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="var(--line-2)"/>`);
+  out.push(`<text x="${m.l + (W - m.l - m.r) / 2}" y="${H - 4}" text-anchor="middle" class="fill-muted text-[12px]">GPU-hours per 10k (log scale)</text>`);
+  out.push(`<text transform="translate(12 ${m.t + (H - m.t - m.b) / 2}) rotate(-90)" text-anchor="middle" class="fill-muted text-[12px]">SUN + mSUN (%)</text>`);
+  out.push(`<path d="M${x(h(front[0]))},${y(v(front[0]))}${front.slice(1).map((r) => ` H${x(h(r))} V${y(v(r))}`).join("")}" fill="none" stroke="var(--brand)" stroke-width="2" stroke-opacity=".5"/>`);
+  // Front labels sit right of the dot, left of it near the right edge, and below it when the previous label is close
+  let last = null;
+  for (const r of rs) {
+    const on = front.includes(r);
+    const [cx, cy] = [x(h(r)), y(v(r))];
+    const close = near.includes(r);
+    const tip = `${fullName(r)}\nSUN + mSUN ${nf(v(r))}%\n${nf(h(r), 3)} GPU-hours per 10k${on ? "\nOn the front" : close ? "\nClose to the front. Every run that beats it is within the 95% interval on SUN + mSUN." : ""}${reported(r) ? "\nGPU time reported by the submitters and not re-measured, so it stays off the front." : ""}${partial(r) ? "\nFewer attempts than protocol v2 asks for, so it stays off the front." : ""}`;
+    const ring = close ? `<circle cx="${cx}" cy="${cy}" r="8" fill="none" stroke="var(--brand)" stroke-width="1.5" stroke-opacity=".6"/>` : "";
+    out.push(`<g${tipAttr(tip)}${partial(r) ? ` opacity=".45"` : ""}><circle cx="${cx}" cy="${cy}" r="10" fill="transparent"/>${ring}<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 4}" fill="${on ? "var(--brand)" : "var(--surface)"}" stroke="${on ? "var(--surface)" : "var(--ink-2)"}" stroke-width="${on ? 2 : 1.5}"${reported(r) ? ` stroke-dasharray="2 1.5"` : ""}/></g>`);
+  }
+  for (const r of front) {
+    const [cx, cy] = [x(h(r)), y(v(r))];
+    const end = cx > W * 0.75;
+    const below = last && cx - last[0] < 140 && Math.abs(cy - last[1]) < 18;
+    out.push(`<text x="${cx + (end ? -9 : 9)}" y="${cy + (below ? 16 : -8)}" text-anchor="${end ? "end" : "start"}" class="pointer-events-none fill-ink-2 text-[12px] font-semibold">${esc(S.group === "All" ? fullName(r) : r.model)}</text>`);
+    last = [cx, cy + (below ? 24 : 0)];
+  }
+  return `<svg viewBox="0 0 ${W} ${H}" class="block h-auto w-full select-none" role="img" aria-label="SUN + mSUN against GPU-hours per 10k">${out.join("")}</svg>`;
+}
+
 function selectView(id) {
   S.view = id;
   store.set("view", id);
+  S.sort = { key: boardKey(), dir: bestFirst(boardKey()) };
   updateBoard();
 }
 
 // The ranking metric leads every view, so the rank is always explained.
-const viewKeys = (view, rankKey) => [rankKey, ...view.columns.filter((k) => k !== rankKey && shownCol(k))];
+const viewKeys = (view, rankKey) => [rankKey, ...view.columns.filter((k) => k !== rankKey && !(S.proto === "v2" && S.relax && COL[k].relaxed === "none"))];
+
+// The tab bar's two rows, ranking tabs first, then metric tabs, each with its label and hint.
+const TAB_GROUPS = [["Rankings", "each tab sets the order", true], ["Metrics", "in SUN + mSUN order", false]];
+
+// One grey line opens each tab: what a preset tab does to SUN + mSUN, what the tab compares with, and what Relaxed | Raw changes.
+function viewFacts(view, keys) {
+  const shown = keys.filter((k) => view.columns.includes(k));
+  const follow = shown.filter((k) => COL[k].relaxed !== "raw").map((k) => COL[k].label);
+  const same = shown.filter((k) => COL[k].relaxed === "raw").map((k) => COL[k].label);
+  const kind = view.ranking && view.id !== "overview" ? "Takes credit off SUN + mSUN" : "";
+  const n = follow.length;
+  const mode = S.proto !== "v2" ? "" : !n ? "Same under Relaxed and Raw" : same.length ? `Relaxed | Raw changes ${n} of ${shown.length} columns` : "Relaxed | Raw changes every column";
+  const tip = [n ? `Follows the switch: ${follow.join(", ")}` : "", same.length ? `Same in both: ${same.join(", ")}` : ""].filter(Boolean).join("\n");
+  const modeText = mode && tip ? `<span class="cursor-help underline decoration-dotted underline-offset-4"${tipAttr(tip)}>${esc(mode)}</span>` : esc(mode);
+  return [esc(kind), esc(view.ref), modeText].filter(Boolean).join(" · ");
+}
 
 const pillClass = (on) => `rounded-full border px-3 py-1 text-[14px] font-semibold ${on ? "border-brand bg-brand-soft text-brand-ink" : "border-line-2 bg-surface text-ink-2 hover:border-brand"}`;
 
 function updateBoard() {
-  if (!D.views.some((v) => v.id === S.view && (S.exp || !v.experimental))) S.view = "overview";
+  if (!D.views.some((v) => v.id === S.view)) S.view = "overview";
   if (![...D.training_groups, "All"].includes(S.group)) S.group = "MP-20";
   if (S.kind !== "All" && !KINDS.includes(S.kind)) S.kind = "All";
   const view = D.views.find((v) => v.id === S.view);
@@ -801,7 +821,7 @@ function updateBoard() {
   const keys = viewKeys(view, rk);
   const hasRates = keys.some((key) => COL[key].kind === "rate");
   if (S.sort.key !== "model" && !keys.includes(S.sort.key)) S.sort = { key: rk, dir: bestFirst(rk) };
-  history.replaceState(null, "", `#/?set=${encodeURIComponent(S.group)}&view=${S.view}${S.proto === "v2" ? (S.relax ? "" : "&scores=raw") : `&protocol=${S.proto}`}${rk === "sun_msun" ? "" : `&rank=${rk}`}`);
+  history.replaceState(null, "", `#/?set=${encodeURIComponent(S.group)}&view=${S.view}${S.proto === "v2" ? (S.relax ? "" : "&scores=raw") : `&protocol=${S.proto}`}`);
 
   const models = onBoard().filter((r) => !r.baseline);
   for (const b of $$("#pills [data-group]")) {
@@ -810,6 +830,7 @@ function updateBoard() {
     b.className = pillClass(g === S.group);
     $("[data-count]", b).textContent = models.filter((r) => keep(r, "group") && (g === "All" || r.group === g)).length;
   }
+  syncRelax();
   for (const b of $$("#kinds [data-kind]")) {
     const k = b.dataset.kind;
     b.setAttribute("aria-pressed", k === S.kind);
@@ -823,28 +844,24 @@ function updateBoard() {
     const on = v.id === S.view;
     b.setAttribute("aria-selected", on);
     b.tabIndex = on ? 0 : -1;
-    b.className = `group ${S.exp || !v.experimental ? "inline-flex" : "hidden"} items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[14px] font-semibold ${on ? "border-brand text-ink" : "border-transparent text-muted hover:text-ink"}`;
+    const soft = v.id === "overview" && !D.views.find((x) => x.id === S.view).ranking;
+    b.className = `group inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[14px] font-semibold ${on ? "border-brand text-ink" : soft ? "border-line-2 text-ink-2 hover:text-ink" : "border-transparent text-muted hover:text-ink"}`;
   }
   $("#board-view").value = view.id;
   $("#board-panel").setAttribute("aria-labelledby", `tab-${view.id}`);
-  const tabs = $("#tabs");
+  const tabs = $("[aria-selected=true]", $("#tabs")).closest("[data-row]");
   if (tabs.scrollWidth > tabs.clientWidth) {
     const active = $("[aria-selected=true]", tabs).getBoundingClientRect();
     const bounds = tabs.getBoundingClientRect();
     tabs.scrollLeft += Math.min(0, active.left - bounds.left) + Math.max(0, active.right - bounds.right);
   }
-  for (const b of $$("#ranks [data-rank]")) {
-    const on = b.dataset.rank === rk;
-    b.setAttribute("aria-pressed", on);
-    b.className = `rounded-lg px-3 py-1.5 text-[14px] font-semibold ${on ? "bg-brand-soft text-brand-ink" : "text-ink-2 hover:bg-track"}`;
-  }
-  $("#rank-desc").innerHTML = `${esc(RANKINGS.find(([k]) => k === rk)[2])}${COL[rk].experimental ? ` <span class="text-warn-ink">Hand-made, not an agreed benchmark number.</span> <a href="#/about">How it works</a>` : ""}`;
   const eligible = models.filter((r) => inFilters(r) && (!S.codeAndCheckpoint || hasCodeAndCheckpoint(r)));
   const samplesOnly = eligible.filter((r) => r.tier === "samples");
   $("#show-samples-label").dataset.tip = `Samples only\nNo paper and no public checkpoint, so they cannot be checked. Hidden by default.\n${samplesOnly.map(fullName).join("\n")}`;
   for (const [id, n] of [
     ["show-rl", eligible.filter((r) => r.post_training === "rl").length],
     ["show-samples", samplesOnly.length],
+    ["show-partial", eligible.filter(partial).length],
     ["show-baselines", boardBaselines().length],
   ]) {
     $(`#${id}-label [data-count]`).textContent = n;
@@ -852,11 +869,11 @@ function updateBoard() {
   }
   $("#show-rl").checked = S.rl;
   $("#show-samples").checked = S.samples;
+  $("#show-partial").checked = S.partial;
   $("#show-code-checkpoint").checked = S.codeAndCheckpoint;
   $("#show-code-checkpoint-label [data-count]").textContent = models.filter((r) => keep(r) && hasCodeAndCheckpoint(r)).length;
-  $("#score-legend").hidden = !S.exp;
   $("#show-baselines").checked = S.baselines;
-  $("#score-legend").hidden = S.view !== "points";
+  $("#view-facts").innerHTML = viewFacts(view, keys);
   $("#view-desc").textContent = view.description;
   $("#view-desc").hidden = !view.description;
   $("#filters").classList.toggle("max-sm:hidden", !S.filters);
@@ -870,6 +887,7 @@ function updateBoard() {
     S.rl ? "" : "no RL",
     S.samples && !S.codeAndCheckpoint ? "samples only shown" : "",
     S.baselines ? "" : "no baselines",
+    S.partial ? "smaller runs shown" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -883,11 +901,17 @@ function updateBoard() {
     rankKey: rk,
     training: S.group === "All" || S.group === "Other",
     groupStart: new Set(groups.map((g) => g.columns.find((k) => keys.includes(k)))),
-    yieldMax: Math.max(1e-9, ...ranked.map((r) => r.values.yield)),
+    moves: new Map(keys.filter(tabResult).map((k) => [k, rankMoves(ranked, k)])),
   };
-  const cells = (r) => keys.map((k) => (k === "score" ? scoreCell(r, ctx) : dataCell(r, k, ctx))).join("");
+  const cells = (r) => keys.map((k) => dataCell(r, k, ctx)).join("");
   const body = (r) => `<tr data-row="${r.id}" class="cursor-pointer${r.baseline ? " baseline" : ""}${partial(r) ? " opacity-45" : ""}">${modelCell(r, rank.get(r.id), ctx)}${cells(r)}</tr>`;
   const span = keys.length + 1;
+  // Under Relaxed, random decorations (RandomEnum) set a floor on the ranking tabs, drawn as a dashed row where their value falls
+  const floorRun = S.proto === "v2" && S.relax && view.ranking && S.sort.key === rk && S.sort.dir === bestFirst(rk) ? onBoard().find((r) => r.baseline && r.model === "RandomEnum") : null;
+  const floor = Number.isFinite(floorRun?.values[rk]) ? floorRun.values[rk] : null;
+  const below = rows.findIndex((r) => !r.baseline && Number.isFinite(r.values[rk]) && r.values[rk] < floor);
+  const floorAt = floor == null ? -1 : below < 0 ? rows.length : below;
+  const floorRow = `<tr><td colspan="${span}" class="border-y border-dashed border-line-2 px-3 py-1 text-[12px] text-muted"${tipAttr("RandomEnum makes 10,000 random charge-neutral decorations of AFLOW prototypes. Relaxed by the three energy models, they reach this value, so a run below the line does no better than random decorations once relaxed.")}>Random decorations (RandomEnum), Relaxed: ${fmt(rk, floor)}</td></tr>`;
   const rs = groupOf.size ? 2 : 1;
   const modelSorted = S.sort.key === "model";
   const firstRow = keys
@@ -904,17 +928,24 @@ function updateBoard() {
         <div class="flex items-center gap-2.5 text-[13px] font-semibold max-sm:gap-2"><span class="w-5 text-right text-muted max-sm:w-4">#</span><button type="button" data-sort="model" class="${modelSorted ? "text-brand-ink" : "text-ink-2 hover:text-ink"}">Model${modelSorted ? (S.sort.dir < 0 ? " ▾" : " ▴") : ""}</button></div></th>
       ${firstRow}
     </tr>${rs > 1 ? `<tr>${keys.filter((k) => groupOf.has(k)).map((k) => headerCell(k, ctx)).join("")}</tr>` : ""}</thead>
-    <tbody>${rows.map(body).join("") || `<tr><td colspan="${span}" class="px-4 py-6 text-center text-muted">No model matches.</td></tr>`}</tbody></table>`;
+    <tbody>${rows.map((r, i) => (i === floorAt ? floorRow : "") + body(r)).join("")}${floorAt === rows.length ? floorRow : ""}${rows.length ? "" : `<tr><td colspan="${span}" class="px-4 py-6 text-center text-muted">No model matches.</td></tr>`}</tbody></table>`;
   fitTable();
   table.scrollTo(tableScroll);
+  if (compactBoard.matches) $("#legend").before($("#profile"));
+  else $("#profile-home").append($("#profile"));
+  const chartHtml = S.view === "compute" ? computeChart(rows.filter((r) => !r.baseline)) : "";
+  $("#compute-chart").innerHTML = chartHtml;
+  $("#compute-chart").hidden = !chartHtml;
 
   const nBase = rows.filter((r) => r.baseline).length;
   const nMissing = rows.filter((r) => !r.baseline && !partial(r) && r.values[rk] == null).length;
   $("#caption").innerHTML = [
     `<strong class="font-semibold text-ink">Ranked by ${esc(COL[rk].label)} ${arrow(COL[rk].dir)}</strong>`,
+    S.proto === "v2" ? `<strong class="font-semibold text-ink">${S.relax ? "Relaxed" : "Raw"}</strong>` : "",
+    S.proto === "v2" && S.relax && view.columns.some((k) => COL[k].relaxed === "none") ? "Known once relaxed shows under Raw only" : "",
     `<strong class="font-semibold text-ink">${esc(S.group === "All" ? "All training sets" : S.group)}${S.kind === "All" ? "" : ` · ${esc(kindText)}`}</strong>`,
     `${ranked.length} ranked${S.q.trim() ? `, ${rows.length - nBase} matching` : ""}`,
-    nMissing ? `${nMissing} without a recorded sampling time, not ranked` : "",
+    nMissing ? `${nMissing} without a value, not ranked` : "",
     hasRates ? "rates in %" : "",
     S.sort.key === rk && S.sort.dir === bestFirst(rk) ? "" : `sorted by ${esc(modelSorted ? "model name" : COL[S.sort.key].label)} ${S.sort.dir < 0 ? "▾" : "▴"}`,
   ]
@@ -926,13 +957,16 @@ function updateBoard() {
   markPicked();
 }
 
-// Picked rows are tinted and carry their compare color on the left edge.
+// Rows on the chart carry their color on the left edge, and rows the reader added are tinted too.
 function markPicked() {
+  const ids = chartIds();
   for (const tr of $$("#table tbody tr[data-row]")) {
-    const i = S.picked.indexOf(tr.dataset.row);
-    tr.classList.toggle("picked", i >= 0);
-    tr.style.setProperty("--pick", i >= 0 ? pickColor(i) : "");
-    $("[data-pick]", tr).setAttribute("aria-pressed", i >= 0);
+    const id = tr.dataset.row;
+    const on = ids.includes(id);
+    tr.classList.toggle("picked", on);
+    tr.style.setProperty("--pick", on ? pickColor(slotOf(id)) : "");
+    tr.style.setProperty("--picked", on && !S.own.has(id) ? "transparent" : "");
+    $("[data-pick]", tr).setAttribute("aria-pressed", on);
   }
   renderTray();
   renderProfile();
@@ -940,18 +974,20 @@ function markPicked() {
 
 // ---------- profile (radar) ----------
 
-// Each axis is one column on a fixed 0 to 1 scale, outward better, so a shape never depends on the other runs.
-// Rates and coverage keep their natural scale; energy and time, which have none, are ½ at their score anchor.
+// Six axes, each on a fixed 0 to 1 scale with better outward, so a shape never depends on the other runs.
+// SUN + mSUN is a rate, the tab axes are the share of it each preset tab keeps, and energy and time are ½ at 0.1 eV/atom and 10 GPU-hours per 10,000 structures.
+const kept = (k) => (r) => (r.values.sun_msun > 0 && r.values[k] != null ? r.values[k] / r.values.sun_msun : null);
 const AXES = [
   ["sun_msun", "SUN + mSUN", (r) => r.values.sun_msun / 100, "0 to 100%"],
-  ["valid", "Valid", (r) => r.values.valid / 100, "0 to 100%"],
-  ["unique", "Unique", (r) => r.values.unique / 100, "0 to 100%"],
-  ["novel", "Novel", (r) => r.values.novel / 100, "0 to 100%"],
-  ["ehull", "Low energy", (r) => r.metric_grades.ehull, "0 eV/atom at the edge, 0.1 halfway"],
-  ["js", "Like known data", (r) => 1 - r.values.js, "distance 0 at the edge, 1 at the centre"],
-  ["space_group", "Symmetries", (r) => r.values.space_group, "all 230 space groups at the edge"],
+  ["composition", "Composition drift", kept("composition"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
+  ["symmetry", "Symmetry drift", kept("symmetry"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
+  ["novel_chemistry", "Novel chemistry", kept("novel_chemistry"), "share of SUN + mSUN the tab keeps, all of it at the edge"],
+  ["ehull", "Low energy", (r) => (r.values.ehull == null ? null : 1 / (1 + Math.max(r.values.ehull, 0) / 0.1)), "0 eV/atom at the edge, 0.1 halfway"],
   ["gpu_hours", "Fast", (r) => r.values.grade_speed, "no time at the edge, 10 GPU-hours per 10,000 structures halfway"],
 ];
+
+// The tab an axis comes from, the one it ranks or else the first metric tab that shows it.
+const axisTab = (k) => (D.views.find((v) => v.rank === k) ?? D.views.find((v) => !v.ranking && v.columns.includes(k)))?.label;
 
 // Runs as [{ run, color }]. An axis no run of the protocol measures is left out; a run's own missing value is a gap.
 function radar(marks) {
@@ -973,7 +1009,10 @@ function radar(marks) {
     const [x, y] = at(i, 1.11);
     const anchor = Math.abs(x - cx) < 4 ? "middle" : x > cx ? "start" : "end";
     const lines = marks.map(({ run }) => `${run.model}: ${run.values[k] == null ? "not recorded" : withUnit(run, k)}`);
-    return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="${anchor}" class="cursor-help" fill="var(--ink-2)" font-size="12" font-weight="600"${tipAttr([COL[k].label, ...lines, `Scale: ${scale}.`].join("\n"))}>${text}</text>`;
+    const words = text.split(" ");
+    const cut = words.length > 1 && text.length > 14 ? words.reduce((best, _, i) => (Math.abs(words.slice(0, i).join(" ").length - text.length / 2) < Math.abs(words.slice(0, best).join(" ").length - text.length / 2) ? i : best), 1) : 0;
+    const body = cut ? `<tspan x="${x.toFixed(1)}" dy="-0.5em">${words.slice(0, cut).join(" ")}</tspan><tspan x="${x.toFixed(1)}" dy="1.15em">${words.slice(cut).join(" ")}</tspan>` : text;
+    return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="${anchor}" class="cursor-help" fill="var(--ink-2)" font-size="12" font-weight="600"${tipAttr([COL[k].label, ...lines, `Scale: ${scale}.`, axisTab(k) ? `Tab: ${axisTab(k)}` : ""].filter(Boolean).join("\n"))}>${body}</text>`;
   };
   return `<svg viewBox="-12 8 404 286" class="overflow-visible mx-auto block w-full max-w-md" role="img" aria-label="${esc(`Radar of ${marks.map((m) => m.run.model).join(", ")} on ${axes.map((a) => a[1]).join(", ")}`)}">
     ${[0.25, 0.5, 0.75, 1].map(ring).join("")}
@@ -988,16 +1027,18 @@ function radar(marks) {
 // The picked runs, or the top five of the current ranking until a row is picked.
 function renderProfile() {
   const rk = boardKey();
-  const { ranked, rank } = boardRows(rk);
-  const picked = S.picked.map((id) => RUN[id]);
-  const runs = picked.length ? picked : ranked.slice(0, PICK_MAX);
-  $("#profile").innerHTML = `<h2 class="font-display text-lg font-semibold">${picked.length ? "Your picks" : `${COL[rk].experimental ? `${FLASK} ` : ""}Top ${runs.length}: ${esc(COL[rk].label)}`}</h2>
-    <p class="text-[13px] text-muted">${picked.length ? "Further out is better on every axis." : "Further out is better. Click rows in the table to draw other models."}</p>
+  const { rank } = boardRows(rk);
+  const mine = S.picked.length > 0;
+  const runs = chartIds().map((id) => RUN[id]);
+  const mode = S.proto === "v2" ? ` · ${S.relax ? "Relaxed" : "Raw"}` : "";
+  $("#profile").innerHTML = `<div class="flex items-baseline justify-between gap-3"><h2 class="font-display text-lg font-semibold">${mine ? "Your picks" : `${COL[rk].experimental ? `${FLASK} ` : ""}Top ${runs.length}: ${esc(COL[rk].label)}`}${mode}</h2>${mine ? `<button type="button" data-unpick="*" class="shrink-0 text-[13px] font-semibold text-brand-ink hover:underline">Top 5</button>` : ""}</div>
+    <p class="text-[13px] text-muted">${S.full ? "5 at most. Remove one to add another." : "Further out is better. Click rows to add models, × to remove."}</p>
     ${runs.length ? "" : `<p class="py-16 text-center text-[14px] text-muted">No ranked model matches the filters.</p>`}
-    <div class="mt-2 items-center gap-5 sm:flex lg:block xl:flex"><div class="min-w-0 flex-1">${runs.length ? radar(runs.map((run, i) => ({ run, color: pickColor(i) }))) : ""}</div>
-    <ul class="space-y-2 text-[14px] max-sm:mt-2 sm:w-48 sm:shrink-0 lg:mt-2 lg:w-auto xl:mt-0 xl:w-48">${runs
-      .map((r, i) => `<li class="flex items-center gap-2"><span class="h-0.5 w-5 shrink-0 rounded-full" style="background:${pickColor(i)}"></span><span class="min-w-0 leading-tight lg:flex lg:items-baseline lg:gap-2 xl:block"><a href="#/m/${r.id}" class="block truncate font-semibold text-ink no-underline hover:underline">${esc(r.model)}</a><span class="block truncate text-[12px] text-muted">${esc(trainingText(r))}</span></span><span class="num ml-auto shrink-0 text-ink-2"${tipAttr(COL[rk].label)}>${fmt(rk, r.values[rk])}</span><span class="num w-7 shrink-0 text-right text-[12px] text-muted">${rank.has(r.id) ? `#${rank.get(r.id)}` : "—"}</span></li>`)
-      .join("")}</ul></div>`;
+    <div class="mt-2 items-center gap-5 sm:flex lg:block xl:flex"><div class="min-w-0 flex-1">${runs.length ? radar(runs.map((run) => ({ run, color: pickColor(slotOf(run.id)) }))) : ""}</div>
+    <ul class="space-y-2 text-[14px] max-sm:mt-2 sm:w-60 sm:shrink-0 lg:mt-2 lg:w-auto xl:mt-0">${runs
+      .map((r) => `<li class="flex items-center gap-2"><span class="h-0.5 w-5 shrink-0 rounded-full" style="background:${pickColor(slotOf(r.id))}"></span><span class="min-w-0 leading-tight lg:flex lg:items-baseline lg:gap-2 xl:block"><a href="#/m/${r.id}" class="block truncate font-semibold text-ink no-underline hover:underline">${esc(r.model)}</a><span class="block truncate text-[12px] text-muted">${esc(trainingText(r))}</span></span><span class="num ml-auto shrink-0 text-ink-2"${tipAttr(COL[rk].label)}>${fmt(rk, r.values[rk])}</span><span class="num w-7 shrink-0 text-right text-[12px] text-muted">${rank.has(r.id) ? `#${rank.get(r.id)}` : "—"}</span><button type="button" data-unpick="${r.id}" class="grid size-5 shrink-0 place-items-center rounded-full text-muted hover:bg-track" aria-label="Remove ${esc(r.model)}">×</button></li>`)
+      .join("")}</ul></div>
+    ${!mine && runs.length > 1 ? `<a href="#/compare/${runs.map((r) => r.id).join("/")}" class="mt-3 inline-block text-[13px] font-semibold text-brand-ink no-underline hover:underline">Compare these ${runs.length} →</a>` : ""}`;
 }
 
 // The header row sticks under the site header, unless the table has to scroll sideways:
@@ -1034,11 +1075,11 @@ function legendCards(rankKey, hasRates) {
       ${S.proto === "v1" ? item(muted("pre-relaxed"), "Relaxed before submission, so its relaxation RMSD can't be compared with raw runs.") : ""}
       ${item(muted("1,000 structures"), S.proto === "v2" ? "Fewer attempts than protocol v2 asks for. Shown greyed and not ranked." : "Fewer structures than the protocol asks for. Rates use this smaller count, so the margin of error is wider.")}
       ${item(`<span class="block rounded px-1.5 text-ink-2 baseline-swatch">baseline</span>`, "Dataset samples and simple non-ML generators. Shown for reference, not ranked.")}
-      ${S.exp || COL[boardKey()].experimental ? item(FLASK, "Experimental: not an agreed benchmark number yet.") : ""}
+      ${viewKeys(D.views.find((v) => v.id === S.view), rankKey).some((k) => COL[k].experimental) ? item(FLASK, "Experimental: not an agreed benchmark number yet.") : ""}
     </ul></div>
   <div class="rounded-xl border border-line bg-surface p-4 text-[13px] text-ink-2"><h3 class="font-display text-[14px] font-semibold text-ink">Reading the table</h3>
     <ul class="mt-2 list-disc space-y-1.5 pl-4">
-      <li>Models are ranked by the metric chosen under Rank by. Rankings with the flask mark are hand-made. <a href="#/about">How they work</a>.</li>
+      <li>Each tab ranks by its first column, SUN + mSUN or the tab's result. Rankings with the flask mark are hand-made. <a href="#/about">How they work</a>.</li>
       ${hasInterval(rankKey) ? "<li>± is the 95% margin of error.</li>" : ""}
       ${hasRates ? "<li>Rates are percentages of everything submitted, so a structure that fails a check counts against the model.</li>" : ""}
       <li>Ranks only count the rows you're showing. Search doesn't change them.</li>
@@ -1054,13 +1095,13 @@ function renderTray() {
   const n = S.picked.length;
   tray.classList.toggle("hidden", !n);
   if (!n) return;
-  const chip = (id, i) => `<span class="inline-flex items-center gap-1.5 rounded-full border border-line-2 bg-surface py-0.5 pr-1 pl-1 text-[13px]">${pickBadge(i, "size-4 text-[10px]")}<span${tipAttr(fullName(RUN[id]))}>${esc(RUN[id].model)}</span>
+  const chip = (id) => `<span class="inline-flex items-center gap-1.5 rounded-full border border-line-2 bg-surface py-0.5 pr-1 pl-1 text-[13px]">${pickBadge(slotOf(id), "size-4 text-[10px]")}<span${tipAttr(fullName(RUN[id]))}>${esc(RUN[id].model)}</span>
       <button type="button" data-unpick="${id}" class="grid size-5 place-items-center rounded-full text-muted hover:bg-track" aria-label="Remove ${esc(RUN[id].model)}">×</button></span>`;
   const note = n < 2 ? "click another row" : n === PICK_MAX ? `${PICK_MAX} at most` : "";
   tray.innerHTML = `<div class="mx-auto mb-3 flex max-w-6xl flex-wrap items-center gap-2 rounded-2xl border border-line-2 bg-raised px-4 py-2.5 shadow-xl sm:w-fit">
     ${S.picked.map(chip).join("")}
     <span class="ml-auto flex items-center gap-3">${note ? `<span class="text-[12px] text-muted">${note}</span>` : ""}
-      <button type="button" data-profile class="text-[13px] font-semibold text-brand-ink hover:underline">Radar ↑</button>
+      <button type="button" data-profile class="text-[13px] font-semibold text-brand-ink hover:underline">Radar ${compactBoard.matches ? "↓" : "↑"}</button>
       <button type="button" data-unpick="*" class="text-[13px] text-muted hover:text-ink">Clear</button>
       ${n > 1 ? `<a href="#/compare/${S.picked.join("/")}" class="rounded-lg bg-brand px-3 py-1 text-[13px] font-semibold text-on-brand no-underline">Compare ${n} →</a>` : ""}</span>
   </div>`;
@@ -1123,8 +1164,14 @@ app.addEventListener("click", (e) => {
   }
   if (row && !getSelection().toString()) {
     const id = row.dataset.row;
-    if (S.picked.includes(id)) S.picked = S.picked.filter((x) => x !== id);
-    else if (S.picked.length < PICK_MAX) S.picked = [...S.picked, id];
+    const ids = chartIds();
+    const rank = boardRows(boardKey()).rank;
+    const out = ids.filter((x) => !S.own.has(x)).sort((a, b) => (rank.get(b) ?? Infinity) - (rank.get(a) ?? Infinity))[0];
+    S.full = !ids.includes(id) && ids.length >= PICK_MAX && !out;
+    if (ids.includes(id)) setPicked(ids.filter((x) => x !== id));
+    else if (ids.length < PICK_MAX) setPicked([...ids, id]);
+    else if (out) setPicked(ids.map((x) => (x === out ? id : x)));
+    if (!ids.includes(id) && !S.full) S.own.add(id);
     return markPicked();
   }
   const t = e.target.closest("[data-group],[data-kind],[data-view],[data-sort],[data-unpick],[data-rank],[data-profile]");
@@ -1135,10 +1182,6 @@ app.addEventListener("click", (e) => {
   } else if (t.dataset.kind) {
     S.kind = t.dataset.kind;
     store.set("kind", S.kind);
-  } else if (t.dataset.rank) {
-    S.rank = t.dataset.rank;
-    store.set("rank", S.rank);
-    S.sort = { key: S.rank, dir: -1 };
   } else if ("profile" in t.dataset) {
     return $("#profile").scrollIntoView({ behavior: "smooth" });
   } else if (t.dataset.view) {
@@ -1152,7 +1195,8 @@ app.addEventListener("click", (e) => {
     if (e.detail) hideTip();
     return;
   } else if (t.dataset.unpick) {
-    S.picked = t.dataset.unpick === "*" ? [] : S.picked.filter((id) => id !== t.dataset.unpick);
+    S.full = false;
+    setPicked(t.dataset.unpick === "*" ? [] : chartIds().filter((id) => id !== t.dataset.unpick));
     return markPicked();
   }
   updateBoard();
@@ -1161,7 +1205,6 @@ app.addEventListener("click", (e) => {
 // ---------- model page ----------
 
 const STRIP_SECTIONS = [
-  ["Score", ["score", "yield", "quality"]],
   ["Discovery", ["sun_msun", "sun", "msun", "unique", "novel", "stable", "metastable"]],
   ["Validity", ["valid", "charge_neutral", "distance_valid", "plausibility_valid"]],
   ["Energy", ["ehull", "rmsd"]],
@@ -1174,6 +1217,8 @@ const STRIP_KEYS = new Set(STRIP_SECTIONS.flatMap(([, keys]) => keys));
 
 // Secondary numbers shown in the hover of a value rather than as columns or strips.
 const CONTEXT = {
+  sun_msun: ["sun", "msun"],
+  novelty_lost: ["novelty_lost_rediscovered"],
   valid: ["charge_neutral", "distance_valid", "plausibility_valid"],
   stable: ["unique_in_stable"],
   metastable: ["unique_in_metastable"],
@@ -1201,7 +1246,7 @@ function renderModel(id, query) {
   let rankText = "Baseline, not ranked";
   if (partial(r)) rankText = "Fewer attempts than protocol v2 asks for, so not ranked";
   else if (!r.baseline) {
-    const key = overallRankKey();
+    const key = "sun_msun";
     const cohort = D.runs.filter((o) => !o.baseline && !partial(o) && o.protocol === r.protocol && o.group === r.group && (o === r || passesSwitches(o)));
     const { rank } = rankRuns(cohort, key);
     rankText = rank.has(r.id)
@@ -1288,64 +1333,12 @@ function renderModel(id, query) {
     ...made,
   ];
 
-  const famRows = D.score.families
-    .map(
-      (f) => `<tr class="border-t border-line">
-      <td class="py-1.5 pr-3"><span class="mr-2 inline-block size-2.5 rounded-sm align-middle" style="background:${famColor(f.id)}"></span>${f.label}</td>
-      <td class="num py-1.5 pr-3 text-right text-muted">${nf(f.weight, 2)}</td>
-      <td class="py-1.5 pr-3"><div class="flex items-center justify-end gap-2"><div class="h-1.5 w-16 rounded-full bg-track"><div class="h-full rounded-full" style="width:${100 * v[`grade_${f.id}`]}%;background:${famColor(f.id)}"></div></div><span class="num w-9 text-right">${nf(v[`grade_${f.id}`], 2)}</span></div></td>
-      <td class="num py-1.5 text-right">${nf(v[`points_${f.id}`], 2)}</td></tr>`,
-    )
-    .join("");
-  const metricRows = D.score.families
-    .map(
-      (f) =>
-        `<tr><td colspan="4" class="pt-3 pb-1 font-display text-[13px] font-semibold"><span class="mr-2 inline-block size-2.5 rounded-sm align-middle" style="background:${famColor(f.id)}"></span>${f.label}</td></tr>` +
-        f.metrics
-          .map((m) => {
-            const c = COL[m.key];
-            const g = r.metric_grades[m.key];
-            return `<tr class="border-t border-line">
-              <td class="py-1.5 pr-3" data-tipcol="${m.key}"><span class="cursor-help">${esc(c.label)}</span> <span class="text-muted">${arrow(c.dir)}</span></td>
-              <td class="num py-1.5 pr-3 text-right">${fmt(m.key, v[m.key])} <span class="text-muted">${esc(c.unit === "0–10" ? "" : c.unit)}</span></td>
-              <td class="py-1.5 pr-3 text-[12px] text-muted">${TRANSFORM[m.transform](m.anchor)}</td>
-              <td class="py-1.5"><div class="flex items-center justify-end gap-2"><div class="h-1.5 w-14 rounded-full bg-track"><div class="h-full rounded-full" style="width:${100 * g}%;background:${famColor(f.id)}"></div></div><span class="num w-9 text-right">${nf(g, 2)}</span></div></td></tr>`;
-          })
-          .join(""),
-    )
-    .join("");
-  const scoreCard = card(
-    `<div class="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h2 class="flex items-center gap-1.5 font-display text-lg font-semibold">${FLASK} Score <span class="text-[13px] font-normal text-muted">v${D.score.version}, provisional, experimental</span></h2>
-        <p class="mt-1"><span class="num font-display text-5xl font-bold tracking-tight">${nf(v.score, 2)}</span> <span class="num text-lg text-muted">± ${nf(1.96 * r.se, 2)}</span></p>
-        ${rankLine}
-      </div>
-      <p class="num text-[14px] text-ink-2">Yield ${nf(v.yield, 2)} × (½ + ½ × Q ${nf(v.quality, 3)})</p>
-    </div>
-    <h3 class="mt-5 text-[13px] font-semibold text-ink-2">Where the points come from</h3>
-    <div class="mt-2">${pointsBar(r, v.yield || 1, "h-4")}</div>
-    <div class="mt-2">${familyLegend()}</div>
-    <table class="mt-4 w-full text-[14px]">
-      <thead><tr class="text-left text-[12px] text-muted"><th class="pb-1 font-semibold">Part</th><th class="pb-1 text-right font-semibold">Weight</th><th class="pb-1 pr-3 text-right font-semibold">Grade</th><th class="pb-1 text-right font-semibold">Points</th></tr></thead>
-      <tbody>
-        <tr class="border-t border-line"><td class="py-1.5 pr-3"><span class="mr-2 inline-block size-2.5 rounded-sm align-middle" style="background:var(--f-yield)"></span>Yield base</td><td></td><td></td><td class="num py-1.5 text-right">${nf(v.points_base, 2)}</td></tr>
-        ${famRows}
-        <tr class="border-t border-line text-muted"><td class="py-1.5 pr-3"><span class="hatch mr-2 inline-block size-2.5 rounded-sm align-middle"></span>Lost to quality</td><td></td><td class="num py-1.5 pr-3 text-right">Q ${nf(v.quality, 2)}</td><td class="num py-1.5 text-right">${nf(v.points_lost, 2)}</td></tr>
-        <tr class="border-t-2 border-line-2 font-semibold"><td class="py-1.5">Score</td><td></td><td></td><td class="num py-1.5 text-right">${nf(v.score, 2)}</td></tr>
-      </tbody></table>
-    <details class="mt-4"><summary class="cursor-pointer text-[14px] font-semibold text-brand-ink">Quality grade by metric</summary>
-      <p class="mt-1 text-[13px] text-muted">Each metric is graded from 0 to 1 on a fixed anchor, so a grade does not depend on the other models.</p>
-      <table class="w-full text-[14px]"><tbody>${metricRows}</tbody></table></details>`,
-    "mt-5",
-  );
-
   const result = card(
     `<div class="grid items-end gap-x-10 gap-y-5 lg:grid-cols-[auto_1fr]">
       <div>
         <p><span class="num font-display text-5xl font-bold tracking-tight">${nf(v.sun_msun, 2)}</span><span class="num text-lg text-muted">%</span> <span class="num cursor-help text-lg text-muted"${tipAttr(`95% interval\n${v.sun_msun > 0 ? "Binomial" : "Wilson upper bound, nothing counted"}, from ${int(v.n)} structures.`)}>${pm(r, "sun_msun", 2)}</span></p>
         <p class="mt-1 text-[15px] font-semibold"><span data-tipcol="sun_msun" class="cursor-help underline decoration-muted/60 decoration-dotted underline-offset-4">SUN + mSUN</span></p>
-        ${S.exp ? "" : rankLine}
+        ${rankLine}
       </div>
       <div>
         <h2 class="text-[13px] font-semibold text-ink-2">Where the ${int(v.n)} structures went</h2>
@@ -1379,7 +1372,6 @@ function renderModel(id, query) {
       .map(
         (column) =>
           `<div>${column
-            .map(([title, keys]) => [title, keys.filter(shownCol)])
             .filter(([, keys]) => keys.length)
             .map(([title, keys]) => `<div class="mb-4"><h3 class="text-[12px] font-semibold uppercase tracking-wide text-muted">${title}</h3>${stripRows(keys)}</div>`)
             .join("")}</div>`,
@@ -1404,7 +1396,6 @@ function renderModel(id, query) {
       </select></label>
   </header>
   ${r.notes ? `<p class="mt-3 text-[14px] text-ink-2"><span class="font-semibold">Notes.</span> ${esc(r.notes)}</p>` : ""}
-  ${S.exp ? scoreCard : ""}
   ${result}
   ${compared}
   ${r.structures?.url ? '<div id="m-stats"><p id="st-loading" class="py-12 text-center text-muted">Loading the statistics…</p></div>' : ""}
@@ -1425,9 +1416,9 @@ function renderModel(id, query) {
     if (e.target.value) location.hash = `#/compare/${r.id}/${e.target.value}`;
   });
   $("#run-csv").addEventListener("click", () =>
-    saveCsv(`lemat-genbench_${r.id}.csv`, [
+    saveCsv(`lemat-genbench_${r.id}${r.protocol === "v2" ? (S.relax ? "_relaxed" : "_raw") : ""}.csv`, [
       ["metric", "unit", "value", "count", "experimental"],
-      ...D.columns.filter((c) => shownCol(c.key)).map((c) => [c.label, c.unit, v[c.key], r.counts[c.key], c.experimental]),
+      ...D.columns.filter((c) => !(r.protocol === "v2" && S.relax && c.relaxed === "none")).map((c) => [c.label, c.unit, v[c.key], r.counts[c.key], c.experimental]),
     ]),
   );
   if (r.structures?.url) return renderStats(r, query);
@@ -1436,7 +1427,6 @@ function renderModel(id, query) {
 // ---------- compare page ----------
 
 const COMPARE_ROWS = [
-  ["Score", ["score", "yield", "quality", "grade_energy", "grade_distribution", "grade_diversity", "grade_hhi"]],
   ["Discovery", ["sun_msun", "sun", "msun", "valid", "unique", "novel", "stable", "metastable"]],
   ["Energy", ["ehull", "rmsd", "ehull_ensemble_std"]],
   ["Distribution", ["js", "mmd", "fid"]],
@@ -1461,15 +1451,14 @@ function renderCompare(ids) {
   const peers = peersOf(runs);
   const others = peers.runs.filter((o) => !runs.includes(o));
   const marks = runs.map((run, i) => ({ run, color: pickColor(i) }));
-  const scale = Math.max(...runs.map((r) => r.values.yield)) || 1;
-  const rk = overallRankKey();
+  const rk = "sun_msun";
   const hwOf = (x, y) => Math.hypot(halfWidth(x, rk), halfWidth(y, rk));
   const named = (r) => `<span class="whitespace-nowrap">${pickBadge(runs.indexOf(r), "size-4 text-[10px]")} ${esc(r.model)}</span>`;
   let verdict;
   if (two) {
     const [A, B] = runs;
     const d = A.values[rk] - B.values[rk];
-    const what = S.exp ? ["The scores", "scores", "points"] : ["The SUN + mSUN shares", "has a SUN + mSUN share", "percentage points"];
+    const what = ["The SUN + mSUN shares", "has a SUN + mSUN share", "percentage points"];
     verdict =
       Math.abs(d) < hwOf(A, B)
         ? `${what[0]} differ by ${nf(Math.abs(d), 2)}, within the 95% interval of the difference (± ${nf(hwOf(A, B), 2)}): not distinguishable.`
@@ -1492,14 +1481,8 @@ function renderCompare(ids) {
       ${two ? "" : `<button type="button" data-drop="${i}" class="grid size-7 shrink-0 place-items-center rounded-full text-muted hover:bg-track" aria-label="Remove ${esc(r.model)}">×</button>`}</div>
     <h2 class="mt-3 flex flex-wrap items-center gap-x-2 font-display text-2xl font-bold [overflow-wrap:anywhere]"><a href="#/m/${r.id}" class="text-ink no-underline hover:underline">${esc(r.model)}</a> <span class="text-base font-normal">${markers(r)}</span></h2>
     <p class="text-[14px] text-muted">${esc(trainingText(r))}${r.baseline ? "" : ` · ${KIND_LABEL[kindOf(r)]}`} · ${int(r.values.n)} structures${r.prerelaxed ? " · pre-relaxed" : ""}</p>
-    ${
-      S.exp
-        ? `<p class="mt-3"><span class="num font-display text-4xl font-bold">${nf(r.values.score, 2)}</span> <span class="num text-muted">± ${nf(1.96 * r.se, 2)}</span> <span class="text-[13px] text-muted">score ${FLASK}</span></p>
-    <div class="mt-3">${pointsBar(r, scale, "h-3.5")}</div>
-    <p class="num mt-1.5 text-[13px] text-muted">yield ${nf(r.values.yield, 2)} · Q ${nf(r.values.quality, 3)}</p>`
-        : `<p class="mt-3"><span class="num font-display text-4xl font-bold">${nf(r.values.sun_msun, 2)}</span><span class="num text-muted">% ${pm(r, "sun_msun", 2)}</span> <span class="text-[13px] text-muted">SUN + mSUN</span></p>
-    <div class="mt-3">${attemptsBar(r, "h-3.5")}</div>`
-    }
+    <p class="mt-3"><span class="num font-display text-4xl font-bold">${nf(r.values.sun_msun, 2)}</span><span class="num text-muted">% ${pm(r, "sun_msun", 2)}</span> <span class="text-[13px] text-muted">SUN + mSUN</span></p>
+    <div class="mt-3">${attemptsBar(r, "h-3.5")}</div>
   </div>`;
 
   // Label, strip, one value per model, and for two models their difference.
@@ -1527,9 +1510,6 @@ function renderCompare(ids) {
     </div>`;
   };
 
-  const segs = runs.map(pointsSegments);
-  const th = (x) => `<th class="pb-1 text-right font-semibold">${x}</th>`;
-  const td = (x) => `<td class="num py-1.5 text-right">${x}</td>`;
   app.innerHTML = `
   <nav class="pt-6 text-[14px]"><a href="#/" class="no-underline hover:underline">← Leaderboard</a></nav>
   <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -1538,25 +1518,13 @@ function renderCompare(ids) {
   </div>
   <p class="mt-1 text-[15px] text-ink-2">${verdict}</p>
   <div class="mt-5 grid gap-4 ${two ? "md:grid-cols-2" : "md:grid-cols-2 xl:grid-cols-3"}">${runs.map(picker).join("")}</div>
-  ${S.exp ? `<div class="mt-3">${familyLegend()}</div>` : `<div class="mt-3">${attemptsLegend(runs[0], false)}</div>`}
+  <div class="mt-3">${attemptsLegend(runs[0], false)}</div>
   ${card(`${h2("Profile", "Further out is better on every axis. Hover a point or an axis name for the values.")}<div class="mt-2">${radar(marks)}</div>`, "mt-5")}
 
-  ${S.exp ? card(
-    `${h2(`${FLASK} Where the score comes from`, "Points per part. The full bar is the yield; each quality family earns part of the other half.")}
-    <div class="overflow-x-auto"><table class="mt-3 w-full text-[14px]"><thead><tr class="text-[12px] text-muted"><th class="pb-1 text-left font-semibold">Part</th>${runs.map((_, i) => th(pickBadge(i))).join("")}${two ? th("A − B") : ""}</tr></thead><tbody>
-    ${segs[0]
-      .map(([f, , label], j) => `<tr class="border-t border-line"><td class="py-1.5"><span class="${f === "lost" ? "hatch " : ""}mr-2 inline-block size-2.5 rounded-sm align-middle" style="${f === "lost" ? "" : `background:${famColor(f)}`}"></span>${label}</td>
-        ${segs.map((sg) => td(nf(sg[j][1], 2))).join("")}${two ? td(signed(segs[0][j][1] - segs[1][j][1], 2)) : ""}</tr>`)
-      .join("")}
-    <tr class="border-t-2 border-line-2 font-semibold"><td class="py-1.5">Score</td>${runs.map((r) => td(nf(r.values.score, 2))).join("")}${two ? td(signed(runs[0].values.score - runs[1].values.score, 2)) : ""}</tr>
-    </tbody></table></div>`,
-    "mt-5",
-  ) : ""}
-
   ${card(
-    `${h2("Metric by metric", `Dots are the other ${peers.label}; the better end is on the right. ${two ? "≈ marks a rate or score difference within its 95% interval." : "The best value among these models is in bold."}`)}
+    `${h2("Metric by metric", `Dots are the other ${peers.label}; the better end is on the right. ${two ? "≈ marks a rate difference within its 95% interval." : "The best value among these models is in bold."}`)}
     <div class="${gridCls} mt-3 pb-1 text-[12px] font-semibold text-muted" ${grid}><span class="${two ? "" : "max-sm:hidden"}"></span><span class="max-sm:hidden"></span>${runs.map((_, i) => `<span class="flex justify-end">${pickBadge(i)}</span>`).join("")}${two ? `<span class="hidden text-right sm:block">A − B, better</span>` : ""}</div>
-    ${COMPARE_ROWS.map(([title, keys]) => [title, keys.filter(shownCol)])
+    ${COMPARE_ROWS
       .filter(([, keys]) => keys.length)
       .map(([title, keys]) => `<h3 class="mt-4 text-[12px] font-semibold uppercase tracking-wide text-muted">${title}</h3>${keys.map(row).join("")}`)
       .join("")}`,
@@ -1632,7 +1600,7 @@ const FIELDS = {
   recipe_url: { group: "Route", type: "url", when: [(m) => m.route === "script", "with route: script"], forbid: true, label: "Recipe link", hint: "A public repository or archive, or a private repository or image shared with LeMat-GenBench. The link is never published.", placeholder: "https://github.com/…" },
   // The board's model column is sized for 25 characters and the RL chip (modelCell).
   model_name: { group: "Model", type: "string", required: true, maxLength: 25, label: "Model name", hint: "As the board will show it; up to 25 characters.", placeholder: "MyModel-v2" },
-  family: { group: "Model", type: "enum", values: ["llm", "autoregressive", "diffusion", "flow", "other"], labels: { llm: "LLM on crystal text", autoregressive: "Autoregressive (Wyckoff or symmetry tokens)", diffusion: "Diffusion", flow: "Flow (flow matching, interpolants)", other: "Other" }, required: true, label: "Family" },
+  family: { group: "Model", type: "enum", values: ["autoregressive", "diffusion", "flow", "other"], labels: { autoregressive: "Autoregressive (crystal text, Wyckoff or symmetry tokens)", diffusion: "Diffusion", flow: "Flow (flow matching, interpolants)", other: "Other" }, required: true, label: "Family" },
   family_note: { group: "Model", type: "string", when: [(m) => m.family === "other", "with family: other"], label: "Model type", placeholder: "which kind of model" },
   training_set: { group: "Model", type: "enum", values: ["mp-20", "alex-mp-20", "other"], labels: { "mp-20": "MP-20", "alex-mp-20": "Alex-MP-20", other: "Other" }, required: true, label: "Training set" },
   training_set_note: { group: "Model", type: "string", when: [(m) => m.training_set === "other", "with training_set: other"], label: "Training data", placeholder: "which data" },
@@ -2079,7 +2047,6 @@ function copyOnClick(button, text) {
 }
 
 function renderAbout() {
-  const s = D.score;
   const paper = "https://arxiv.org/abs/2512.04562";
   const leaderboard = "https://huggingface.co/spaces/LeMaterial/LeMat-GenBench";
   app.innerHTML = `
@@ -2088,20 +2055,22 @@ function renderAbout() {
     <h1 class="mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl">What LeMat-GenBench measures</h1>
     <div class="mt-4 space-y-4 text-[15px] text-ink-2">
       <p>LeMat-GenBench is a benchmark for generative models of inorganic crystals, by <a href="https://lematerial.org">LeMaterial</a>. It asks how many generated structures are <strong class="text-ink">stable, unique and novel</strong>, and reports the energies, distribution distances, diversity and supply risk of the whole set. It is described in the <a href="${paper}" class="inline-flex items-center gap-1.5">${linkIcon(paper)}LeMat-GenBench paper</a> (spotlight at the <a href="https://openreview.net/forum?id=ZfPGcTfDWn">NeurIPS 2025 AI4Mat workshop</a>); the code is on <a href="https://github.com/LeMaterial/lemat-genbench" class="inline-flex items-center gap-1.5">${GITHUB_ICON}GitHub</a>.</p>
-      <p>This board is the revamp of the <a href="${leaderboard}" class="inline-flex items-center gap-1.5">${linkIcon(leaderboard)}current leaderboard</a>: the same metrics and ranking, its runs under protocol v1 and new runs under protocol v2, with the provenance and family of each model, views by metric family, model pages, comparisons and a new submission protocol with raw structures only. New metrics and a provisional composite score are shown behind the Experimental switch.</p>
+      <p>This board is the revamp of the <a href="${leaderboard}" class="inline-flex items-center gap-1.5">${linkIcon(leaderboard)}current leaderboard</a>: the same metrics and ranking, its runs under protocol v1 and new runs under protocol v2, with the provenance and family of each model, views by metric family, model pages, comparisons and a new submission protocol with raw structures only. New metrics carry a flask mark.</p>
     </div>
 
     <h2 class="mt-10 font-display text-xl font-semibold">Ranking</h2>
     <div class="mt-3 space-y-3 text-[15px] text-ink-2">
-      <p>Overview and Discovery rank by <strong class="text-ink">SUN + mSUN</strong>, the share of all submitted structures that are stable or metastable, unique and novel. Its 95% interval is binomial,</p>
+      <p>The SUN + mSUN tab and the metric tabs rank by <strong class="text-ink">SUN + mSUN</strong>, the share of all submitted structures that are stable or metastable, unique and novel. Its 95% interval is binomial,</p>
       ${tex(String.raw`p \pm 1.96\sqrt{\frac{p\,(1-p)}{n}},`, true)}
       <p>and a row is marked ≈ when it is within the 95% interval of its difference from the row ranked above: ${tex(String.raw`|p_1 - p_2| < 1.96\sqrt{\mathrm{SE}_1^2 + \mathrm{SE}_2^2}`)}.</p>
-      <p>Rank by, above the table, offers other orders. <strong class="text-ink">SUN only</strong> counts the stable structures alone. Two are hand-made and carry the flask mark: the overall score, described below, and the <strong class="text-ink">speed-adjusted</strong> ranking,</p>
-      ${tex(String.raw`(\mathrm{SUN} + \mathrm{mSUN}) \times \frac{1}{1 + t / 10},`, true)}
-      <p>with ${tex("t")} the GPU-hours to sample 10,000 structures. Models that take minutes keep almost all of their SUN + mSUN and one that takes 10 hours keeps half. The 10 hours are a choice, not a measurement, and times come from different GPUs and untuned batch sizes, so read it as an order of magnitude. Runs without a recorded time are not ranked.</p>
+      <p>Composition drift, Symmetry drift and Novel chemistry rank by what each leaves of SUN + mSUN, with the same binomial interval and ≈ rule. <strong class="text-ink">SUN only</strong>, the stable structures alone, is a column of Discovery.</p>
+      <p>Under Relaxed the interval covers sampling only. The three energy models can disagree by several times more than that, and each model's value is in the hover of the cell. Their rankings mostly agree.</p>
       <p>The radar draws the top five models, or the rows you pick. Every axis has a fixed scale with the better end outside, so a model's shape does not change with the models next to it.</p>
       <p>Ranks are counted among the rows the training set, family and switches keep, so hiding RL-tuned runs gives a ranking of the others. Search does not change ranks. Baselines are shown for reference and never ranked.</p>
     </div>
+
+    <h2 class="mt-10 font-display text-xl font-semibold">How the tabs work</h2>
+    <div class="mt-3 space-y-3 text-[15px] text-ink-2"><p>The tabs sit in two rows. Rankings set their own order. SUN + mSUN ranks by the share of attempts that are stable or metastable, unique and novel. Composition drift, Symmetry drift and Novel chemistry each take credit off SUN + mSUN and rank by what is left. Metrics show more numbers and keep the SUN + mSUN order.</p><p>Each tab opens with three chips. The first says whether it takes credit off SUN + mSUN, the second what it compares against, the third what Relaxed | Raw changes. Hover the third to see which columns follow the switch.</p><p>A preset tab reads as a waterfall. Each step is a share of SUN + mSUN, the grey number after it is the SUN + mSUN left per 100 attempts, and the result column is what stays. On the SUN + mSUN tab the arrow next to each result is the rank change against SUN + mSUN, counting only runs clearly above or below.</p><p>Composition drift and Symmetry drift compare a run with its own training data. A bin or space group is over-filled when the run's share of it is above the training share plus 2 binomial sigmas, and SUN + mSUN structures in it lose part of their credit. Novel chemistry compares with LeMat-Bulk and with the run itself.</p></div>
 
     <h2 class="mt-10 font-display text-xl font-semibold">Provenance</h2>
     <div class="mt-3 space-y-3 text-[15px] text-ink-2">
@@ -2124,6 +2093,7 @@ function renderAbout() {
       <p>Each protocol is ranked on its own: the v2 | v1 switch at the top of the page picks one, v2 by default. A model with runs under both links one from the other on its page.</p>
       <p><strong class="text-ink">Protocol v1</strong>, the runs of the current leaderboard: ${int(D.protocols.v1)} structures, submitted raw or pre-relaxed.</p>
       <p><strong class="text-ink">Protocol v2</strong>: ${int(D.protocols.v2)} raw attempts, failures counted. Nothing is relaxed, filtered or deduplicated before submission, apart from a disclosed rejection filter; the benchmark relaxes every structure with ORB, MACE and UMA. Submissions disclose rejection sampling, sampling settings and compute. A row with another count than its protocol asks for shows that count next to its name.</p>
+      <p>Relaxed, the default, shows what the three energy models make of each structure after relaxing it. Raw scores the structures as submitted. Relaxation lifts every run, random decorations of AFLOW prototypes (RandomEnum) included, so the ranking tabs draw RandomEnum's Relaxed value as a floor row.</p>
       ${D.protocol_caveats?.v2 ? `<p>${esc(D.protocol_caveats.v2)}</p>` : ""}
     </div>
 
@@ -2132,17 +2102,13 @@ function renderAbout() {
 
     <h2 class="mt-10 flex items-center gap-2 font-display text-xl font-semibold">${FLASK} Experimental metrics</h2>
     <div class="mt-3 space-y-3 text-[15px] text-ink-2">
-      <p>The Experimental switch at the top of every page shows numbers that are not agreed benchmark results: the provisional score below, its quality grades, and new metrics as their data lands. Each carries the flask mark in its header and tooltip.</p>
+      <p>New metrics that are not agreed benchmark results yet carry the flask mark in their header and tooltip. That includes the columns of the three preset tabs.</p>
     </div>
     <div class="mt-3 overflow-x-auto"><table class="w-full min-w-[30rem] text-[14px]">
       <thead><tr class="text-left text-[12px] text-muted"><th class="pb-1.5 pr-4 font-semibold">Metric</th><th class="pb-1.5 font-semibold">Status</th></tr></thead>
       <tbody>${[
-        ["Provisional score v" + D.score.version + " and quality grades", "on this board, under Experimental or Rank by"],
-        ["Speed-adjusted ranking", "on this board, under Rank by"],
         ["Space-group Jensen–Shannon distance to LeMat-Bulk", "computed today inside the averaged distance; reported on its own in v2 results"],
-        ["Space-group retention after relaxation", "v2: the share of structures whose space group survives relaxation by each energy model"],
         ["Relaxed view of validity, uniqueness, novelty, distribution and diversity", "v2: the same metrics on the relaxed structures"],
-        ["Looks pre-relaxed", "v2: the median largest force on the submitted structures is below 0.35 eV/Å for all three energy models; flagged for review"],
         ["Disagreement between energy models per structure", "later"],
         ["DFT check of a sample of SUN structures", "later"],
       ]
@@ -2153,8 +2119,8 @@ function renderAbout() {
     <dl class="mt-3 space-y-3 text-[15px] text-ink-2">
       ${[
         ["Validity", "Charge neutrality from oxidation-state and bond-valence analysis, minimum interatomic distances from atomic radii, and physical plausibility: density, lattice parameters, file format and symmetry."],
-        ["Uniqueness and novelty", "BAWL structure fingerprints compare each structure with the others in the set and with about 5 million known materials in LeMat-Bulk."],
-        ["Stability", "Three machine-learned energy models, ORB, MACE and UMA, relax each structure and give its energy above a convex hull built from LeMat-Bulk with the same model. The ensemble mean decides: stable at ≤ 0 eV/atom, metastable at ≤ 0.1 eV/atom."],
+        ["Uniqueness and novelty", "Protocol v2 counts a structure as unique when no other structure of the set with the same reduced formula matches it under pymatgen's StructureMatcher, and as novel when it matches no LeMat-Bulk entry, about 5 million computed structures from Materials Project, Alexandria and OQMD. Protocol v1 used BAWL fingerprints. A novel structure can still be in other databases such as AFLOW or ICSD."],
+        ["Stability", "Three machine-learned energy models, ORB, MACE and UMA, each give an energy above a convex hull built from LeMat-Bulk with the same model. Raw uses the structure as submitted, and the mean of the three energies decides. Relaxed lets each model relax the structure and judge its own result, and the board shows the mean of the three verdicts. Stable is ≤ 0 eV/atom, metastable 0 to 0.1 eV/atom. A relaxed structure is novel only when both the submitted and the relaxed structure are absent from LeMat-Bulk."],
         ["SUN and mSUN", "Stable, unique and novel structures; metastable ones (0 < E ≤ 0.1 eV/atom) that are unique and novel count as mSUN."],
         ["Distribution", "Jensen–Shannon distance on categorical properties, maximum mean discrepancy on volume and density against a 15,000-structure reference sample, and Fréchet distance between energy-model embeddings."],
         ["Diversity", "Coverage of elements and space groups, a Vendi score of the number of sites per cell, and the entropy of physical size."],
@@ -2163,40 +2129,6 @@ function renderAbout() {
         .map(([k, v]) => `<div><dt class="font-semibold text-ink">${k}</dt><dd>${v}</dd></div>`)
         .join("")}
     </dl>
-
-    <h2 class="mt-10 flex flex-wrap items-center gap-2 font-display text-xl font-semibold">${FLASK} How the score is computed <span class="text-[14px] font-normal text-muted">v${s.version}, provisional, experimental</span></h2>
-    <div class="mt-3 space-y-3 text-[15px] text-ink-2">
-      <p>The <strong class="text-ink">yield</strong> gives ${s.points.sun} points per SUN structure and ${s.points.msun} per mSUN structure, averaged over all ${tex("n")} submitted structures and multiplied by ten, so it reads as percent:</p>
-      ${tex(String.raw`Y = 100\,\frac{N_{\mathrm{SUN}} + \tfrac12 N_{\mathrm{mSUN}}}{n}`, true)}
-      <p>The <strong class="text-ink">quality</strong> ${tex("Q")} is a weighted mean of four family grades, each a weighted mean of metric grades ${tex(String.raw`g_m \in [0, 1]`)}:</p>
-      ${tex(String.raw`Q = \sum_f w_f\, G_f, \qquad G_f = \sum_{m \in f} v_m\, g_m`, true)}
-      <p>The score keeps half of the yield whatever the quality and scales the other half by it, with ${tex(String.raw`\lambda = ${s.lambda}`)}:</p>
-      ${tex(String.raw`T = Y\,\bigl(1 - \lambda + \lambda Q\bigr)`, true)}
-      <p>Metric grades use fixed anchors, so a model's score does not change when other models are added. Lower-is-better metrics use ${tex(String.raw`g = 1/(1 + \max(x, 0)/h)`)}, which is 1 at zero and ½ at the anchor ${tex("h")}; diversity uses ${tex(String.raw`g = \min(1, x/a)`)}; supply risk uses ${tex(String.raw`g = \max(0, 1 - x/10)`)}. A missing metric grades 0.</p>
-    </div>
-    <div class="mt-4 overflow-x-auto"><table class="w-full min-w-[30rem] text-[14px]">
-      <thead><tr class="text-left text-[12px] text-muted"><th class="pb-1.5 pr-4 font-semibold">Family</th><th class="pb-1.5 pr-4 text-right font-semibold">${tex("w_f")}</th><th class="pb-1.5 pr-4 font-semibold">Metric</th><th class="pb-1.5 pr-4 text-right font-semibold">${tex("v_m")}</th><th class="pb-1.5 font-semibold">Grade</th></tr></thead>
-      <tbody>${s.families
-        .map((f) =>
-          f.metrics
-            .map(
-              (m, i) => `<tr class="${i ? "" : "border-t border-line"}">
-              <td class="py-1.5 pr-4">${i ? "" : `<span class="mr-2 inline-block size-2.5 rounded-sm align-middle" style="background:${famColor(f.id)}"></span>${f.label}`}</td>
-              <td class="num py-1.5 pr-4 text-right">${i ? "" : nf(f.weight, 2)}</td>
-              <td class="py-1.5 pr-4">${esc(COL[m.key].label)} <span class="text-muted">${esc(COL[m.key].unit)} ${arrow(COL[m.key].dir)}</span></td>
-              <td class="num py-1.5 pr-4 text-right">${nf(m.weight, 2)}</td>
-              <td class="py-1.5 text-ink-2">${TRANSFORM[m.transform](m.anchor)}</td></tr>`,
-            )
-            .join(""),
-        )
-        .join("")}</tbody></table></div>
-
-    <h2 class="mt-10 flex items-center gap-2 font-display text-xl font-semibold">${FLASK} The score's interval</h2>
-    <div class="mt-3 space-y-3 text-[15px] text-ink-2">
-      <p>Each structure earns 100, 50 or 0 points, and the yield is their mean, so its standard error follows from the SUN and mSUN shares ${tex(String.raw`p_{\mathrm{SUN}}`)} and ${tex(String.raw`p_{\mathrm{mSUN}}`)}. The quality is treated as fixed:</p>
-      ${tex(String.raw`\mathrm{SE}(Y) = \sqrt{\frac{10^4\, p_{\mathrm{SUN}} + 2500\, p_{\mathrm{mSUN}} - Y^2}{n}}, \qquad \mathrm{SE}(T) = (1 - \lambda + \lambda Q)\,\mathrm{SE}(Y)`, true)}
-      <p>The board shows ${tex(String.raw`\pm 1.96\,\mathrm{SE}(T)`)}. Under Experimental the board ranks by the score, and two rows are marked ≈ when ${tex(String.raw`|T_1 - T_2| < 1.96\sqrt{\mathrm{SE}_1^2 + \mathrm{SE}_2^2}`)}.</p>
-    </div>
 
     <h2 class="mt-10 font-display text-xl font-semibold">Columns</h2>
     <p class="mt-2 text-[15px] text-ink-2">↑ higher is better, ↓ lower is better. Columns without an arrow have no better direction and are read with the others.</p>
@@ -2251,7 +2183,7 @@ const getJson = (url) =>
 const OUTCOMES = [
   ["valid", "Valid", "Passes every validity check: the charges balance, no atoms are too close and the cell is plausible."],
   ["unique", "Unique", "No other attempt in this run is the same structure."],
-  ["novel", "Novel", "Not in LeMat-Bulk, about 5 million known materials."],
+  ["novel", "Novel", "Absent from LeMat-Bulk, about 5 million computed entries."],
   ["stable", "Stable", "Energy above hull ≤ 0 eV/atom, averaged over the three energy models."],
   ["metastable", "Metastable", "Energy above hull between 0 and 0.1 eV/atom."],
   ["sun", "SUN", "Stable, unique and novel. These make up the board's SUN."],
@@ -3282,6 +3214,7 @@ const pc = (share, digits) => nf(100 * share, digits ?? (share && share < 0.01 ?
 const sgPlain = (g) => sgText(g).replace(/-(\d)/g, "$1̅").replace(/_(\d)/g, (_, k) => "₀₁₂₃₄₅₆₇₈₉"[k]);
 const sgSvg = (g) => esc(sgText(g)).replace(/-(\d)/g, '<tspan text-decoration="overline">$1</tspan>').replace(/_(\d)/g, '<tspan baseline-shift="sub" font-size="80%">$1</tspan>');
 const CURVE_RATES = [["unique", "Unique", "var(--c4)"], ["novel", "Novel", "var(--c5)"], ["un", "Unique and novel", "var(--c3)"]];
+const SUN_CURVE = [["sun_msun", "SUN + mSUN", "var(--c1)"]];
 const GEOMETRY_LABEL = { raw: "Raw", relaxed_mean: "Relaxed, mean", orb: "ORB", mace: "MACE", uma: "UMA" };
 const PROVISIONAL =
   "Provisional: the reference hull was built from unrelaxed structures, which can affect counts at the hull itself (0 eV/atom).";
@@ -3473,24 +3406,29 @@ function histogram(w, o) {
 
 // Unique, novel, and unique-and-novel rates against the number of samples, on a log axis, with the band
 // expected for a fresh batch; a hover strip per sample size.
-function curveChart(w, curves, geometry) {
+function curveChart(w, curves, geometry, rates = CURVE_RATES) {
   const g = curves.geometries[geometry];
   const { grid } = curves;
-  const series = CURVE_RATES.map(([key, label, color]) => ({ key, label, color, ...g[key] }));
+  const series = rates.map(([key, label, color]) => ({ key, label, color, ...g[key] }));
   const h = 300;
   const m = { l: 46, r: 120, t: 12, b: 40 };
   if (w < 520) m.r = 12;
   const pw = w - m.l - m.r;
   const ln = Math.log;
   const x = (n) => m.l + ((ln(n) - ln(grid[0])) / (ln(grid.at(-1)) - ln(grid[0]))) * pw;
-  const all = series.flatMap((s) => [...s.lo, ...s.hi]).filter((v) => v != null);
-  const step = Math.max(...all) - Math.min(...all) > 0.3 ? 0.1 : 0.05;
-  const lo = Math.max(0, Math.floor(Math.min(...all) / step) * step);
-  const hi = Math.min(1, Math.ceil(Math.max(...all) / step) * step);
-  const y = (v) => m.t + (h - m.t - m.b) * (1 - (v - lo) / (hi - lo));
+  // Log scale, so a drop of the same share looks the same size on every line. Band edges below the axis sit on it.
+  const ticks = [0.001, 0.002, 0.003, 0.005, 0.007, 0.01, 0.02, 0.03, 0.05, 0.07, 0.1, 0.2, 0.3, 0.5, 0.7, 1];
+  const means = series.flatMap((s) => s.mean).filter((v) => v > 0);
+  if (!means.length) return `<p class="py-8 text-center text-[13px] text-muted">Every rate is zero at every sample size, so there is no curve to draw.</p>`;
+  const bands = series.flatMap((s) => [...s.lo, ...s.hi]).filter((v) => v > 0);
+  const lo = ticks.findLast((t) => t <= Math.max(Math.min(...bands), Math.min(...means) / 3)) ?? ticks[0];
+  const hi = ticks.find((t) => t >= Math.max(...bands, ...means)) ?? 1;
+  const y = (v) => m.t + (h - m.t - m.b) * (1 - (ln(Math.max(v, lo)) - ln(lo)) / (ln(hi) - ln(lo)));
   const out = [];
-  for (let t = lo; t <= hi + 1e-9; t += step)
-    out.push(`<line x1="${m.l}" x2="${m.l + pw}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${nf(100 * t, 0)}%</text>`);
+  // Tick labels at least 18 px apart, kept from the top down
+  const shown = ticks.filter((t) => t >= lo && t <= hi).reverse().reduce((xs, t) => (xs.length && y(t) - y(xs.at(-1)) < 18 ? xs : [...xs, t]), []);
+  for (const t of shown)
+    out.push(`<line x1="${m.l}" x2="${m.l + pw}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${nf(100 * t, t < 0.01 ? 1 : 0)}%</text>`);
   for (const n of curves.settings?.forced ?? [100, 1000, 10000])
     if (n >= grid[0] && n <= grid.at(-1)) out.push(`<text x="${x(n)}" y="${h - m.b + 16}" text-anchor="middle" class="fill-muted text-[11px]">${int(n)}</text>`);
   out.push(`<text x="${m.l + pw / 2}" y="${h - 4}" text-anchor="middle" class="fill-muted text-[12px]">number of samples (log scale)</text>`);
@@ -3514,7 +3452,7 @@ function curveChart(w, curves, geometry) {
       <g class="pointer-events-none opacity-0 group-hover:opacity-100"><line x1="${x(n)}" x2="${x(n)}" y1="${m.t}" y2="${h - m.b}" stroke="var(--ink-2)" stroke-dasharray="3 3"/>
       ${series.map((s) => `<circle cx="${x(n)}" cy="${y(s.mean[i])}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`).join("")}</g></g>`);
   });
-  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="block select-none" role="img" aria-label="Unique, novel and unique-and-novel rates against the number of samples">${out.join("")}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="block select-none" role="img" aria-label="${esc(rates.map(([, label]) => label).join(", "))} against the number of samples">${out.join("")}</svg>`;
 }
 
 // A periodic table colored by value(el): a share (one pole, sequential) or a signed difference (two poles,
@@ -3846,7 +3784,7 @@ function energyCard(kind, rowsA, rowsB) {
     ),
     note: `${series.filter((s) => !ST.hide.has(s.key)).map((s) => keyed(s, summary(lists[s.key]))).join("")}
       ${outside(series, isHull ? "−0.2" : minus(nf(lo, 1)), isHull ? "1.0" : minus(nf(hi, 1)))}
-      ${isHull ? `<div class="text-muted">Shares of the structures with a value; metastable here leaves out the stable ones. The leaderboard's metastable rate includes them and counts all attempts. ${model === "mean" ? "Mean: over the energy models, when at least two have a value." : ""}</div>` : `<div class="text-muted">Range drawn: the central 99% of every series' values.</div>`}`,
+      ${isHull ? `<div class="text-muted">Shares of the structures with a value; metastable here leaves out the stable ones, like the leaderboard's Metastable column, which counts all attempts. ${model === "mean" ? "Mean: over the energy models, when at least two have a value." : ""}</div>` : `<div class="text-muted">Range drawn: the central 99% of every series' values.</div>`}`,
   });
 }
 
@@ -4071,11 +4009,13 @@ function stCurves(d) {
   if (!geos.includes(ST.o.curve)) ST.o.curve = geos[0];
   const at = c.grid.length - 1;
   const g = c.geometries[ST.o.curve];
+  const rates = g.sun_msun ? [...CURVE_RATES, ...SUN_CURVE] : CURVE_RATES;
+  const legend = (rates) => `<div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">${rates.map(([k, label, color]) => `<span class="inline-flex items-center gap-1.5">${swatch({ color, fill: true })}<span class="font-semibold">${label}</span> <span class="num text-ink-2">${pc(g[k].mean[at])}% at ${int(c.grid[at])}</span></span>`).join("")}</div>`;
   return card(
     `<div class="flex flex-wrap items-start justify-between gap-2"><div>${h2("Sample size", "How the rates change with the number of samples drawn.")}</div>${stSeg("curve", geos.map((k) => [k, GEOMETRY_LABEL[k]]), "Structures")}</div>
-    <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">${CURVE_RATES.map(([k, label, color]) => `<span class="inline-flex items-center gap-1.5">${swatch({ color, fill: true })}<span class="font-semibold">${label}</span> <span class="num text-ink-2">${pc(g[k].mean[at])}% at ${int(c.grid[at])}</span></span>`).join("")}</div>
-    <div class="mt-2">${chart((w) => curveChart(w, c, ST.o.curve))}</div>
-    <p class="mt-2 text-[12.5px] text-muted">Rates are shares of all attempts. Each point averages exactly over every subset of that size drawn from the ${int(c.n_attempts)} evaluated attempts; the band is the spread to expect from a fresh batch of that size, ±${c.settings?.z ?? 1.96} standard deviations. Novel is flat because each sample's novelty is decided on its own, against a fixed reference.</p>`,
+    ${legend(rates)}
+    <div class="mt-2">${chart((w) => curveChart(w, c, ST.o.curve, rates))}</div>
+    <p class="mt-2 text-[12.5px] text-muted">Rates are shares of all attempts. Each point averages exactly over every subset of that size drawn from the ${int(c.n_attempts)} evaluated attempts; the band is the spread to expect from a fresh batch of that size, ±${c.settings?.z ?? 1.96} standard deviations. Novel is flat because each sample's novelty is decided on its own, against a fixed reference. Rates are on a log scale, so a line that loses a tenth of its value drops by the same height wherever it sits.${g.sun_msun ? " SUN + mSUN falls with more samples only when the run repeats its own discoveries." : ""}</p>`,
     "mt-5",
   );
 }
@@ -4358,6 +4298,7 @@ function route({ keepScroll = false } = {}) {
   const saved = changed && pagePositions.get(key);
   let ready;
   app.dataset.page = page;
+  syncRelax();
   SV.view?.destroy();
   SV.view = null;
   SV.active = page === "s";
@@ -4373,7 +4314,6 @@ function route({ keepScroll = false } = {}) {
     const p = new URLSearchParams(query || "");
     if (p.get("set")) S.group = p.get("set");
     if (p.get("view")) S.view = p.get("view");
-    const ranking = p.get("rank");
     if (p.size) {
       const protocol = p.get("protocol") || "v2";
       if (D.protocols[protocol]) setProto(protocol);
@@ -4382,11 +4322,7 @@ function route({ keepScroll = false } = {}) {
       setProto(saved.scoring.proto);
       setRelax(saved.scoring.relax);
     }
-    if (saved?.scoring?.proto === S.proto) S.picked = saved.scoring.picked;
-    if (ranking && ranking !== S.rank) {
-      S.rank = ranking;
-      S.sort = { key: boardKey(), dir: -1 };
-    }
+    if (saved?.scoring?.proto === S.proto) setPicked(saved.scoring.picked);
     renderBoard();
   } else if (page === "m") ready = renderModel(parts[1], query);
   else if (page === "s") {
@@ -4422,7 +4358,7 @@ async function main() {
   try {
     const snapshot = await fetch("data/board.json");
     if (snapshot.status === 404) {
-      app.innerHTML = '<p class="py-24 text-center text-muted">Build the local leaderboard snapshot with <code>uv run --script leaderboard/build_data.py</code>.</p>';
+      app.innerHTML = '<p class="py-24 text-center text-muted">Build the local leaderboard snapshot with <code>uv run python leaderboard/build_data.py</code>.</p>';
       return;
     }
     if (!snapshot.ok) throw new Error(`HTTP ${snapshot.status}`);
@@ -4447,7 +4383,7 @@ async function main() {
     else route();
   });
   setRelax(S.relax);
-  $("#relax").addEventListener("click", (e) => {
+  document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-relax]");
     if (!b || (b.dataset.relax === "relaxed") === S.relax) return;
     setRelax(b.dataset.relax === "relaxed", true);
@@ -4456,18 +4392,6 @@ async function main() {
     else route({ keepScroll: true });
   });
   syncProto();
-  const exp = $("#exp");
-  const syncExp = () => {
-    exp.setAttribute("aria-pressed", S.exp);
-    exp.className = `ml-1 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[13px] font-semibold ${S.exp ? "border-warn-ink/40 bg-warn-bg text-warn-ink" : "border-line-2 text-ink-2 hover:bg-track"}`;
-  };
-  exp.addEventListener("click", () => {
-    S.exp = !S.exp;
-    store.set("exp", S.exp);
-    syncExp();
-    route({ keepScroll: true });
-  });
-  syncExp();
   const header = $("body > header");
   new ResizeObserver(() => {
     document.documentElement.style.setProperty("--site-header-height", `${header.offsetHeight}px`);
