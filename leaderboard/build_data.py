@@ -105,10 +105,10 @@ VALUES = {
     "size": ("physical_size_diversity", "Physical size", "", 1, "diversity", 3, "Mean normalised entropy of density, lattice parameters and packing fraction."),
     "hhi_production": ("hhi_production_mean", "HHI production", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries producing the elements, mean over the set."),
     "hhi_reserve": ("hhi_reserve_mean", "HHI reserves", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries holding the reserves, mean over the set."),
-    "gpu_hours": (None, "GPU-hours per 10k", "h", -1, "compute", 3, "GPU-hours to sample 10,000 structures, on the GPU named in the run details."),
-    "batch": (None, "Batch size", "", 0, "compute", 0, "Structures generated per batch while sampling."),
-    "peak_vram": (None, "Peak memory", "GB", -1, "compute", 1, "Peak torch.cuda.max_memory_allocated per GPU while sampling, re-measured over a few batches at each run's own settings, so an estimate. A run marked ≥ in its details likely peaked higher."),
-    "gb_hours": (None, "GB-hours per 10k", "GB·h", -1, "compute", 3, "GPU-hours per 10k times peak memory, the cost of sampling if only the memory needed were paid for. An estimate, as peak memory is."),
+    "gpu_hours": (None, "GPU-hours per 10k", "h", -1, "compute", 3, "GPU-hours to sample 10,000 structures, measured on a single NVIDIA L4 (24 GB) at tuned max batch size for benchmark runs (or the GPU named in run details for external submissions)."),
+    "batch": (None, "Batch size", "", 0, "compute", 0, "Structures generated per batch during timing (tuned max batch size on NVIDIA L4 for benchmark runs)."),
+    "peak_vram": (None, "Peak memory", "GB", -1, "compute", 1, "Peak torch.cuda.max_memory_allocated per GPU while sampling on NVIDIA L4 (nvidia-smi peak GPU memory for JAX/XLA). A run marked ≥ in its details likely peaked higher."),
+    "gb_hours": (None, "GB-hours per 10k", "GB·h", -1, "compute", 3, "GPU-hours per 10k times peak memory, the cost of sampling if only the memory needed were paid for."),
     "hhi_combined": ("hhi_combined_mean", "HHI combined", "0–10", -1, "hhi", 2, "Production and reserve HHI combined. Shown, not scored."),
 }
 
@@ -178,6 +178,10 @@ SCORE_FAMILIES = [
     ("diversity", "Diversity", 0.35, [("element", 0.25, "ratio", 0.67), ("space_group", 0.25, "ratio", 0.75), ("site", 0.25, "ratio", 16), ("size", 0.25, "ratio", 0.19)]),
     ("hhi", "Supply risk", 0.10, [("hhi_production", 0.5, "linear", 10), ("hhi_reserve", 0.5, "linear", 10)]),
 ]
+# Speed-adjusted ranking: SUN + mSUN times a grade on the sampling time, which is 1 for an instant model and one
+# half at SPEED_ANCHOR GPU-hours per 10,000 structures (3.6 s each). Benchmark runs are timed on a single NVIDIA L4
+# (24 GB) at tuned max batch size for a fair hardware-normalized comparison.
+SPEED_ANCHOR = 10
 DERIVED = {
     "score": ("Score", "pts", 1, "score", 2, "Provisional total out of 100: the yield, half of it kept whatever the quality and half scaled by Q."),
     "yield": ("Yield", "pts", 1, "score", 2, "SUN% + ½ mSUN%: 10 points per SUN structure and 5 per mSUN structure, averaged over all structures, times ten."),
@@ -186,7 +190,13 @@ DERIVED = {
     "points_base": ("Yield base", "pts", 1, "score", 2, "Half of the yield, kept whatever the quality."),
     **{f"points_{fid}": (f"{label} points", "pts", 1, "score", 2, f"Points earned by the {label.lower()} grade: Y λ w G.") for fid, label, _, _ in SCORE_FAMILIES},
     "points_lost": ("Lost to quality", "pts", 0, "score", 2, "The part of the yield the quality grade did not earn: Y λ (1 - Q)."),
+    "speed_score": ("Speed-adjusted", "pts", 1, "compute", 2, f"SUN + mSUN percentage × speed grade. The grade is 1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}), so a model that needs {SPEED_ANCHOR} GPU-hours keeps half of its SUN + mSUN. Benchmark runs are timed on a single NVIDIA L4 (24 GB) at tuned max batch size. Runs without a recorded time get no value."),
+    "grade_speed": ("Speed grade", "0–1", 1, "compute", 2, f"1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}): 1 at no time, ½ at {SPEED_ANCHOR} GPU-hours."),
     "n": ("Structures", "", 0, "score", 0, "Structures in the submission; every rate is a share of these."),
+    "drift": ("Drift", "nats", -1, "distribution", 2, "Sum of the space group, arity and element drifts. Each is the KL divergence of the set from the model's own training set, MP-20 or Alex-MP-20. Computed by the board, not part of the score."),
+    "drift_space_group": ("Space group drift", "nats", -1, "distribution", 2, "KL divergence from the training set's space groups at 0.1 Å, with one count added to every training group so an empty one costs a finite amount. Relaxed scores take the mean over the three energy models."),
+    "drift_arity": ("Arity drift", "nats", -1, "distribution", 2, "KL divergence from the training set's number of distinct elements per structure, 1 to 4 and 5 or more. The same in both modes."),
+    "drift_elements": ("Element drift", "nats", -1, "distribution", 2, "KL divergence from how often each element appears in the training set, counted once per structure. The same in both modes."),
     "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board, not part of the score."),
     "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board, not part of the score."),
 }
@@ -202,14 +212,16 @@ VIEWS = [
      ["ehull", "ehull_ensemble_std", "rmsd", "grade_energy"]),
     ("distribution", "Distribution", "Distances between the set and the reference data. Lower is closer.",
      ["js", "mmd", "fid", "grade_distribution"]),
+    ("drift", "Drift", "Distances between the set and the model's own training data, MP-20 or Alex-MP-20. Lower is closer. Not part of the score, and runs trained on other data show —.",
+     ["drift", "drift_space_group", "drift_arity", "drift_elements"]),
     ("diversity", "Diversity", "Coverage of elements and space groups and the spread of cell sizes.",
      ["element", "space_group", "site", "size", "formula_types", "prototypes", "grade_diversity"]),
     ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
      ["hhi_production", "hhi_reserve", "grade_hhi"]),
     ("points", "Points", "Where each row's score comes from: the yield base plus the points each quality family earns.",
      ["score", "yield", "quality", "points_base", "points_energy", "points_distribution", "points_diversity", "points_hhi", "points_lost"]),
-    ("compute", "Compute", "Sampling cost as each run recorded it, with peak memory re-measured over a few batches. The GPUs differ between runs and batch sizes were not tuned, so compare GB-hours rather than GPU-hours: a larger batch cuts the time but raises the memory, and their product changes little.",
-     ["gpu_hours", "batch", "peak_vram", "gb_hours"]),
+    ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size.",
+     ["gpu_hours", "batch", "peak_vram", "gb_hours", "grade_speed", "speed_score"]),
 ]
 
 # Column groups drawn as a header row: (label, tooltip, columns).
@@ -597,6 +609,32 @@ def hull_references(formulas):
     return {f"hull_refs_{m}": [None if e is None else hull_systems(m).get(e, 0) for e in systems] for m in ENERGY_MODELS}
 
 
+def kl(p, q):
+    """KL(p || q) in nats with one more count in every bin of q, so a bin q never fills costs a finite amount."""
+    n, m = sum(p), sum(q) + len(q)
+    return sum(a / n * math.log(a / n * m / (b + 1)) for a, b in zip(p, q) if a)
+
+
+def drift(df, train):
+    """Drift of a run from its training set (an entry of training_sets.json) in nats, raw and relaxed.
+
+    KL(run || training) on space groups at 0.1 Å, distinct elements per structure (5 or more pooled) and element presence,
+    and their sum. Relaxed space groups take the mean over the energy models, arity and elements do not change on relaxation."""
+    sg = lambda c: kl([Counter(df[c].dropna().astype(int)).get(g, 0) for g in range(1, 231)], train["space_group"])
+    els = [set(re.findall(r"[A-Z][a-z]?", f)) for f in df.reduced_formula.dropna()]
+    arity, present = Counter(min(len(e), 5) for e in els), Counter(x for e in els for x in e)
+    names = sorted(set(present) | set(train["elements"]))
+    shared = {
+        "drift_arity": kl([arity[k] for k in range(1, 6)], [*train["n_elements"][:4], sum(train["n_elements"][4:])]),
+        "drift_elements": kl([present[x] for x in names], [train["elements"].get(x, 0) for x in names]),
+    }
+    relaxed = [c for c in (f"relaxed_space_group_number_symprec0p1_{m}" for m in ENERGY_MODELS) if c in df]
+    out = {"raw": {"drift_space_group": sg("space_group_number_symprec0p1" if "space_group_number_symprec0p1" in df else "space_group_number"), **shared}}
+    if relaxed:
+        out["relaxed"] = {"drift_space_group": sum(map(sg, relaxed)) / len(relaxed), **shared}
+    return {mode: {k: round(x, 3) for k, x in {**v, "drift": sum(v.values())}.items()} for mode, v in out.items()}
+
+
 def package_geometry(df, sid):
     """Add a snapshot run's atoms from the geometry package, in the bundle layout (lattice rows and
     fractional coordinates flat). The package is plain data read as JSON and arrays, never as objects;
@@ -632,6 +670,11 @@ def export_stats(folder, run, relaxed_reasons, columns):
     # `details` holds the evaluator's paths; drop any other text that looks like a local path too.
     # No local paths, no hardware.
     summary = {k: clean(v) for k, v in read("summary.json").items() if k not in ("details", "timing_gpu") and not (isinstance(v, str) and re.search(r"(^|\s)[/~]", v))}
+    measured = read_optional_json(COMPUTE).get(run["run_name"], {})
+    if (measured_s := number(measured.get("gpu_seconds_per_1000"))) is not None:
+        summary["gpu_seconds_per_1000"] = measured_s
+        if measured.get("precision"):
+            summary["timing_precision"] = measured["precision"]
     record = read("run.json") or {}
     benchmarks = record.get("benchmarks") or {}
     sun = (benchmarks.get("sun") or {}).get("metadata") or {}
@@ -796,30 +839,38 @@ def build_v2_run(sub, models, v1_papers, fields):
     label = V2_TRAINING.get(sub["training_set"])
     note = (sub.get("training_set_note") or "").strip()
     training = [] if kind else [label] if label else [note.split(" (")[0]]
-    checkpoint = meta.get("checkpoint")
+    checkpoint = sub.get("checkpoint_url") or meta.get("checkpoint")
     sampled_by = {"sampled_pretrained": "benchmark", "sampled_own_training": "benchmark", "sampled_own_model": "benchmark" if checkpoint else "submitter"}.get(source)
     sampling = re.sub(r"^ours; ", "", sub.get("sampling_note") or "") or None
-    seconds = number(sub.get("gpu_seconds_per_1000"))
-    timing = {} if seconds is None else {"gpu": sub.get("timing_gpu"), "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": sub.get("timing_precision")}
     measured_compute = read_optional_json(COMPUTE).get(sub["run_name"], {})
+    measured_seconds = number(measured_compute.get("gpu_seconds_per_1000"))
+    seconds = measured_seconds if measured_seconds is not None else number(sub.get("gpu_seconds_per_1000"))
+    gpu_name = measured_compute.get("gpu") if measured_seconds is not None and measured_compute.get("gpu") else sub.get("timing_gpu")
+    precision = measured_compute.get("precision") if measured_seconds is not None and measured_compute.get("precision") else sub.get("timing_precision")
+    timing = {} if seconds is None else {"gpu": gpu_name, "gpu_hours": round(seconds * n / 1000 / 3600, 4), "precision": precision}
+    measured_extra = {k: v for k, v in measured_compute.items() if k not in ("gpu", "gpu_seconds_per_1000", "precision")}
     disclosed_compute = {
         key: value
         for key in ("batch_size", "peak_vram_gb")
         if (value := number(sub.get(key))) is not None
     }
-    extra = measured_compute | disclosed_compute
+    extra = measured_extra | disclosed_compute
     if "peak_vram_gb" in disclosed_compute:
         extra.pop("peak_vram_lower_bound", None)
         if sub.get("peak_vram_lower_bound") is True:
             extra["peak_vram_lower_bound"] = True
     cost = {"gpu_hours": None if seconds is None else round(seconds / 360, 4), "batch": extra.get("batch_size"), "peak_vram": extra.get("peak_vram_gb")}
     cost["gb_hours"] = None if None in (cost["gpu_hours"], cost["peak_vram"]) else round(cost["gpu_hours"] * cost["peak_vram"], 4)
+    cost["grade_speed"] = None if cost["gpu_hours"] is None else round(grade("half_point", SPEED_ANCHOR, cost["gpu_hours"]), 6)
     for m in modes.values():  # compute does not change with relaxation
         m["values"].update(cost)
+        sun_msun = m["values"]["sun_msun"]
+        m["values"]["speed_score"] = None if None in (sun_msun, cost["grade_speed"]) else round(sun_msun * cost["grade_speed"], 6)
     date = stamp_date(sub.get("timestamp"))
     notes = (sampling[0].upper() + sampling[1:] + ".") if kind else f"Training data: {note}." if note and note.lower() != (label or "").lower() else None
-    fid_models = [m.upper() for m in ("orb", "mace", "uma") if sub.get(f"distribution_frechet_distance_{m}") is not None]
-    if 0 < len(fid_models) < 3:  # The scorer drops a model from the FID when any structure lacks its embedding.
+    fid_models = [m.upper() for m in ENERGY_MODELS if number(sub.get(f"distribution_frechet_distance_{m}")) is not None]
+    fid_complete = len(fid_models) == len(ENERGY_MODELS)
+    if fid_models and not fid_complete:  # The scorer drops a model from the FID when any structure lacks its embedding.
         notes = " ".join(filter(None, [notes, f"FID averages {' and '.join(fid_models)} only, so it is not comparable with other runs."]))
     run = {
         "id": slug(" ".join([model, *training, "v2"])),
@@ -828,6 +879,7 @@ def build_v2_run(sub, models, v1_papers, fields):
         "group": "Baseline" if kind else label or "Other",
         "baseline": kind,
         "notes": notes,
+        "fid_complete": fid_complete,
         "paper": sub.get("paper_url") or meta.get("paper") or v1_papers.get(model),
         "code": sub.get("code_url") or meta.get("code"),
         "checkpoint": checkpoint,
@@ -846,6 +898,13 @@ def build_v2_run(sub, models, v1_papers, fields):
         "modes": modes,
     }
     run["tier"] = tier(run)
+    # Drift from the run's training set, private runs included since only the aggregate leaves the build.
+    train = read_optional_json(TRAINING_SETS).get(run["group"])
+    if train and "folder" in sub and (sub["folder"] / "structures.parquet").exists():
+        import pandas as pd
+
+        for mode, v in drift(pd.read_parquet(sub["folder"] / "structures.parquet"), train).items():
+            modes[mode]["values"].update(v)
     if run["structures"]["visibility"] == "public":
         export_structures(sub["folder"], run, modes["raw"]["counts"], modes["relaxed"])
     return run
@@ -898,6 +957,12 @@ PLAIN = {
     "points_diversity": "Score points earned by the diversity grade.",
     "points_hhi": "Score points earned by the supply risk grade.",
     "points_lost": "Yield points lost to imperfect quality.",
+    "speed_score": "The main ranking with slow models marked down: a fast model keeps its SUN + mSUN, a slow one loses part of it.",
+    "grade_speed": "How fast the model samples, from 0 to 1.",
+    "drift": "How far the structures moved from the data the model was trained on.",
+    "drift_space_group": "How far the crystal symmetries moved from the training data.",
+    "drift_arity": "How far the number of elements per structure moved from the training data.",
+    "drift_elements": "How far the choice of elements moved from the training data.",
     "n": "How many structures were submitted.",
     "gpu_hours": "How long sampling 10,000 structures took on a GPU.",
     "batch": "How many structures were generated at once.",
@@ -917,9 +982,9 @@ def columns(fields):
         cols.append(dict(key=key, label=label, unit=unit, dir=direction, group=group, digits=digits, kind=kind, def_=definition))
     for c in cols:
         # Whether the column changes with the v2 Raw | Relaxed switch, and whether its relaxed value is provisional.
-        c["relaxed"] = ("mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_hhi"))
+        c["relaxed"] = ("mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_hhi", "grade_speed", "drift_arity", "drift_elements"))
                         else "none" if c["key"] in ("unique_in_stable", "unique_in_metastable") else "raw")
-        c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional")) or c["key"] in ("score", "yield") or c["key"].startswith("points_")
+        c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional")) or c["key"] in ("score", "yield", "speed_score") or c["key"].startswith("points_")
         c["experimental"] = c["key"] in DERIVED and c["key"] != "n"
         c["plain"] = PLAIN[c["key"]]
     return [{("def" if k == "def_" else k): v for k, v in c.items()} for c in cols]
@@ -959,7 +1024,7 @@ def board(rows, v2, snapshot, models=None):
         "training_sets": {k: v for k, v in read_optional_json(TRAINING_SETS).items() if k != "_comment"},
         "groups": [dict(id=g, label=label, description=d) for g, label, d in GROUPS],
         "columns": cols,
-        "views": [dict(id=v, label=label, description=d, columns=c, experimental=v == "points", groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
+        "views": [dict(id=v, label=label, description=d, columns=c, experimental=v in ("points", "drift"), groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
         "score": {
             "version": "0.1",
             "status": "provisional",
@@ -997,7 +1062,8 @@ def main():
     v2["submissions"] = [sub for sub in v2["submissions"] if sub["submission_id"] not in replaced] + local
     for sub in v2["submissions"]:
         sub["timing_gpu"] = gpus.get(sub.get("timing_gpu"), sub.get("timing_gpu"))
-    snapshot_download(V2_REPO, repo_type="space", allow_patterns=[f"data/{sub['path']}/structures.parquet" for sub in v2["submissions"] if "path" in sub and visibility(sub) == "public"])
+    # Every run's structures, for its drift. Only public runs' structures are exported.
+    snapshot_download(V2_REPO, repo_type="space", allow_patterns=[f"data/{sub['path']}/structures.parquet" for sub in v2["submissions"] if "path" in sub])
     for old in [*STRUCTURES.glob("*.json*"), *STATS.glob("*.json*"), *HULL.glob("*.json*")]:
         old.unlink()
     data = board(rows, v2, date.today().isoformat())

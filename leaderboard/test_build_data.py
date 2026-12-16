@@ -1,8 +1,9 @@
 import json
 
 import build_data
+import pandas as pd
 import pytest
-from build_data import build_v2_run, prototype
+from build_data import build_v2_run, drift, prototype
 
 
 def test_board_builds_without_operator_inputs(monkeypatch, tmp_path):
@@ -46,6 +47,64 @@ def test_board_builds_without_operator_inputs(monkeypatch, tmp_path):
     assert run["modes"]["relaxed"]["counts"]["sun"] == pytest.approx(1)
 
 
+@pytest.mark.parametrize("seconds, speed", [(0, 1), (3600, 0.5), (None, None)])  # 3600 s per 1000 is 10 GPU-hours per 10k
+def test_speed_score_marks_slow_runs_down(monkeypatch, tmp_path, seconds, speed):
+    monkeypatch.setattr(build_data, "COMPUTE", tmp_path / "compute.json")
+    run = build_v2_run({
+        "n_attempts": 10_000, "model_name": "Fixture", "sample_source": "sampled_pretrained", "training_set": "mp-20",
+        "structures_visibility": "anonymous", "run_name": "fixture", "raw_sun_count": 1000, "raw_msun_count": 1000,
+        "gpu_seconds_per_1000": seconds,
+    }, {}, {}, {})
+    values = run["modes"]["raw"]["values"]
+    assert values["grade_speed"] == speed
+    assert values["speed_score"] == (None if speed is None else pytest.approx(values["sun_msun"] * speed))
+
+
+@pytest.mark.parametrize("curated_checkpoint", [None, "https://example.com/fixture/older-weights"])
+def test_v2_prefers_submitted_checkpoint_url(monkeypatch, tmp_path, curated_checkpoint):
+    monkeypatch.setattr(build_data, "COMPUTE", tmp_path / "compute.json")
+    sub = {
+        "n_attempts": 10_000,
+        "model_name": "Fixture",
+        "sample_source": "sampled_own_model",
+        "training_set": "mp-20",
+        "structures_visibility": "anonymous",
+        "run_name": "fixture",
+        "checkpoint_url": "https://example.com/fixture/weights",
+        "raw_sun_count": 1,
+        "raw_msun_count": 1,
+    }
+    models = {"Fixture": {"checkpoint": curated_checkpoint}}
+
+    run = build_v2_run(sub, models, {}, {})
+
+    assert run["checkpoint"] == sub["checkpoint_url"]
+    assert run["tier"] == "reproduced"
+
+
+@pytest.mark.parametrize("uma", [None, float("nan"), 0.0])
+def test_v2_records_frechet_coverage(uma, monkeypatch, tmp_path):
+    monkeypatch.setattr(build_data, "COMPUTE", tmp_path / "compute.json")
+    sub = {
+        "n_attempts": 10_000,
+        "model_name": "Fixture",
+        "sample_source": "sampled_own_model",
+        "training_set": "mp-20",
+        "structures_visibility": "anonymous",
+        "run_name": "fixture",
+        "raw_sun_count": 1,
+        "raw_msun_count": 1,
+        "distribution_frechet_distance_orb": 1.0,
+        "distribution_frechet_distance_mace": 1.0,
+        "distribution_frechet_distance_uma": uma,
+    }
+
+    run = build_v2_run(sub, {}, {}, {})
+
+    assert run["fid_complete"] is (uma == 0.0)
+    assert ("FID averages ORB and MACE only" in (run["notes"] or "")) is (uma != 0.0)
+
+
 @pytest.mark.parametrize(
     "cell",
     [
@@ -56,6 +115,21 @@ def test_board_builds_without_operator_inputs(monkeypatch, tmp_path):
 )
 def test_missing_geometry_has_no_prototype(cell):
     assert prototype(cell) == ""
+
+
+def test_drift_grows_as_a_run_leaves_its_training_set():
+    train = {"space_group": [0] * 224 + [1000] + [0] * 5, "n_elements": [0, 1000], "elements": {"Na": 1000, "Cl": 1000}}
+
+    def run(relaxed_group, formula):
+        groups = {f"relaxed_space_group_number_symprec0p1_{m}": [relaxed_group] * 50 for m in build_data.ENERGY_MODELS}
+        return drift(pd.DataFrame({"reduced_formula": [formula] * 50, "space_group_number_symprec0p1": [225] * 50, **groups}), train)
+
+    same, moved = run(225, "NaCl"), run(1, "NaFeO2")
+    assert same["raw"] == same["relaxed"] == pytest.approx(dict.fromkeys(same["raw"], 0), abs=0.25)  # the added counts
+    assert moved["raw"]["drift_space_group"] == same["raw"]["drift_space_group"]
+    for key in ("drift_space_group", "drift_arity", "drift_elements"):
+        assert moved["relaxed"][key] > same["relaxed"][key] + 1
+    assert moved["relaxed"]["drift"] == pytest.approx(sum(v for k, v in moved["relaxed"].items() if k != "drift"), abs=0.002)
 
 
 def test_valid_cell_has_a_prototype():
@@ -92,3 +166,47 @@ def test_peak_memory_bound_follows_its_measurement(
 
     assert compute["peak_vram_gb"] == peak
     assert compute.get("peak_vram_lower_bound", False) is lower_bound
+
+
+def test_compute_json_overrides_timing_with_unified_gpu(tmp_path, monkeypatch):
+    source = tmp_path / "compute.json"
+    source.write_text(json.dumps({
+        "fixture": {
+            "gpu": "NVIDIA L4",
+            "gpu_seconds_per_1000": 360.0,
+            "precision": "mixed",
+            "batch_size": 480,
+            "peak_vram_gb": 1.14,
+        }
+    }))
+    monkeypatch.setattr(build_data, "COMPUTE", source)
+    sub = {
+        "n_attempts": 10_000,
+        "model_name": "Fixture",
+        "sample_source": "sampled_pretrained",
+        "training_set": "mp-20",
+        "structures_visibility": "anonymous",
+        "run_name": "fixture",
+        "raw_sun_count": 1000,
+        "raw_msun_count": 1000,
+        "gpu_seconds_per_1000": 9999.0,
+        "timing_gpu": "NVIDIA RTX 6000 Ada",
+        "timing_precision": "fp32",
+    }
+
+    run = build_v2_run(sub, {}, {}, {})
+
+    assert run["compute"] == {
+        "gpu": "NVIDIA L4",
+        "gpu_hours": 1.0,
+        "precision": "mixed",
+        "batch_size": 480,
+        "peak_vram_gb": 1.14,
+    }
+    values = run["modes"]["raw"]["values"]
+    assert values["gpu_hours"] == 1.0
+    assert values["batch"] == 480
+    assert values["peak_vram"] == 1.14
+    assert values["gb_hours"] == 1.14
+    assert values["grade_speed"] == pytest.approx(10 / 11, rel=1e-5)
+    assert values["speed_score"] == pytest.approx(values["sun_msun"] * (10 / 11), rel=1e-5)
