@@ -36,8 +36,6 @@ def test_benchmark_defaults_to_legacy(benchmark_class):
     [
         "run_benchmarks",
         "run_benchmarks_ssh",
-        "run_benchmarks_legacy",
-        "run_benchmarks_ssh_legacy",
         "run_benchmarks_single_mlip",
         "run_benchmarks_single_mlip_ssh",
     ],
@@ -75,10 +73,7 @@ def test_runner_matching_settings(monkeypatch, settings, runner_name):
     monkeypatch.setattr(BaseBenchmark, "evaluate", evaluate)
     monkeypatch.setattr(runner, "log_memory_usage", Mock())
     monkeypatch.setattr(runner, "cleanup_after_benchmark", Mock())
-    if runner_name.endswith("legacy"):
-        run = runner.run_benchmarks
-    else:
-        run = runner.run_remaining_benchmarks
+    run = runner.run_remaining_benchmarks
     kwargs = {}
     if "single_mlip" in runner_name:
         kwargs["mlip_name"] = "orb"

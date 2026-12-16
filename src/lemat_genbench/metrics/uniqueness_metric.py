@@ -177,6 +177,7 @@ class UniquenessMetric(BaseMetric):
                 )
                 if is_equivalent:
                     is_unique = False
+            individual_values.append(1.0 if is_unique else 0.0)
             if is_unique:
                 count_unique += 1
 
@@ -205,7 +206,7 @@ class UniquenessMetric(BaseMetric):
                     # min_distance = min(min_distance, distance)
                     if is_equivalent:
                         is_unique = False
-            # individual_values.append(min_distance)
+            individual_values.append(1.0 if is_unique else 0.0)
             if is_unique:
                 count_unique += 1
 

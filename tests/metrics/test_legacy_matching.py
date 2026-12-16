@@ -8,7 +8,8 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
-from conftest import (
+from datasets import Dataset
+from matching_structures import (
     bcc,
     cscl,
     queries,
@@ -17,7 +18,6 @@ from conftest import (
     simple_cubic,
     tetragonal_mgo,
 )
-from datasets import Dataset
 from pymatgen.analysis.structure_matcher import (
     ElementComparator,
     FrameworkComparator,
@@ -220,8 +220,8 @@ def test_matching_paths_agree(reference, metric_class):
         assert not legacy.novelty_metric.config.use_reference_index
         assert not legacy.uniqueness_metric.config.use_reference_index
     if isinstance(indexed, UniquenessMetric):
-        # Standalone structure matching returns counts and an empty value list.
-        assert result.individual_values == []
+        # Standalone structure matching gives each structure 1.0 if unique, else 0.0.
+        assert len(result.individual_values) == len(structures)
 
 
 @pytest.mark.parametrize("metric_class", [NoveltyMetric, UniquenessMetric, SUNMetric])
