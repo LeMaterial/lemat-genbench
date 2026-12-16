@@ -15,7 +15,8 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
-from conftest import (
+from datasets import Dataset, concatenate_datasets
+from matching_structures import (
     cscl,
     disordered,
     fe2o3,
@@ -33,7 +34,6 @@ from conftest import (
     uniqueness_set,
     with_hull,
 )
-from datasets import Dataset, concatenate_datasets
 from pymatgen.analysis.structure_matcher import StructureMatcher
 from pymatgen.core import Lattice, Structure
 
