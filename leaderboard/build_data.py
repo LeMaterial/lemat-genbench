@@ -74,7 +74,7 @@ GROUPS = [
     ("stability", "Stability", "Energy above the LeMat-Bulk hull, mean of the ORB, MACE and UMA energy models."),
     ("energy", "Energy", "How far the structures sit from the hull and from a local minimum."),
     ("distribution", "Distances to LeMat-Bulk", "How close the set is to the reference data."),
-    ("diversity", "Diversity", "How much of chemical and structural space the set covers."),
+    ("diversity", "Diversity", "How varied the set is in chemistry and structure."),
     ("hhi", "Supply risk", "Concentration of the production and reserves of the elements used."),
     ("compute", "Compute", "How long sampling took and how much GPU memory it needed."),
 ]
@@ -104,13 +104,9 @@ VALUES = {
     "formation_std": ("formation_energy_std", "Formation energy spread", "eV/atom", 0, "energy", 3, "Standard deviation of formation energy across the set."),
     "rmsd": ("mean_relaxation_RMSD", "Relaxation RMSD", "Å", -1, "energy", 3, "Mean displacement of the atoms when the energy models relax a structure; small means it was already near a minimum."),
     "rmsd_std": ("relaxation_RMSE_std", "RMSD spread", "Å", 0, "energy", 3, "Standard deviation of the relaxation displacement across the set."),
-    "js": ("JSDistance", "JS distance", "", -1, "distribution", 3, "Jensen–Shannon distance to the reference on categorical properties: space groups, crystal systems and compositions."),
-    "mmd": ("MMD", "MMD", "", -1, "distribution", 4, "Maximum mean discrepancy to a 15,000-structure reference sample on volume and density."),
-    "fid": ("FrechetDistance", "Fréchet distance", "", -1, "distribution", 2, "Fréchet distance between energy-model embeddings of the set and of the reference."),
-    "element": ("element_diversity", "Elements", "", 1, "diversity", 3, "Element coverage: distinct elements used, out of 118 (the full periodic table)."),
-    "space_group": ("space_group_diversity", "Space groups", "", 1, "diversity", 3, "Space-group coverage: distinct space groups at a 0.1 Å tolerance, out of 230 (all crystallographic space groups). Relaxed scores take the mean over the three energy models' relaxed structures."),
-    "site": ("site_diversity", "Site number diversity", "", 1, "diversity", 1, "Vendi score of sites per cell: the effective number of distinct cell sizes. The board displays the reported score. The current scorer uses primitive cells, and historical scores may use the input cells."),
-    "size": ("physical_size_diversity", "Physical size", "", 1, "diversity", 3, "Mean normalised entropy of density, lattice parameters and packing fraction."),
+    "js": ("JSDistance", "Symmetry and composition distance", "", -1, "distribution", 3, "Jensen–Shannon distance to the reference on categorical properties: space groups, crystal systems and compositions."),
+    "mmd": ("MMD", "Volume and density distance", "", -1, "distribution", 4, "Maximum mean discrepancy to a 15,000-structure reference sample on volume and density."),
+    "fid": ("FrechetDistance", "Embedding distance", "", -1, "distribution", 2, "Fréchet distance between energy-model embeddings of the set and of the reference."),
     "hhi_production": ("hhi_production_mean", "HHI production", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries producing the elements, mean over the set."),
     "hhi_reserve": ("hhi_reserve_mean", "HHI reserves", "0–10", -1, "hhi", 2, "Herfindahl–Hirschman index of the countries holding the reserves, mean over the set."),
     "gpu_hours": (None, "GPU-hours per 10k", "h", -1, "compute", 3, "GPU-hours to sample 10,000 structures, measured on a single NVIDIA L4 (24 GB) at tuned max batch size for benchmark runs (or the GPU named in run details for external submissions)."),
@@ -132,9 +128,8 @@ V2_FIELDS = {
     "ehull_ensemble_std": "stability_ensemble_std_mean", "formation": "stability_formation_energy_mean",
     "formation_std": "stability_formation_energy_std", "rmsd": "completed_relaxation_rmse_mean",
     "rmsd_std": "completed_relaxation_rmse_std", "js": "distribution_js_distance_symprec0p1",
-    "mmd": "distribution_mmd", "fid": "distribution_frechet_distance", "element": "diversity_element_coverage",
-    "space_group": "diversity_space_group_coverage_symprec0p1", "site": "diversity_site_number_vendi",
-    "size": "diversity_physical_size", "hhi_production": "hhi_production_mean", "hhi_reserve": "hhi_reserve_mean",
+    "mmd": "distribution_mmd", "fid": "distribution_frechet_distance",
+    "hhi_production": "hhi_production_mean", "hhi_reserve": "hhi_reserve_mean",
     "hhi_combined": "hhi_combined_mean",
 }
 V2_TRAINING = {"mp-20": "MP-20", "alex-mp-20": "Alex-MP-20"}
@@ -195,9 +190,18 @@ DERIVED = {
     "novelty_lost": ("Known once relaxed", "%", 1, "discovery", 2, "Raw only. Raw SUN + mSUN per 100 attempts that is no longer novel once relaxed, because the energy model moves it onto a LeMat-Bulk structure. A structure counts for the share of the three energy models that do this. The small grey number is the same loss as a share of SUN + mSUN. Under Relaxed these structures are not in SUN + mSUN, and those that match nothing in the training set can count as rediscoveries."),
     "novelty_lost_rediscovered": ("Back as rediscoveries once relaxed", "%", 1, "discovery", 2, "Raw only. The part of Known once relaxed that counts as a rediscovery under Relaxed, per 100 attempts, averaged over the three energy models. The rest relaxes onto a training structure, or fails validity, stability or uniqueness once relaxed."),
     "rediscoveries": ("Rediscoveries", "%", 0, "discovery", 2, "Valid, stable or metastable, unique structures that match LeMat-Bulk but nothing in the run's training set (train and validation splits), per 100 attempts. Shown next to SUN + mSUN, not added to it. Only comparable between runs trained on the same data."),
-    "formula_types": ("Formula diversity", "", 1, "diversity", 1, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board."),
-    "prototypes": ("Prototype diversity", "", 1, "diversity", 1, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. Higher is more varied. P1 is left out because spglib gives almost every structure without symmetry a prototype of its own. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board."),
+    "element": ("Element diversity", "", 0, "diversity", 1, "How many elements the valid structures spread over, and how evenly, as a Vendi score, the number of equally common elements that would be just as varied. Each structure counts each of its elements once. Higher is more varied, which is not the same as better chemistry, since real crystals lean on a few elements such as oxygen."),
+    "element_count": ("Element count diversity", "", 0, "diversity", 2, "How varied the number of distinct elements per valid structure is, as a Vendi score, the number of equally common element counts that would be just as varied. A run that spreads into compounds of five or more elements scores high here and can lose credit for them in Composition drift."),
+    "formula_types": ("Formula diversity", "", 0, "diversity", 0, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board."),
+    "space_group": ("Space group diversity", "", 0, "diversity", 1, "How many space groups at 0.1 Å the valid structures spread over, and how evenly, as a Vendi score, the number of equally common space groups that would be just as varied. P1 counts like any other group, so under Raw a run whose atoms are not yet at symmetric positions puts most structures in P1 and scores near 1. Relaxed scores take the mean over the three energy models' relaxed structures, leaving out those a model could not relax."),
+    "prototypes": ("Prototype diversity", "", 0, "diversity", 0, "How varied the Wyckoff prototypes (space group and the Wyckoff sites of each element, at 0.1 Å) of the valid structures are, as a Vendi score, the number of equally common prototypes that would be just as varied. It equals the number of distinct prototypes when all are equally common and is lower when a few dominate. P1 structures are left out of each draw of 2,500, because a P1 label only says how many sites each element has, so a run with more of them scores lower. Read it with care, since a slightly distorted structure in a low-symmetry group such as P-1 or Cm often gets a prototype of its own and raises the score. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board."),
+    "site": ("Site number diversity", "", 0, "diversity", 1, "How varied the number of sites in the primitive cell at 0.1 Å is across the valid structures, as a Vendi score, the number of equally common cell sizes that would be just as varied. Primitive cells make a conventional and a primitive cell of one structure count the same. Computed by the board from the submitted structures."),
+    "size": ("Physical size", "", 0, "diversity", 1, "How varied the valid structures are in density, volume per atom and packing fraction, as the mean of three Vendi scores, each the number of equally common bins that would be just as varied. Density is binned at 0.5 g/cm³, volume per atom at 1 Å³ and packing fraction, from covalent radii, at 0.05. All three are the same for any cell of a structure, so a conventional and a primitive cell count the same. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board. LeMat-GenBench v1's evaluator value also binned the lattice lengths and fell as runs grew."),
 }
+# Board-computed columns the same under Raw and Relaxed, since relaxing keeps the elements and sites come from the submitted cells.
+SAME_RELAXED = ("element", "element_count", "formula_types", "site")
+RAREFY = 2_500  # valid structures behind each Diversity score, so runs of different sizes compare
+SIZE_BINS = (0.5, 1, 0.05)  # density in g/cm³ and packing fraction at the evaluator's bins, volume per atom in Å³
 
 # The ranking metric is prepended to every view by the board.
 VIEWS = [
@@ -216,8 +220,8 @@ VIEWS = [
      ["ehull", "ehull_ensemble_std", "rmsd"]),
     ("distribution", "Distances to LeMat-Bulk", "Distances between the set and the reference data. Lower is closer.",
      ["js", "mmd", "fid"]),
-    ("diversity", "Diversity", "Coverage of elements and space groups and the spread of cell sizes.",
-     ["element", "space_group", "site", "size", "formula_types", "prototypes"]),
+    ("diversity", "Diversity", "Vendi scores of the valid structures, each the number of equally common values that would be just as varied, for chemistry first and structure second. Higher means more varied and is neither better nor worse. Every score is the mean over 10 draws of 2,500 valid structures, so runs of different sizes compare. A run with fewer valid structures uses all of them and reads a little low. Under Raw, space groups and prototypes mostly reflect atom positions that are not yet relaxed, so read Relaxed for them.",
+     ["element", "element_count", "formula_types", "space_group", "prototypes", "site", "size"]),
     ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
      ["hhi_production", "hhi_reserve"]),
     ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size. The chart puts SUN + mSUN against GPU-hours per 10k for the runs shown. Filled runs are on the front, where no other run has both more SUN + mSUN and fewer GPU-hours. A ring marks runs beaten only within the 95% interval on SUN + mSUN. Dashed runs report their own GPU time and stay off the front, as do greyed runs with fewer attempts.",
@@ -458,10 +462,6 @@ def export_structures(folder, run, counts, relaxed=None, terms=None):
     if geometry:
         cols["n_sites_primitive"] = primitive_sites(df, run["run_name"])
         types = structure_types(df, run["run_name"])
-        valid = [x == 1 for x in cols["valid"]]
-        for mode, cells in {"raw": ["raw"], "relaxed": [m for m in ENERGY_MODELS if m in types]}.items():
-            v = [vendi(types[k], [ok and not x.startswith("1:") for x, ok in zip(types[k], valid)]) for k in cells]  # P1 left out, see the definition
-            run["modes"][mode]["values"].update({"formula_types": vendi(types["anon"], valid), "prototypes": sum(v) / len(v) if v and None not in v else None})
     relaxed = [m for m in ENERGY_MODELS if geometry and {f"relaxed_lattice_{m}", f"relaxed_frac_coords_{m}"} <= set(df.columns)]
     STRUCTURES.mkdir(parents=True, exist_ok=True)
     write(STRUCTURES / f"{run['id']}.json.gz", {"run": run["id"], "n": n, "geometry": geometry, "relaxed_geometry": relaxed, "statuses": statuses, "reasons": reasons, "columns": cols})
@@ -538,9 +538,10 @@ def structure_types(df, run_name):
     from pymatgen.core import Composition
 
     cache = json.loads(gzip.decompress(TYPES.read_bytes())) if TYPES.exists() else {}
-    if run_name not in cache:
+    cells = {"raw": (df.lattice, df.frac_coords), **{m: (df[f"relaxed_lattice_{m}"], df[f"relaxed_frac_coords_{m}"]) for m in ENERGY_MODELS if {f"relaxed_lattice_{m}", f"relaxed_frac_coords_{m}"} <= set(df.columns)}}
+    old = cache.get(run_name)
+    if not old or len(old["anon"]) != len(df) or not cells.keys() <= old.keys():  # labelled again when the run's attempts or relaxed cells change
         out = {"anon": [Composition(f).anonymized_formula if isinstance(f, str) else "" for f in df.reduced_formula]}
-        cells = {"raw": (df.lattice, df.frac_coords), **{m: (df[f"relaxed_lattice_{m}"], df[f"relaxed_frac_coords_{m}"]) for m in ENERGY_MODELS if {f"relaxed_lattice_{m}", f"relaxed_frac_coords_{m}"} <= set(df.columns)}}
         with ProcessPoolExecutor(max_workers=8) as pool:
             for k, (lattice, frac) in cells.items():
                 out[k] = list(pool.map(prototype, zip(lattice, frac, df.species), chunksize=256))
@@ -558,6 +559,94 @@ def vendi(labels, keep):
     return round(math.exp(-sum(c / n * math.log(c / n) for c in k.values())), 4) if n else None
 
 
+def rarefied(labels, keep, draws=10, drop=None):
+    """Vendi score of the structures kept, the mean over ``draws`` fixed draws of RAREFY of them, or all of them when fewer
+    are kept, since a Vendi score grows with the number of structures. A structure's label may be a list, for structures
+    that count several, such as their elements. Labels for which ``drop`` is true are left out inside each draw, so a run
+    that makes more of them scores lower."""
+    import random
+
+    idx = [i for i, ok in enumerate(keep) if ok and labels[i] not in (None, "", [])]
+
+    def score(sub):
+        return vendi([x for i in sub if not (drop and drop(labels[i])) for x in (labels[i] if isinstance(labels[i], list) else [labels[i]])], itertools.repeat(True))
+
+    if len(idx) <= RAREFY:
+        return score(idx)
+    s = [score(random.Random(s).sample(idx, RAREFY)) for s in range(draws)]
+    return None if None in s else round(sum(s) / draws, 4)
+
+
+def diversity(df):
+    """Rarefied Vendi scores of the valid structures' elements, element counts and space groups at 0.1 Å, raw and relaxed.
+    An element counts once per structure it appears in, as in Composition drift. Relaxed space groups are the mean over the
+    energy models present, as in Symmetry drift, and elements and element counts do not change on relaxation. Returns the
+    raw and relaxed values and each model's relaxed space-group score."""
+    ok = [x == 1 for x in df.valid]
+    els = [sorted(set(re.findall(r"[A-Z][a-z]?", f))) if isinstance(f, str) else [] for f in df.reduced_formula]
+    same = {"element": rarefied(els, ok), "element_count": rarefied([len(x) or None for x in els], ok)}
+
+    def sg(c):
+        return rarefied([number(x) for x in df[c]], ok) if c in df else None
+
+    r = {m: x for m in ENERGY_MODELS if (x := sg(f"relaxed_space_group_number_symprec0p1_{m}")) is not None}
+    return {
+        "raw": {**same, "space_group": sg("space_group_number_symprec0p1")},
+        "relaxed": {**same, "space_group": round(sum(r.values()) / len(r), 4) if r else None},
+    }, r
+
+
+def cell_size(lattice, species):
+    """Density in g/cm³, volume per atom in Å³ and packing fraction of one cell, None without a structure. The packing
+    fraction takes covalent radii, as the evaluator's ``compute_packing_factor``. All three are the same for any cell of a
+    structure, conventional or primitive."""
+    import numpy as np
+
+    if not (hasattr(lattice, "__len__") and len(lattice) == 9 and hasattr(species, "__len__") and len(species)):
+        return None
+    v = abs(float(np.linalg.det(np.reshape(np.asarray(lattice, dtype=float), (3, 3)))))
+    if not v:
+        return None
+    mass, atoms = zip(*(atom(x) for x in species))
+    packing = None if None in atoms else min(sum(atoms) / v, 1.0)  # capped at 1, as the evaluator
+    return sum(mass) * 1.66053907 / v, v / len(species), packing  # amu/Å³ to g/cm³
+
+
+@functools.cache
+def atom(x):
+    """Mass in amu and covalent-radius volume in Å³ of one element, None for the volume of Bk to Lr, which have no radius."""
+    from pymatgen.analysis.molecule_structure_comparator import CovalentRadius
+    from pymatgen.core import Element
+
+    r = CovalentRadius.radius.get(x)
+    return float(Element(x).atomic_mass), None if r is None else 4 / 3 * math.pi * r**3
+
+
+def cell_diversity(df, run_name):
+    """Rarefied Vendi scores of the valid structures' anonymous formulas, Wyckoff prototypes, primitive-cell sizes and
+    physical size, raw and relaxed. Prototypes leave out P1 inside each draw, since a P1 label holds only how many sites
+    each element has. Physical size is the mean over density, volume per atom and packing fraction, each binned by
+    SIZE_BINS. Relaxed prototypes and physical size are the mean over the energy models present, and formulas and sites
+    stay as submitted. Returns the raw and relaxed values and each model's relaxed prototype and physical size scores."""
+    ok = [x == 1 for x in df.valid]
+    types = structure_types(df, run_name)
+    same = {"formula_types": rarefied(types["anon"], ok), "site": rarefied(primitive_sites(df, run_name), ok)}
+
+    def proto(k):
+        return rarefied(types[k], ok, drop=lambda x: x.startswith("1:"))
+
+    def size(lattice):
+        s = [cell_size(x, y) for x, y in zip(lattice, df.species)]
+        v = [rarefied([None if x is None or x[i] is None else str(int(x[i] // b)) for x in s], ok) for i, b in enumerate(SIZE_BINS)]
+        return None if None in v else round(sum(v) / len(v), 4)
+
+    rel = [m for m in ENERGY_MODELS if m in types]
+    models = {"prototypes": {m: proto(m) for m in rel}, "size": {m: size(df[f"relaxed_lattice_{m}"]) for m in rel}}
+    models = {k: {m: x for m, x in v.items() if x is not None} for k, v in models.items()}
+    mean = {k: round(sum(v.values()) / len(v), 4) if v else None for k, v in models.items()}
+    return {"raw": {**same, "prototypes": proto("raw"), "size": size(df.lattice)}, "relaxed": {**same, **mean}}, models
+
+
 def primitive_sites(df, run_name):
     """Sites in each attempt's primitive cell at 0.1 Å (spglib, the call behind pymatgen's ``find_primitive``), None without a
     structure. Taken from the run's own ``n_sites_primitive`` when the results have it, else from PRIMITIVE_SITES, which keeps
@@ -565,10 +654,10 @@ def primitive_sites(df, run_name):
     import spglib
 
     if "n_sites_primitive" in df:
-        return [None if x is None or math.isnan(x) else int(x) for x in df.n_sites_primitive]
+        return [None if number(x) is None else int(x) for x in df.n_sites_primitive]
     source = PRIMITIVE_SITES_CACHE if PRIMITIVE_SITES_CACHE.exists() else PRIMITIVE_SITES
     cache = json.loads(gzip.decompress(source.read_bytes())) if source.exists() else {}
-    if run_name not in cache:
+    if len(cache.get(run_name, ())) != len(df):  # counted again when the run's attempts change
         def count(lattice, frac, species):
             cell = spglib_cell(lattice, frac, species)
             if cell is None:
@@ -1159,6 +1248,19 @@ def build_v2_run(sub, models, v1_papers, fields):
     if train and df is not None:
         for mode, v in band_tabs(df, train).items():
             modes[mode]["values"].update(v)
+    # Diversity as Vendi scores over the valid structures, for every run with a parquet, private runs included since only the scores leave the build.
+    if df is not None and {"valid", "reduced_formula"} <= set(df.columns):
+        d, per_model = diversity(df)
+        for mode, v in d.items():
+            modes[mode]["values"].update(v)
+        modes["relaxed"]["models"]["space_group"] = per_model or None
+        if "lattice" not in df and (PACKAGE / "raw" / f"{sub['folder'].name}.csv.gz").exists():
+            package_geometry(df, sub["folder"].name)
+        if {"lattice", "species", "frac_coords"} <= set(df.columns):
+            d, per_model = cell_diversity(df, run["run_name"])
+            for mode, v in d.items():
+                modes[mode]["values"].update(v)
+            modes["relaxed"]["models"].update({k: v or None for k, v in per_model.items()})
     # The package terms count only when the package set is the same run as the parquet, attempt for attempt
     sid = sub["folder"].name if "folder" in sub else None
     terms = tab_terms(sid, run["group"]) if sid else None
@@ -1209,12 +1311,13 @@ PLAIN = {
     "js": "How closely the mix of symmetries and compositions matches LeMat-Bulk.",
     "mmd": "How closely the spread of volumes and densities matches LeMat-Bulk.",
     "fid": "How much the structures resemble LeMat-Bulk, as seen by the energy models.",
-    "element": "How much of the periodic table the structures use.",
-    "space_group": "How many different crystal symmetries the structures cover.",
-    "site": "How varied the structures are in the number of atoms per cell.",
-    "formula_types": "How varied the structures are in their formula type.",
-    "prototypes": "How varied the structures are in their crystal prototype.",
-    "size": "How varied the structures are in density and cell size.",
+    "element": "About how many equally common elements the structures use.",
+    "element_count": "About how many equally common element counts the structures have.",
+    "formula_types": "About how many equally common formula types the structures have.",
+    "space_group": "About how many equally common space groups the structures fall in.",
+    "prototypes": "About how many equally common crystal prototypes the structures have.",
+    "site": "About how many equally common primitive-cell sizes the structures have.",
+    "size": "How varied the structures are in density, volume per atom and packing.",
     "hhi_production": "How much the production of the elements used is concentrated in a few countries.",
     "hhi_reserve": "How much the known reserves of the elements used are concentrated in a few countries.",
     "hhi_combined": "Production and reserve concentration together. Shown for context.",
@@ -1251,7 +1354,7 @@ def columns(fields):
     for c in cols:
         # Whether the column changes with the v2 Raw | Relaxed switch, and whether its relaxed value is provisional.
         c["relaxed"] = ("none" if c["key"] in ("unique_in_stable", "unique_in_metastable", "novelty_lost", "novelty_lost_rediscovered")
-                        else "mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_speed")) else "raw")
+                        else "mean" if c["key"] in fields or (c["key"] in DERIVED and c["key"] not in ("n", "grade_speed", *SAME_RELAXED)) else "raw")
         c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional"))
         c["experimental"] = c["key"] in DERIVED and c["key"] != "n"
         c["plain"] = PLAIN[c["key"]]

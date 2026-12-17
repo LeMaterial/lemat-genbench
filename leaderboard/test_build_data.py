@@ -349,6 +349,86 @@ def test_valid_cell_has_a_prototype():
     assert prototype(([3, 0, 0, 0, 3, 0, 0, 0, 3], [0, 0, 0], ["Li"])) == "221:a"
 
 
+def test_diversity_is_vendi_over_valid_structures():
+    df = pd.DataFrame({
+        "valid": [True, True, False],
+        "reduced_formula": ["NaCl", "KCl", "LiF"],
+        "space_group_number_symprec0p1": [225, 225, 1],
+        "relaxed_space_group_number_symprec0p1_orb": [225, 221, 1],
+        "relaxed_space_group_number_symprec0p1_mace": [225, 225, 1],
+        "relaxed_space_group_number_symprec0p1_uma": [225, 225, 1],
+    })
+    v, per_model = build_data.diversity(df)
+    # Na, Cl, K, Cl: shares 1/4, 1/2, 1/4, and LiF is not valid
+    assert v["raw"]["element"] == v["relaxed"]["element"] == pytest.approx(2.8284, abs=1e-4)
+    assert v["raw"]["element_count"] == 1.0
+    assert v["raw"]["space_group"] == 1.0
+    assert v["relaxed"]["space_group"] == pytest.approx((2 + 1 + 1) / 3, abs=1e-4)
+    assert per_model == {"orb": 2.0, "mace": 1.0, "uma": 1.0}
+
+
+def test_rarefied_vendi_is_fixed_and_leaves_small_sets_whole():
+    big = ["a", "b"] * 3_000
+    assert build_data.rarefied(big, [True] * len(big)) == build_data.rarefied(big, [True] * len(big))
+    assert build_data.rarefied(big, [True] * len(big)) == pytest.approx(2.0, abs=0.01)
+    assert build_data.rarefied(["a", "b", "b", "c"], [True, True, True, False]) == build_data.vendi(["a", "b", "b"], [True] * 3)
+
+
+def test_diversity_skips_missing_values_and_models():
+    df = pd.DataFrame({
+        "valid": [True, True, None],
+        "reduced_formula": ["NaCl", None, ""],
+        "space_group_number_symprec0p1": [225, float("nan"), 1],
+        "relaxed_space_group_number_symprec0p1_orb": [225, 221, 1],
+    })
+    v, per_model = build_data.diversity(df)
+    # The structure without a formula or space group adds nothing, and the relaxed mean uses the one model present
+    assert v["raw"]["element"] == 2.0
+    assert v["raw"]["space_group"] == 1.0
+    assert v["relaxed"]["space_group"] == 2.0
+    assert per_model == {"orb": 2.0}
+
+
+def test_rarefied_draws_2500_and_drops_inside_each_draw():
+    distinct = [str(i) for i in range(6_000)]
+    assert build_data.rarefied(distinct, [True] * len(distinct)) == 2500.0
+    # Half the structures are P1, so each draw keeps about half of its 2,500
+    half = ["1:a"] * 3_000 + distinct[:3_000]
+    assert build_data.rarefied(half, [True] * len(half), drop=lambda x: x.startswith("1:")) == pytest.approx(1250, rel=0.05)
+
+
+def test_cell_size_is_the_same_for_any_cell():
+    a = 5.64
+    conventional = build_data.cell_size([a, 0, 0, 0, a, 0, 0, 0, a], ["Na"] * 4 + ["Cl"] * 4)
+    primitive = build_data.cell_size([0, a / 2, a / 2, a / 2, 0, a / 2, a / 2, a / 2, 0], ["Na", "Cl"])
+    assert primitive == pytest.approx(conventional)
+    assert conventional[0] == pytest.approx(2.165, abs=0.01)  # rock salt, g/cm3
+    assert build_data.cell_size(None, ["Na"]) is None
+    assert build_data.cell_size([a, 0, 0, 0, a, 0, 0, 0, a], ["Cf"])[2] is None  # no covalent radius
+
+
+def test_cell_diversity_from_the_cells(monkeypatch, tmp_path):
+    for name in ("TYPES", "PRIMITIVE_SITES", "PRIMITIVE_SITES_CACHE"):
+        monkeypatch.setattr(build_data, name, tmp_path / f"{name.lower()}.json.gz")
+    cube = [[3, 0, 0, 0, 3, 0, 0, 0, 3], [4, 0, 0, 0, 4, 0, 0, 0, 4], [3, 0, 0, 0, 3, 0, 0, 0, 3]]
+    df = pd.DataFrame({
+        "valid": [True, True, False], "reduced_formula": ["Li"] * 3, "n_sites": [1] * 3, "species": [["Li"]] * 3,
+        "lattice": cube, "frac_coords": [[0, 0, 0]] * 3,
+        "relaxed_lattice_orb": [cube[0]] * 3, "relaxed_frac_coords_orb": [[0, 0, 0]] * 3,
+    })
+    v, per_model = build_data.cell_diversity(df, "r")
+    # The two valid cubes differ only in volume, so volume per atom and packing split, density stays in one bin
+    assert v["raw"] == {"formula_types": 1.0, "site": 1.0, "prototypes": 1.0, "size": round(5 / 3, 4)}
+    assert v["relaxed"] == {"formula_types": 1.0, "site": 1.0, "prototypes": 1.0, "size": 1.0}
+    assert per_model == {"prototypes": {"orb": 1.0}, "size": {"orb": 1.0}}
+
+
+def test_diversity_columns_have_no_better_direction():
+    cols = {c["key"]: c for c in build_data.columns({}) if c["group"] == "diversity"}
+    assert {k for k, c in cols.items() if c["relaxed"] == "mean"} == {"space_group", "prototypes", "size"}
+    assert {c["dir"] for c in cols.values()} == {0}
+
+
 @pytest.mark.parametrize(
     ("disclosed", "peak", "lower_bound"),
     [
