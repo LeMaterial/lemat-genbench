@@ -266,15 +266,16 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
         "ref-catio3",
         None,
     ]
-    kbr_lif = {"ref-kbr", "ref-lif"}  # Na->K, Cl->Br and Na->Li, Cl->F: a known crystal is an easy swap of others
+    # Na->K, Cl->Br: a known crystal is an easy swap of others; Cl->F is not (anion swaps change the chemistry).
+    kbr = {"ref-kbr"}
     assert swaps == [
         None,
-        kbr_lif,
-        kbr_lif,
+        kbr,
+        kbr,
         set(),
-        {"ref-feco-b2"},  # Fe and Co exchanged: the same layered cell, another ordering of B2
-        kbr_lif | {"ref-nacl-1", "ref-nacl-2"},
-        kbr_lif | {"ref-nacl-1", "ref-nacl-2"},
+        set(),  # Fe and Co are in different groups, so not an easy swap
+        kbr | {"ref-nacl-1", "ref-nacl-2"},
+        kbr | {"ref-nacl-1", "ref-nacl-2"},
         {"ref-nacl-cscl"},
         set(),  # Br and Cl may not both become Cl
         {"ref-lan"},  # Ce and Nd may both become La

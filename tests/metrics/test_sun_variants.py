@@ -1,9 +1,8 @@
 import importlib.util
-from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from pymatgen.core import Composition, Lattice, Species, Structure
+from pymatgen.core import Composition, Element, Lattice, Species, Structure
 
 # Loaded by path: the package __init__ imports every MLIP, which these pure functions do not need.
 _path = (
@@ -161,27 +160,18 @@ def test_duplicates_checks_all_earlier_structures_not_only_kept(monkeypatch):
     assert sv.duplicates([a, b, c]) == [None, 0, 1]
 
 
-def test_swap_pairs_are_pymatgen_pairs_plus_partners_for_the_elements_it_leaves_out():
-    from pymatgen.analysis.structure_prediction.substitution_probability import (
-        SubstitutionProbability,
-    )
-
-    table = SubstitutionProbability()
-    best = defaultdict(lambda: -np.inf)
-    for a in table.species:
-        for b in table.species:
-            if a.symbol != b.symbol and a.oxi_state == b.oxi_state:
-                pair = frozenset((a.symbol, b.symbol))
-                best[pair] = max(best[pair], table.get_lambda(a, b))
-    pymatgen_pairs, gap_pairs = ({frozenset(p.split("-")) for p in s.split()} for s in sv.SWAP_PAIRS)
-    assert pymatgen_pairs == {p for p, x in best.items() if x >= 2.5}
-    covered = {e for p in pymatgen_pairs for e in p}
-    assert all(not p <= covered for p in gap_pairs) and not gap_pairs & pymatgen_pairs
-    gaps = "S-Te Se-Te Ti-Zr Ti-Hf Zr-Hf Ru-Os Rh-Ir Pd-Pt Cu-Au Ag-Au As-Bi Sb-Bi"
-    rare = sorted(sv.RARE_EARTHS - {"Pm", "Eu", "Sc"})
-    assert gap_pairs == {frozenset(p.split("-")) for p in gaps.split()} | {
-        frozenset((e, r)) for e in ("Pm", "Eu") for r in [*rare, "Pm", "Eu"] if r != e
-    }
+def test_swap_pairs_stay_within_a_group_or_the_trivalent_rare_earths():
+    pairs = [frozenset(p.split("-")) for p in " ".join(sv.SWAP_PAIRS).split()]
+    assert len(pairs) == len(set(pairs)) == 149
+    trivalent = sv.RARE_EARTHS - {"Eu", "Yb"}
+    for p in pairs:
+        a, b = (Element(e) for e in sorted(p))
+        assert a.group == b.group or p <= trivalent, p
+    elements = {e for p in pairs for e in p}
+    assert not elements & {"O", "F", "Eu", "Yb"}  # anion swaps and the often divalent rare earths are left out
+    assert frozenset(("Li", "Rb")) not in pairs and frozenset(("Li", "Cs")) not in pairs
+    assert {frozenset(("Ce", "La")), frozenset(("Sm", "Gd")), frozenset(("Cu", "Ag"))} <= set(pairs)
+    assert frozenset(("Cu", "Ni")) not in pairs and frozenset(("Sc", "Ce")) not in pairs
 
 
 def test_swap_relabellings_are_one_to_one_except_rare_earth_merges():
@@ -192,7 +182,7 @@ def test_swap_relabellings_are_one_to_one_except_rare_earth_merges():
     assert all(set(m.values()) - {"N"} <= sv.RARE_EARTHS for m in maps)
     assert {"Na": "K", "K": "K", "Cl": "Cl"} not in list(sv.swap_relabellings(["Na", "K", "Cl"]))
     assert list(sv.swap_relabellings(["C"])) == []  # no partner
-    assert {"Fe": "Mn", "O": "O"} in list(sv.swap_relabellings(["Fe", "Fe", "O"]))  # Fe2+ and Fe3+ are one element
+    assert {"Fe": "Ru", "O": "O"} in list(sv.swap_relabellings(["Fe", "Fe", "O"]))  # Fe2+ and Fe3+ are one element
 
 
 ROCKSALT_COORDS = [[0, 0, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [0.5, 0.5, 0], [0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5], [0.5, 0.5, 0.5]]
@@ -205,26 +195,26 @@ def test_easy_swap_matches_supercells_and_disordered_fits():
     kcl.translate_sites([0], [0.03, 0, 0])  # breaks the small primitive cell, within tolerance
     assert not sv.ORDERED.fit(sv.relabel(kcl, {"K": "Na"}), nacl)
     assert sv.easy_swap(kcl, nacl)
-    feco_b2 = Structure(Lattice.cubic(2.86), ["Fe", "Co"], [[0, 0, 0], [0.5, 0.5, 0.5]])
-    # Layered FeNi: Ni -> Co gives another ordering of B2 FeCo, an easy swap though not site for site.
+    feni_b2 = Structure(Lattice.cubic(2.86), ["Fe", "Ni"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    # Layered FePd: Pd -> Ni gives another ordering of B2 FeNi, an easy swap though not site for site.
     layered = Structure(Lattice.cubic(2.86), ["Fe", "Fe"], [[0, 0, 0], [0.5, 0.5, 0.5]])
     layered.make_supercell([1, 1, 2])
-    layered.replace(1, "Ni")
-    layered.replace(2, "Ni")
-    assert not sv.SWAP.fit(sv.relabel(layered, {"Ni": "Co"}), feco_b2)
-    assert not sv.same_material(layered, feco_b2) and sv.easy_swap(layered, feco_b2)
+    layered.replace(1, "Pd")
+    layered.replace(2, "Pd")
+    assert not sv.SWAP.fit(sv.relabel(layered, {"Pd": "Ni"}), feni_b2)
+    assert not sv.same_material(layered, feni_b2) and sv.easy_swap(layered, feni_b2)
     fe3o4 = Structure(
         Lattice.cubic(4.2), ["Fe2+", "Fe3+", "O2-", "O2-"], [[0, 0, 0], [0.5, 0.5, 0.5], [0.5, 0, 0], [0, 0.5, 0]]
     )
-    assert sv.easy_swap(fe3o4, sv.relabel(fe3o4, {"Fe": "Mn"}))  # mixed valence does not break relabelling
+    assert sv.easy_swap(fe3o4, sv.relabel(fe3o4, {"Fe": "Ru"}))  # mixed valence does not break relabelling
 
 
 def test_easy_swap_ignores_reference_oxidation_states():
-    # Mixed-valence Mn2+/Mn3+ reference: FeO -> MnO is a swap whatever the decorations.
-    ref = rocksalt("Mn", "O", 4.44)
+    # Mixed-valence Fe2+/Fe3+ reference: RuO -> FeO is a swap whatever the decorations.
+    ref = rocksalt("Fe", "O", 4.33)
     ref.make_supercell([2, 1, 1])
-    mn = [i for i, site in enumerate(ref) if site.specie.symbol == "Mn"]
-    for k, i in enumerate(mn):
-        ref.replace(i, Species("Mn", 2 + k % 2))
-    assert sv.easy_swap(rocksalt("Fe", "O", 4.33), ref)
-    assert {site.specie.oxi_state for site in ref if site.specie.symbol == "Mn"} == {2, 3}
+    fe = [i for i, site in enumerate(ref) if site.specie.symbol == "Fe"]
+    for k, i in enumerate(fe):
+        ref.replace(i, Species("Fe", 2 + k % 2))
+    assert sv.easy_swap(rocksalt("Ru", "O", 4.5), ref)
+    assert {site.specie.oxi_state for site in ref if site.specie.symbol == "Fe"} == {2, 3}
