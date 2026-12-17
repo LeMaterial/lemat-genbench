@@ -16,7 +16,7 @@ without rerunning the MLIPs:
 - ``same_material``: the benchmark's structure matcher, with MatterGen's rule for disorder
   (Zeni et al., Nature 2025): orderings of interchangeable elements are one material.
 - ``easy_swap``, ``same_prototype``: wider matches, for credit that is easy to farm: a known crystal
-  with elements exchanged for common substitutes (``SWAP_PAIRS``), and the same geometry whatever the elements.
+  with elements exchanged for same-chemistry substitutes (``SWAP_PAIRS``), and the same geometry whatever the elements.
 """
 
 from collections import Counter, defaultdict
@@ -267,25 +267,34 @@ def same_material(a, b):
     return ORDERED.fit(a, b) or mixed_fit(a, b)
 
 
-# Easy swaps: pairs of elements commonly exchanged in known crystals, frozen (version 1) so scores do not move with
-# pymatgen releases. The first list holds the pairs with lambda >= 2.5 at a shared oxidation state in pymatgen's
-# SubstitutionProbability (ICSD statistics, Hautier et al., Inorg. Chem. 50, 656 (2011)). That table leaves Zr, Hf,
-# Rh, Pd, Os, Au, Bi, Te, Pm and Eu without any partner at this threshold, so the second list gives them their
-# same-group or rare-earth partners, except Sc for Pm and Eu (Sc3+ is about 25% smaller).
+# Easy swaps: pairs of elements that make the same chemistry on a shared site, frozen (version 2, 149 pairs) so scores
+# do not move with pymatgen releases. Same periodic group (main group, then transition metals) or two trivalent rare
+# earths (Sc, Y, La and the lanthanides but Eu and Yb, often divalent; Ce and Sm listed apart). Blind labels of merged
+# known pairs (three independent labellers) found that pairs across groups (Cu-Ni, Fe-Ti, Ag-Li, Cd-Mg, ...) join
+# distinct chemistry, so version 1's pairs from pymatgen's SubstitutionProbability are gone. Anion swaps (O-S, O-Se,
+# F-Cl/Br/I) and Li-Rb, Li-Cs change the chemistry too much to be easy and are not listed either.
 SWAP_PAIRS = (
+    # main group, same group
     """
-Li-Na Li-K Li-Rb Li-Ag Li-Cs Li-Tl O-S O-Se F-Cl F-Br F-I Na-K Na-Rb Na-Ag Na-Cs Na-Tl Mg-Ca Mg-Mn Mg-Fe Mg-Co
-Mg-Ni Mg-Cu Mg-Zn Mg-Cd Al-Sc Al-Cr Al-Fe Al-Ga Al-In Si-Ge P-V P-As S-Se Cl-Br Cl-I K-Rb K-Cs K-Tl Ca-Mn Ca-Sr
-Ca-Cd Ca-Ba Sc-Cr Sc-Mn Sc-Fe Sc-Y Sc-Lu Ti-Fe Ti-Sn V-Cr V-Fe Cr-Mn Cr-Fe Mn-Fe Mn-Co Mn-Ni Mn-Cu Mn-Zn Mn-Cd
-Fe-Co Fe-Ni Fe-Zn Fe-Ga Fe-Cd Co-Ni Co-Cu Co-Zn Ni-Cu Ni-Zn Ni-Cd Cu-Zn Cu-Ag Cu-Cd Zn-Cd Ga-In Br-I Rb-Cs Rb-Tl
-Sr-Ba Sr-Pb Y-La Y-Nd Y-Sm Y-Gd Y-Tb Y-Dy Y-Ho Y-Er Y-Yb Y-Lu Nb-Ta Mo-W Ru-Re Ru-Ir Cd-Hg Sn-Pt Sb-Re Cs-Tl Ba-Pb
-La-Ce La-Pr La-Nd La-Sm La-Gd La-Dy La-Ho La-Er Ce-Nd Pr-Nd Pr-Sm Pr-Gd Nd-Sm Nd-Gd Nd-Tb Nd-Dy Nd-Ho Nd-Er Nd-Yb
-Sm-Gd Sm-Ho Sm-Er Gd-Tb Gd-Dy Gd-Ho Gd-Er Gd-Yb Tb-Er Dy-Ho Dy-Er Dy-Yb Ho-Er Ho-Yb Er-Yb Tm-Yb
+Li-Na Li-K Na-K Na-Rb Na-Cs Mg-Ca Mg-Sr Al-Ga Al-In Si-Ge Si-Sn P-As S-Se S-Te Cl-Br Cl-I K-Rb K-Cs Ca-Sr Ca-Ba
+Ga-In Ge-Sn As-Sb As-Bi Se-Te Br-I Rb-Cs Sr-Ba In-Tl Sn-Pb Sb-Bi
 """,
+    # transition metals, same group
     """
-S-Te Se-Te Ti-Zr Ti-Hf Zr-Hf Ru-Os Rh-Ir Pd-Pt Cu-Au Ag-Au As-Bi Sb-Bi
-Y-Pm La-Pm Ce-Pm Pr-Pm Nd-Pm Pm-Sm Pm-Eu Pm-Gd Pm-Tb Pm-Dy Pm-Ho Pm-Er Pm-Tm Pm-Yb Pm-Lu
-Y-Eu La-Eu Ce-Eu Pr-Eu Nd-Eu Sm-Eu Eu-Gd Eu-Tb Eu-Dy Eu-Ho Eu-Er Eu-Tm Eu-Yb Eu-Lu
+Ti-Zr Ti-Hf V-Nb V-Ta Cr-Mo Cr-W Mn-Re Fe-Ru Fe-Os Co-Rh Co-Ir Ni-Pd Ni-Pt Cu-Ag Cu-Au Zn-Cd Zn-Hg Zr-Hf Nb-Ta
+Mo-W Ru-Os Rh-Ir Pd-Pt Ag-Au Cd-Hg
+""",
+    # trivalent rare earths
+    """
+Sc-Y Sc-Lu Y-La Y-Pr Y-Nd Y-Pm Y-Gd Y-Tb Y-Dy Y-Ho Y-Er Y-Tm Y-Lu La-Pr La-Nd La-Pm La-Gd La-Tb La-Dy La-Ho La-Er
+La-Tm La-Lu Pr-Nd Pr-Pm Pr-Gd Pr-Tb Pr-Dy Pr-Ho Pr-Er Pr-Tm Pr-Lu Nd-Pm Nd-Gd Nd-Tb Nd-Dy Nd-Ho Nd-Er Nd-Tm Nd-Lu
+Pm-Gd Pm-Tb Pm-Dy Pm-Ho Pm-Er Pm-Tm Pm-Lu Gd-Tb Gd-Dy Gd-Ho Gd-Er Gd-Tm Gd-Lu Tb-Dy Tb-Ho Tb-Er Tb-Tm Tb-Lu Dy-Ho
+Dy-Er Dy-Tm Dy-Lu Ho-Er Ho-Tm Ho-Lu Er-Tm Er-Lu Tm-Lu
+""",
+    # Ce and Sm, with the trivalent rare earths but Sc
+    """
+Y-Ce Y-Sm La-Ce La-Sm Ce-Pr Ce-Nd Ce-Pm Ce-Sm Ce-Gd Ce-Tb Ce-Dy Ce-Ho Ce-Er Ce-Tm Ce-Lu Pr-Sm Nd-Sm Pm-Sm Sm-Gd
+Sm-Tb Sm-Dy Sm-Ho Sm-Er Sm-Tm Sm-Lu
 """,
 )
 SWAP_PARTNERS = defaultdict(set)
