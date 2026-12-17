@@ -788,7 +788,9 @@ function selectView(id) {
 }
 
 // The ranking metric leads every view, so the rank is always explained.
-const viewKeys = (view, rankKey) => [rankKey, ...view.columns.filter((k) => k !== rankKey && !(S.proto === "v2" && S.relax && COL[k].relaxed === "none"))];
+// Columns no run of a protocol measures, such as the board's Vendi scores under v1, are left out rather than shown as —.
+const measured = (protocol) => (k) => D.runs.some((r) => r.protocol === protocol && r.values[k] != null);
+const viewKeys = (view, rankKey) => [rankKey, ...view.columns.filter((k) => k !== rankKey && measured(S.proto)(k) && !(S.proto === "v2" && S.relax && COL[k].relaxed === "none"))];
 
 // The tab bar's two rows, ranking tabs first, then metric tabs, each with its label and hint.
 const TAB_GROUPS = [["Rankings", "each tab sets the order", true], ["Metrics", "in SUN + mSUN order", false]];
@@ -1209,7 +1211,7 @@ const STRIP_SECTIONS = [
   ["Validity", ["valid", "charge_neutral", "distance_valid", "plausibility_valid"]],
   ["Energy", ["ehull", "rmsd"]],
   ["Distribution", ["js", "mmd", "fid"]],
-  ["Diversity", ["element", "space_group", "site", "size"]],
+  ["Diversity", ["element", "element_count", "formula_types", "space_group", "prototypes", "site", "size"]],
   ["Supply risk", ["hhi_production", "hhi_reserve"]],
 ];
 
@@ -1372,6 +1374,7 @@ function renderModel(id, query) {
       .map(
         (column) =>
           `<div>${column
+            .map(([title, keys]) => [title, keys.filter(measured(r.protocol))])
             .filter(([, keys]) => keys.length)
             .map(([title, keys]) => `<div class="mb-4"><h3 class="text-[12px] font-semibold uppercase tracking-wide text-muted">${title}</h3>${stripRows(keys)}</div>`)
             .join("")}</div>`,
@@ -1418,7 +1421,7 @@ function renderModel(id, query) {
   $("#run-csv").addEventListener("click", () =>
     saveCsv(`lemat-genbench_${r.id}${r.protocol === "v2" ? (S.relax ? "_relaxed" : "_raw") : ""}.csv`, [
       ["metric", "unit", "value", "count", "experimental"],
-      ...D.columns.filter((c) => !(r.protocol === "v2" && S.relax && c.relaxed === "none")).map((c) => [c.label, c.unit, v[c.key], r.counts[c.key], c.experimental]),
+      ...D.columns.filter((c) => measured(r.protocol)(c.key) && !(r.protocol === "v2" && S.relax && c.relaxed === "none")).map((c) => [c.label, c.unit, v[c.key], r.counts[c.key], c.experimental]),
     ]),
   );
   if (r.structures?.url) return renderStats(r, query);
@@ -1430,7 +1433,7 @@ const COMPARE_ROWS = [
   ["Discovery", ["sun_msun", "sun", "msun", "valid", "unique", "novel", "stable", "metastable"]],
   ["Energy", ["ehull", "rmsd", "ehull_ensemble_std"]],
   ["Distribution", ["js", "mmd", "fid"]],
-  ["Diversity", ["element", "space_group", "site", "size"]],
+  ["Diversity", ["element", "element_count", "formula_types", "space_group", "prototypes", "site", "size"]],
   ["Supply risk", ["hhi_production", "hhi_reserve"]],
 ];
 
@@ -1525,6 +1528,7 @@ function renderCompare(ids) {
     `${h2("Metric by metric", `Dots are the other ${peers.label}; the better end is on the right. ${two ? "≈ marks a rate difference within its 95% interval." : "The best value among these models is in bold."}`)}
     <div class="${gridCls} mt-3 pb-1 text-[12px] font-semibold text-muted" ${grid}><span class="${two ? "" : "max-sm:hidden"}"></span><span class="max-sm:hidden"></span>${runs.map((_, i) => `<span class="flex justify-end">${pickBadge(i)}</span>`).join("")}${two ? `<span class="hidden text-right sm:block">A − B, better</span>` : ""}</div>
     ${COMPARE_ROWS
+      .map(([title, keys]) => [title, keys.filter((k) => runs.some((x) => x.values[k] != null))])
       .filter(([, keys]) => keys.length)
       .map(([title, keys]) => `<h3 class="mt-4 text-[12px] font-semibold uppercase tracking-wide text-muted">${title}</h3>${keys.map(row).join("")}`)
       .join("")}`,
@@ -2123,7 +2127,7 @@ function renderAbout() {
         ["Stability", "Three machine-learned energy models, ORB, MACE and UMA, each give an energy above a convex hull built from LeMat-Bulk with the same model. Raw uses the structure as submitted, and the mean of the three energies decides. Relaxed lets each model relax the structure and judge its own result, and the board shows the mean of the three verdicts. Stable is ≤ 0 eV/atom, metastable 0 to 0.1 eV/atom. A relaxed structure is novel only when both the submitted and the relaxed structure are absent from LeMat-Bulk."],
         ["SUN and mSUN", "Stable, unique and novel structures; metastable ones (0 < E ≤ 0.1 eV/atom) that are unique and novel count as mSUN."],
         ["Distribution", "Jensen–Shannon distance on categorical properties, maximum mean discrepancy on volume and density against a 15,000-structure reference sample, and Fréchet distance between energy-model embeddings."],
-        ["Diversity", "Coverage of elements and space groups, a Vendi score of the number of sites per cell, and the entropy of physical size."],
+        ["Diversity", "Vendi scores, the number of equally common values that would be just as varied, of the elements, element counts, formula types, space groups, prototypes and primitive-cell sizes of the valid structures, and of their density, volume per atom and packing fraction, each the mean over 10 draws of 2,500 of them."],
         ["Supply risk", "Herfindahl–Hirschman index of the countries producing the elements and holding their reserves, on a 0–10 scale."],
       ]
         .map(([k, v]) => `<div><dt class="font-semibold text-ink">${k}</dt><dd>${v}</dd></div>`)
