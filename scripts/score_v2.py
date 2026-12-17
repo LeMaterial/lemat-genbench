@@ -34,6 +34,7 @@ from lemat_genbench.utils.distribution_utils import (  # noqa: E402
     load_reference_stats_cache,
     map_space_group_to_crystal_system,
 )
+from lemat_genbench.v2.cross import CrossIndex  # noqa: E402
 from lemat_genbench.v2.score import (  # noqa: E402
     MODELS,
     relaxed_means,
@@ -151,8 +152,9 @@ def main():
     records, embeddings = load(args.job_dirs)
     novelty = config["novelty_settings"]
     index = get_reference_index(novelty["reference_dataset"], novelty["reference_config"], novelty["max_reference_size"])
+    cross = CrossIndex(index)
     df, counts, curves = score(records, config, index, validity(config), args.jobs,
-                               args.training and json.loads(args.training.read_text()))
+                               args.training and json.loads(args.training.read_text()), cross)
     summary = {
         "protocol_version": f"lemat-genbench-v2 {CONFIG}", "n_attempts": len(df), **counts,
         **relaxed_means({k: v for k, v in counts.items() if k.startswith("relaxed_") and k.endswith(MODELS)}, len(df)),

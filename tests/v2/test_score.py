@@ -1,4 +1,3 @@
-import numpy as np
 import pytest
 from test_matching import cscl, make_reference_dataset, rocksalt
 
@@ -24,7 +23,7 @@ def scored(s, e, novel, steps=10, orb_steps=None):
 
 def run(training=None):
     records = [
-        scored(rocksalt(), -0.05, True),  # SUN; an easy swap of the reference NaBr
+        scored(rocksalt(), -0.05, True),  # SUN; NaBr in the reference has another anion
         scored(rocksalt(lattice=5.65), -0.04, True),  # the same material as the first
         scored(rocksalt("K"), -0.05, True),  # in the reference, though the scorer called it novel
         scored(cscl("Cs"), 0.05, True, orb_steps=150),  # mSUN, except in ORB, which ran out of steps
@@ -54,13 +53,13 @@ def test_raw_and_relaxed_views():
     assert curves["grid"][-1] == 6 and curves["geometries"]["raw"]["unique"]["mean"][-1] == pytest.approx(3 / 6)
 
 
-def test_easy_swaps_and_prototypes():
+def test_prototypes_describe_every_hit():
     df, counts, _ = run()
-    assert df.easy_swap.tolist() == [True, False, False, False, False, False]
+    # Rocksalt and CsCl-type hits are two prototypes: ORB credits one hit, MACE and UMA both. Without a cross index
+    # neither ×-SUN nor ×-SUN+ is scored.
     relaxed = counts["rankings"]["relaxed"]
-    assert relaxed["sun_msun_new_chemistry"] == pytest.approx(100 * 2 / 3 / 6)
-    assert relaxed["sun_msun_distinct_prototypes"] == pytest.approx(100 * 2 / 3 / 6)
-    assert np.isnan(df.relaxed_easy_swap_orb.astype(float)).sum() == 0
+    assert relaxed["sun_msun_distinct_prototypes"] == pytest.approx(100 * 5 / 3 / 6)
+    assert "sun_msun_cross_plus" not in relaxed and "decoration" not in df
 
 
 def test_drift_and_symmetry_bands():

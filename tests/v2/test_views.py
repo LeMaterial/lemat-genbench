@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from lemat_genbench.v2.views import (
+    earlier_match,
     rates,
     raw_view,
     reason,
@@ -75,6 +76,19 @@ def test_unique_among_matches_brute_force():
             assert got.tolist() == expected.tolist()
     with pytest.raises(ValueError):
         unique_among([True], [], keep="middle")
+
+
+def test_earlier_match_names_the_first_member_matched():
+    # Chain A-B, B-C, A-C: C is dropped for A, the earliest; non-members never count.
+    assert earlier_match([True, True, True], [(1, 2), (0, 1), (0, 2)]).tolist() == [-1, 0, 0]
+    assert earlier_match([False, True, True], [(0, 1), (1, 2), (0, 2)]).tolist() == [-1, -1, 1]
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        n = int(rng.integers(0, 12))
+        members = rng.random(n) < 0.6
+        pairs = [(i, j) for i in range(n) for j in range(i + 1, n) if rng.random() < 0.3]
+        got = earlier_match(members, pairs)
+        assert (members & (got < 0)).tolist() == unique_among(members, pairs).tolist()
 
 
 def test_reason_every_case_and_boundaries():

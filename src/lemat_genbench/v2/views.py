@@ -37,6 +37,18 @@ def unique_among(members, pairs, keep="first"):
     return unique
 
 
+def earlier_match(members, pairs):
+    """For each member, the earliest member before it that it matches (the reason ``unique_among`` with
+    keep="first" drops it), else -1."""
+    mask = np.asarray(members, dtype=bool)
+    first = np.full(len(mask), -1)
+    for i, j in pairs:
+        i, j = min(i, j), max(i, j)
+        if i != j and mask[i] and mask[j] and (first[j] < 0 or i < first[j]):
+            first[j] = i
+    return first
+
+
 def reason(
     submitted_valid=True,
     dropped=False,
