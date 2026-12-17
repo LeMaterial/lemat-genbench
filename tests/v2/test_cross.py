@@ -73,19 +73,22 @@ def test_score_ranks_xsun():
     assert np.all(df.relaxed_cross_known_orb == df.cross_known)
 
 
-def test_xsun_plus_also_drops_easy_swaps():
+def test_xsun_plus_drops_decorations_of_known_crystals():
     records = [scored(rocksalt("Na", "Cl", 6.0), -0.05, True), scored(cscl("Cs"), 0.05, True)]
     for i, r in enumerate(records):
         r["source"] = f"{i:05d}.cif"
     entries = [("nakcl", mixed("Na", "K", 6.0)), ("csbr", cscl("Cs", "Br"))]
     index = ReferenceIndex(make_reference_dataset(entries))
     df, counts, _ = score(records, CONFIG, index, lambda s: [True] * len(s), cross=CrossIndex(index))
-    # CsCl is in no system of CsBr, but Cl -> Br is an easy swap: ×-SUN keeps it, ×-SUN+ does not.
-    assert df.cross_known.tolist() == [True, False] and df.easy_swap.tolist() == [False, True]
+    # CsCl is in no system of CsBr, but Cl on the Br sites decorates it: ×-SUN keeps it, ×-SUN+ does not. NaCl is
+    # the Na/K mix with Na on its K sites.
+    assert df.cross_known.tolist() == [True, False] and df.decoration.tolist() == [True, True]
+    assert df.decoration_of.tolist() == ["nakcl", "csbr"] and df.decoration_swaps.tolist() == ["Na→K", "Cl→Br"]
     assert df.relaxed_xsun_orb.tolist() == [False, True] and not df.relaxed_xsun_plus_orb.any()
     for mode in ("raw", "relaxed"):
         assert counts["rankings"][mode]["sun_msun_cross"] == pytest.approx(50)
         assert counts["rankings"][mode]["sun_msun_cross_plus"] == pytest.approx(0)
+        assert "sun_msun_new_chemistry" not in counts["rankings"][mode]
 
 
 def test_score_names_what_each_attempt_matched():
@@ -96,36 +99,38 @@ def test_score_names_what_each_attempt_matched():
     entries = [("nacl", rocksalt("Na", "Cl", 5.64)), ("csbr", cscl("Cs", "Br")), ("krbcl", mixed())]
     index = ReferenceIndex(make_reference_dataset(entries))
     df, _, _ = score(records, CONFIG, index, lambda s: [True] * len(s), cross=CrossIndex(index))
-    # NaCl is known as is, the second CsCl repeats the first, which is an easy swap of CsBr, and KCl lies in the
-    # K/Rb mix's system and is an easy swap of NaCl: each rule names its own match.
+    # NaCl is known as is, the second CsCl repeats the first, which decorates CsBr, and KCl lies in the K/Rb mix's
+    # system and decorates NaCl: each rule names its own match.
     assert df.known_as.tolist() == ["nacl", None, None, None]
     assert df.raw_duplicate_of.fillna(-1).tolist() == [-1, -1, 1, -1] and df.scorer_novelty.tolist() == [1.0] * 4
-    assert df.easy_swap_of.tolist() == [None, "csbr", None, "nacl"]
-    assert df.easy_swap_map.tolist() == [None, "Cl→Br", None, "K→Na"]
+    assert df.decoration_of.tolist() == [None, "csbr", None, "nacl"]
+    assert df.decoration_swaps.tolist() == [None, "Cl→Br", None, "K→Na"]
     assert df.cross_known_as.tolist() == [None, None, None, "krbcl"]
     assert df.relaxed_duplicate_of_orb.fillna(-1).tolist() == [-1, -1, 1, -1]
     assert df.relaxed_xsun_duplicate_of_orb.isna().all() and not df.xsun_unresolved.any()
+    assert df.relaxed_xsun_plus_duplicate_of_orb.isna().all() and not df.xsun_plus_unresolved.any()
 
 
-def test_xsun_plus_never_exceeds_xsun():
-    # KCl is an easy swap of NaCl; both K mixes repeat it across systems but not each other. Dropping the swap
-    # only after uniqueness keeps the mixes out too, so ×-SUN+ stays at or below ×-SUN.
-    records = [scored(c, -0.05, True) for c in (rocksalt("K", "Cl", 6.3), mixed("K", "Rb"), mixed("K", "Cs"))]
+def test_xsun_plus_keeps_the_first_of_decorations_within_a_run():
+    # No reference is near. The K/Rb mix decorates KCl, taken first as it has fewer elements; CsCl-type KCl is
+    # another arrangement.
+    cells = (mixed("K", "Rb"), rocksalt("K", "Cl", 6.3), cscl("K", "Cl", 3.7))
+    records = [scored(c, -0.05, True) for c in cells]
     for i, r in enumerate(records):
         r["source"] = f"{i:05d}.cif"
-    index = ReferenceIndex(make_reference_dataset([("nacl", rocksalt("Na", "Cl", 5.64))]))
+    index = ReferenceIndex(make_reference_dataset([("mgo", rocksalt("Mg", "O", 4.21))]))
     df, counts, _ = score(records, CONFIG, index, lambda s: [True] * len(s), cross=CrossIndex(index))
-    assert df.relaxed_xsun_orb.tolist() == [True, False, False] and df.relaxed_xsun_duplicate_of_orb.tolist()[1:] == [0, 0]
-    assert not df.relaxed_xsun_plus_orb.any() and counts["rankings"]["raw"]["sun_msun_cross_plus"] == 0
+    assert not df.decoration.any() and df.relaxed_xsun_plus_orb.tolist() == [False, True, True]
+    assert df.relaxed_xsun_plus_duplicate_of_orb.fillna(-1).tolist() == [1, -1, -1]
+    assert counts["rankings"]["raw"]["sun_msun_cross_plus"] == pytest.approx(200 / 3)
 
 
-def test_an_endpoint_swap_drops_a_raw_hit_too():
-    # A rocksalt CsCl is no swap of CsCl-type CsBr, but its ORB endpoint is.
+def test_an_endpoint_decoration_drops_a_raw_hit_too():
+    # A rocksalt CsCl decorates no CsCl-type CsBr, but its ORB endpoint does.
     record = scored(rocksalt("Cs", "Cl", 7.0), -0.05, True)
     record["source"], record["properties"]["relaxed_structure_orb"] = "00000.cif", cell(cscl("Cs") * (2, 2, 1))
     index = ReferenceIndex(make_reference_dataset([("csbr", cscl("Cs", "Br"))]))
     df, counts, _ = score([record], CONFIG, index, lambda s: [True] * len(s), cross=CrossIndex(index))
-    assert df.easy_swap.tolist() == [False] and df.relaxed_easy_swap_of_orb.tolist() == ["csbr"]
+    assert df.decoration.tolist() == [False] and df.relaxed_decoration_of_orb.tolist() == ["csbr"]
     for mode in ("raw", "relaxed"):
-        assert counts["rankings"][mode]["sun_msun_new_chemistry"] == pytest.approx(200 / 3)
         assert counts["rankings"][mode]["sun_msun_cross_plus"] == pytest.approx(200 / 3)

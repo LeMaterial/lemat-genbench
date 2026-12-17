@@ -172,9 +172,10 @@ Protocol v2 scores the per-attempt records of a `leaderboard_v2` run with
 attempts. The raw view scores the submitted cells. The relaxed view scores each model's endpoint, and its rates are
 the mean over ORB, MACE and UMA. A relaxed structure is novel only if both the submitted cell and the endpoint are
 novel. Each ranking is SUN + mSUN after one extra rule: drift (element and element-count bands), symmetry
-(space-group band), new chemistry (no easy swap of a known material: common element substitutes from pymatgen's
-ICSD statistics, plus same-group partners for the elements those leave out, and rare-earth decorations) or distinct
-prototypes. `OUT` gets `structures.parquet`, `summary.json` and `sample_size_curves.json`.
+(space-group band) or distinct prototypes (descriptive). With the reference set's cross index, two stricter rules
+also compare across chemical systems: ×-SUN (MatterGen2, Appendix C.2: subsystems and supersystems, interchangeable
+elements merged) and ×-SUN+ (no site-wise decoration of a known crystal or of an earlier hit: the same arrangement
+with some sites swapped for same-group partners or trivalent rare earths). `OUT` gets `structures.parquet`, `summary.json` and `sample_size_curves.json`.
 
 </details>
 
