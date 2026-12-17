@@ -40,6 +40,7 @@ from lemat_genbench.metrics.sun_variants import (
     same_prototype,
     swap_relabellings,
 )
+from lemat_genbench.utils.logging import logger
 
 _UNSET = object()
 _GROUP_KEY = {
@@ -159,6 +160,7 @@ def _match_ref_group(task, dataset):
     q_formula = [q.composition.reduced_formula for q in queries]
     ref_cache = []
     results = []
+    failed = 0
 
     for k, idx in enumerate(idxs):
         rq, fq, q, mixed_box = q_red[k], q_formula[k], queries[k], [_UNSET]
@@ -173,10 +175,15 @@ def _match_ref_group(task, dataset):
                     (_reduce(ref), ref.composition.reduced_formula, item["immutable_id"])
                 )
             rr, fr, imm_id = ref_cache[pos]
-            if _match_material(rq, fq, q, mixed_box, rr, fr, SWAP if swap else ORDERED):
-                hit = imm_id
-                break
+            try:
+                if _match_material(rq, fq, q, mixed_box, rr, fr, SWAP if swap else ORDERED):
+                    hit = imm_id
+                    break
+            except Exception:  # noqa: BLE001 - the matcher fails on some cells; logged, taken as no match
+                failed += 1
         results.append((idx, hit))
+    if failed:
+        logger.warning(f"the matcher failed on {failed} reference comparisons, counted as no match")
     return results
 
 
@@ -251,7 +258,8 @@ def known_matches(structures, index: ReferenceIndex, jobs=1):
 
 
 def easy_swap_matches(structures, index: ReferenceIndex, jobs=1, batch=20_000):
-    """For each structure, ``immutable_id`` of an entry in ``index`` matching it via ``easy_swap``, else None.
+    """For each structure, ``(immutable_id, relabelling)`` of an entry in ``index`` matching it via ``easy_swap``
+    once its elements are exchanged as in ``relabelling`` (a dict, identities included), else None.
 
     Only the ``swap_relabellings`` whose composition some entry has are built (pruned as soon as no entry has all
     their elements, by the ``elements`` metadata or the site species), and they are matched as in ``easy_swap``
@@ -299,17 +307,17 @@ def easy_swap_matches(structures, index: ReferenceIndex, jobs=1, batch=20_000):
     out, pending = [None] * len(structures), []
 
     def flush():
-        hits = _match_references([s for _, s in pending], index, jobs=jobs, swap=True)
-        for (i, _), hit in zip(pending, hits):
-            if out[i] is None:
-                out[i] = hit
+        hits = _match_references([s for *_, s in pending], index, jobs=jobs, swap=True)
+        for (i, h, _), hit in zip(pending, hits):
+            if out[i] is None and hit is not None:
+                out[i] = (hit, h)
         pending.clear()
 
     for i, s in enumerate(structures):
         for h in () if s is None else known_compositions(s):
             if out[i] is not None:
                 break
-            pending.append((i, relabel(s, h)))
+            pending.append((i, h, relabel(s, h)))
             if len(pending) >= batch:
                 flush()
     flush()

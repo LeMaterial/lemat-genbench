@@ -36,6 +36,7 @@ from lemat_genbench.v2.repetition import (
 from lemat_genbench.v2.views import (
     MAX_VOLUME_PER_ATOM,
     MIN_E_HULL,
+    earlier_match,
     raw_view,
     reason,
     relaxed_view,
@@ -69,9 +70,21 @@ def only(structures, mask):
     return [s if ok else None for s, ok in zip(structures, mask)]
 
 
+def reference(indices):
+    """Attempt indices as a nullable integer column, missing where there is none (-1)."""
+    return pd.array([i if i >= 0 else None for i in indices], dtype="Int64")
+
+
+def swaps(relabelling):
+    """The exchanged elements of an easy swap, e.g. "I→Cl, Rb→Na"."""
+    return ", ".join(f"{a}→{b}" for a, b in sorted(relabelling.items()) if a != b)
+
+
 def novel_among(structures, mask, index, jobs):
-    """Novel unless a LeMat-Bulk entry is the ``same_material``; only the structures in ``mask`` are checked."""
-    return np.array([ok and k is None for ok, k in zip(mask, known_matches(only(structures, mask), index, jobs))])
+    """Novel unless a LeMat-Bulk entry is the ``same_material``, and that entry's ``immutable_id`` (else None);
+    only the structures in ``mask`` are checked."""
+    known = known_matches(only(structures, mask), index, jobs)
+    return np.array([ok and k is None for ok, k in zip(mask, known)]), known
 
 
 def prototype_yield(cells, hits, n_attempts, jobs):
@@ -97,25 +110,40 @@ def curves(pairs, members, novel, n):
     return grid, {k: {"mean": v, "lo": v, "hi": v} for k, v in means.items()}
 
 
-def cross_rate(cross, hits, submitted, ends, e, energy, anyhit, cols, rankings, n, jobs):
-    """×-SUN as in MatterGen2: each model's credited hits that match no LeMat-Bulk entry across systems (submitted
-    cell, and for relaxed scores the endpoint too) and no hit kept before them, taking the fewest elements first,
-    then the lowest energy above hull, then the attempt order. Adds the columns and the ``sun_msun_cross`` ranking."""
-    known = {"raw": np.array([k is not None for k in cross_matches(only(submitted, anyhit), cross, jobs)])}
+def cross_rate(cross, hits, submitted, ends, e, energy, anyhit, swap, cols, rankings, n, jobs):
+    """×-SUN as in MatterGen2: each model's credited hits whose submitted cell and endpoint match no LeMat-Bulk entry
+    across systems, and that match no hit kept before them, taking the fewest elements first, then the lowest
+    energy above hull, then the attempt order. ×-SUN+ also leaves out the easy swaps (``swap``, as for
+    ``sun_msun_new_chemistry``) among them, so it never exceeds either. Adds the columns and the ``sun_msun_cross``
+    and ``sun_msun_cross_plus`` rankings.
+
+    Flags per model (``relaxed_cross_known_{m}``) hold the submitted cell's verdict or the endpoint's, as the
+    rankings use them; the entry matched is ``relaxed_cross_known_as_{m}`` for the endpoint, else ``cross_known_as``.
+    ``xsun_unresolved`` counts the comparisons of each attempt that raised and were taken as no match."""
+    found, unresolved = cross_matches(only(submitted, anyhit), cross, jobs)
+    known = {"raw": np.array([k is not None for k in found])}
+    cols.update(cross_known=known["raw"], cross_known_as=found)
     for m in MODELS:
-        known[m] = known["raw"] | np.array([k is not None for k in cross_matches(only(ends[m], hits["relaxed"][m]), cross, jobs)])
-        cols[f"relaxed_cross_known_{m}"] = known[m]
-    cols["cross_known"] = known["raw"]
-    arity = np.array([len(s.composition) if s is not None else 0 for s in submitted])
+        either = hits["raw"][m] | hits["relaxed"][m]
+        on_end, failed = cross_matches(only(ends[m], either), cross, jobs)
+        unresolved = unresolved + failed
+        known[m] = known["raw"] | np.array([k is not None for k in on_end])
+        cols.update({f"relaxed_cross_known_{m}": known[m], f"relaxed_cross_known_as_{m}": on_end})
+    arity = np.array([len(s.composition.element_composition) if s is not None else 0 for s in submitted])
     for mode in ("raw", "relaxed"):
-        kept = {}
+        kept, plus = {}, {}
         for m, h in hits[mode].items():
             cells, energies = (submitted, e) if mode == "raw" else (ends[m], energy[m])
-            members = h & ~known["raw" if mode == "raw" else m]
+            members = h & ~known[m]
             order = sorted(np.flatnonzero(members), key=lambda i: (arity[i], energies[i], i))
-            kept[m] = cross_unique(only(cells, members), order)
-            cols[f"{mode}_xsun_{m}"] = kept[m]
+            kept[m], kept_by, failed = cross_unique(only(cells, members), order, jobs)
+            unresolved = unresolved + failed
+            plus[m] = kept[m] & ~swap[m]
+            cols.update({f"{mode}_xsun_{m}": kept[m], f"{mode}_xsun_duplicate_of_{m}": reference(kept_by),
+                         f"{mode}_xsun_plus_{m}": plus[m]})
         rankings[mode]["sun_msun_cross"] = rule_rate(hits[mode], kept, n)
+        rankings[mode]["sun_msun_cross_plus"] = rule_rate(hits[mode], plus, n)
+    cols["xsun_unresolved"] = unresolved
 
 
 def score(records, config, index, validity, jobs=1, training=None, cross=None):
@@ -139,7 +167,9 @@ def score(records, config, index, validity, jobs=1, training=None, cross=None):
     sparse = np.array([s is not None and s.volume / len(s) > MAX_VOLUME_PER_ATOM for s in submitted])
     raw_reason = np.where(sparse, "too sparse", np.where(e < MIN_E_HULL, "energy implausibly low", None))
     scorer_novel = np.array([ok and r["metrics"].get("novelty.novelty.novelty") == 1.0 for ok, r in zip(scored, records)])
-    novel = novel_among(submitted, scorer_novel, index, jobs)
+    # Every scored cell is matched, so the ones the scorer found known also name their entry.
+    novel, known_as = novel_among(submitted, scored, index, jobs)
+    novel &= scorer_novel
     pairs = {"raw": matching_pairs(only(submitted, scored), jobs=jobs)}
     raw = raw_view(e, novel, raw_reason == None, pairs["raw"])  # noqa: E711 - elementwise
     stable, metastable = e <= 0, (e > 0) & (e <= 0.1)
@@ -163,7 +193,10 @@ def score(records, config, index, validity, jobs=1, training=None, cross=None):
         "lattice": [s and s.lattice.matrix.flatten().tolist() for s in submitted],
         "species": [s and [x.symbol for x in s.species] for s in submitted],
         "frac_coords": [s and s.frac_coords.flatten().tolist() for s in submitted],
-        "unique": unique_among(scored, pairs["raw"], keep="last"), "novel": novel,
+        "unique": unique_among(scored, pairs["raw"], keep="last"), "novel": novel, "known_as": known_as,
+        "scorer_novelty": [r["metrics"].get("novelty.novelty.novelty") if ok else None for ok, r in zip(scored, records)],
+        # The earlier attempt raw SUN/mSUN uniqueness drops it for (keep="first"); the legacy ``unique`` keeps the last.
+        "raw_duplicate_of": reference(earlier_match(np.isfinite(e), pairs["raw"])),
         "sun": alone["stable"] & novel, "msun": alone["metastable"] & novel,
         "raw_sun": raw["sun"], "raw_msun": raw["msun"], "raw_metasun": raw["sun"] | raw["msun"],
     }
@@ -203,13 +236,14 @@ def score(records, config, index, validity, jobs=1, training=None, cross=None):
             reasons[i] = why(i, bool(ok))
         valid = np.array([r in (None, "too sparse", "energy implausibly low") for r in reasons])
         pairs[m] = matching_pairs(only(ends[m], valid), jobs=jobs)
-        end_novel = novel_among(ends[m], valid & novel, index, jobs)
+        end_novel, end_known = novel_among(ends[m], valid & novel, index, jobs)
         views[m] = relaxed_view(energy[m], reasons, novel, end_novel, pairs[m])
         views[m]["metasun"] = views[m]["sun"] | views[m]["msun"]
         cols.update({
             f"relaxation_steps_{m}": steps, f"relaxation_converged_{m}": np.where(np.isfinite(steps), converged, None),
             f"relaxed_e_above_hull_{m}": energy[m], f"relaxed_formation_energy_{m}": num(f"relaxed_formation_energy_{m}"),
             f"relaxed_reason_{m}": reasons, **{f"relaxed_{k}_{m}": v for k, v in views[m].items()},
+            f"relaxed_known_as_{m}": end_known, f"relaxed_duplicate_of_{m}": reference(earlier_match(valid, pairs[m])),
             f"relaxed_lattice_{m}": [s and s.lattice.matrix.flatten().tolist() for s in ends[m]],
             f"relaxed_frac_coords_{m}": [s and s.frac_coords.flatten().tolist() for s in ends[m]],
             f"relaxed_space_group_number_{m}": [space_group(s, 0.01) if ok else None for s, ok in zip(ends[m], valid)],
@@ -238,19 +272,22 @@ def score(records, config, index, validity, jobs=1, training=None, cross=None):
             rankings[mode]["sun_msun_symmetry"] = symmetry_rate(h, groups_at[mode], training, n)
     # Easy swaps of known materials (sun_variants.SWAP_PAIRS) and repeated prototypes.
     anyhit = np.logical_or.reduce([h for mode in hits.values() for h in mode.values()])
-    swap = {"raw": np.array([k is not None for k in easy_swap_matches(only(submitted, anyhit), index, jobs)])}
+    found = easy_swap_matches(only(submitted, anyhit), index, jobs)
+    swap = {"raw": np.array([k is not None for k in found])}
+    cols.update(easy_swap=swap["raw"], easy_swap_of=[k and k[0] for k in found], easy_swap_map=[k and swaps(k[1]) for k in found])
+    # As for novelty, a hit also drops when a model's endpoint is a swap; per model the flag holds either verdict.
     for m in MODELS:
-        on_end = easy_swap_matches(only(ends[m], hits["relaxed"][m]), index, jobs)
+        on_end = easy_swap_matches(only(ends[m], hits["raw"][m] | hits["relaxed"][m]), index, jobs)
         swap[m] = swap["raw"] | np.array([k is not None for k in on_end])
-        cols[f"relaxed_easy_swap_{m}"] = swap[m]
-    cols["easy_swap"] = swap["raw"]
-    rankings["raw"]["sun_msun_new_chemistry"] = rule_rate(hits["raw"], ~swap["raw"], n)
-    rankings["relaxed"]["sun_msun_new_chemistry"] = rule_rate(hits["relaxed"], {m: ~swap[m] for m in MODELS}, n)
+        cols.update({f"relaxed_easy_swap_{m}": swap[m], f"relaxed_easy_swap_of_{m}": [k and k[0] for k in on_end],
+                     f"relaxed_easy_swap_map_{m}": [k and swaps(k[1]) for k in on_end]})
+    for mode, h in hits.items():
+        rankings[mode]["sun_msun_new_chemistry"] = rule_rate(h, {m: ~swap[m] for m in MODELS}, n)
     if cross is not None:
-        cross_rate(cross, hits, submitted, ends, e, energy, anyhit, cols, rankings, n, jobs)
+        cross_rate(cross, hits, submitted, ends, e, energy, anyhit, swap, cols, rankings, n, jobs)
     # Distinct prototypes leave the easy swaps out, so a swap is not penalised twice.
     for mode, per_model in hits.items():
-        found = [prototype_yield(submitted if mode == "raw" else ends[m], h & ~swap["raw" if mode == "raw" else m], n, jobs)
+        found = [prototype_yield(submitted if mode == "raw" else ends[m], h & ~swap[m], n, jobs)
                  for m, h in per_model.items()]
         rankings[mode]["sun_msun_distinct_prototypes"] = float(np.mean([f[0] for f in found]))
         among = [f[1] for f in found]

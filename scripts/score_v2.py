@@ -152,8 +152,7 @@ def main():
     records, embeddings = load(args.job_dirs)
     novelty = config["novelty_settings"]
     index = get_reference_index(novelty["reference_dataset"], novelty["reference_config"], novelty["max_reference_size"])
-    # The first run computes the cross-system keys of every reference and caches them (about 20 minutes on 20 cores).
-    cross = CrossIndex(index, config.get("cache_dir", "./data"), args.jobs)
+    cross = CrossIndex(index)
     df, counts, curves = score(records, config, index, validity(config), args.jobs,
                                args.training and json.loads(args.training.read_text()), cross)
     summary = {

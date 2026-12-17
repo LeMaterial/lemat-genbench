@@ -288,7 +288,7 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
         assert known_matches(queries, index, jobs=jobs) == expected_known
         got = easy_swap_matches(queries, index, jobs=jobs)
         assert [g is None for g in got] == [not s for s in swaps]
-        assert all(g is None or g in s for g, s in zip(got, swaps))
+        assert all(g is None or g[0] in s for g, s in zip(got, swaps))
 
     # Respects ReferenceIndex(max_reference_size=...)
     small_index = ReferenceIndex(ds, max_reference_size=3)
@@ -299,7 +299,7 @@ def test_known_and_easy_swap_matches_agree_with_brute_force():
     assert easy_swap_matches(
         [rocksalt("Rb", "I", 7.3), perovskite("Ca", "Ti", "O", 3.9)],
         small_index,
-    ) == ["ref-nacl-1", None]
+    ) == [("ref-nacl-1", {"I": "Cl", "Rb": "Na"}), None]
 
     # Empty / all-None queries return matching-length Nones.
     assert known_matches([], index) == []
@@ -327,7 +327,7 @@ def test_easy_swap_skips_non_candidate_structure_construction(monkeypatch):
 
     monkeypatch.setattr(matching, "lematbulk_item_to_structure", spy)
     got = easy_swap_matches([rocksalt("Rb", "I", 7.3)], index, jobs=1)
-    assert got == ["ref-nacl"]
+    assert got == [("ref-nacl", {"I": "Cl", "Rb": "Na"})]
     assert constructed == ["ref-nacl"]
 
 
@@ -337,4 +337,4 @@ def test_easy_swap_uses_site_species_when_elements_metadata_disagrees():
     index = ReferenceIndex(ds)
     assert index.disagreement_count == 1
     for batch in (1, 20_000):
-        assert easy_swap_matches([rocksalt("K", "Cl", 6.29)], index, batch=batch) == ["ref-nacl"]
+        assert easy_swap_matches([rocksalt("K", "Cl", 6.29)], index, batch=batch) == [("ref-nacl", {"Cl": "Cl", "K": "Na"})]
