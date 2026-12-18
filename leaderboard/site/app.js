@@ -379,6 +379,7 @@ const S = {
   codeAndCheckpoint: store.get("codeAndCheckpoint", false),
   proto: store.get("proto", "v2"),
   relax: store.get("relax", true),
+  cy: store.get("cy", "sun_msun"),
   filters: false,
   q: "",
   picked: [],
@@ -687,7 +688,7 @@ function renderBoard() {
   </div>
   <p id="view-facts" class="mt-3 text-[13px] text-muted"></p>
   <p id="view-desc" class="mt-2 text-[14px] text-ink-2" hidden></p>
-  <div id="compute-chart" class="mt-3 max-w-3xl rounded-xl border border-line bg-surface p-3" hidden></div>
+  <div id="compute-chart" class="mx-auto mt-3 max-w-3xl rounded-xl border border-line bg-surface p-3" hidden></div>
 
   <div class="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 sm:mt-4"><p id="caption" class="text-[13px] text-ink-2"></p><p id="marks-key" class="text-[12px] text-muted empty:hidden"></p><p class="text-[12px] text-muted"><span class="sm:hidden">Tap rows to compare.</span><span class="hidden sm:inline">Click rows to compare up to ${PICK_MAX} models.</span></p><p id="table-scroll-hint" class="text-[12px] text-muted sm:hidden" hidden>Swipe for more metrics.</p></div>
   <div class="mt-2 w-fit max-w-full overflow-x-auto rounded-xl border border-line bg-surface max-sm:max-h-[80dvh] xl:w-full" id="table" role="region" aria-label="Leaderboard results"></div>
@@ -713,6 +714,11 @@ function renderBoard() {
       updateBoard();
     });
   $("#csv").addEventListener("click", downloadCsv);
+  $("#compute-chart").addEventListener("change", (e) => {
+    S.cy = e.target.value;
+    store.set("cy", S.cy);
+    updateBoard();
+  });
   $("#board-view").addEventListener("change", (e) => selectView(e.target.value));
   $("#tabs").addEventListener("keydown", (e) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
@@ -733,51 +739,58 @@ function renderBoard() {
   if (scroll) $("#table").scrollTo(scroll);
 }
 
-// SUN + mSUN against GPU-hours per 10k for the runs shown, following the Raw | Relaxed switch.
-// A run is on the front when no other run has both more SUN + mSUN and fewer GPU-hours.
+// A column of the SUN + mSUN tab, SUN + mSUN unless the reader picks another, against GPU-hours per 10k for the runs shown, following the Raw | Relaxed switch.
+// A run is on the front when no other run is both better on that column and uses fewer GPU-hours.
 function computeChart(runs) {
-  const rs = runs.filter((r) => r.values.gpu_hours > 0 && Number.isFinite(r.values.sun_msun));
+  const ks = viewKeys(D.views.find((x) => x.id === "overview"), "sun_msun").filter((c) => COL[c].unit === "%" && c !== "drop_2500");
+  const k = ks.includes(S.cy) ? S.cy : "sun_msun";
+  const rs = runs.filter((r) => r.values.gpu_hours > 0 && Number.isFinite(r.values[k]));
   if (!rs.length) return "";
   const [W, H, m] = [compactBoard.matches ? 400 : 760, 300, { l: 46, r: 16, t: 14, b: 40 }];
   const h = (r) => r.values.gpu_hours;
-  const v = (r) => r.values.sun_msun;
+  const v = (r) => r.values[k];
   const lg = rs.map((r) => Math.log10(h(r)));
   const x0 = Math.floor(Math.min(...lg));
   const x1 = Math.max(x0 + 1, Math.ceil(Math.max(...lg)));
-  const y1 = Math.max(10, Math.ceil(Math.max(...rs.map(v)) / 10) * 10);
+  const y0 = Math.min(0, Math.floor(Math.min(...rs.map(v)) / 10) * 10);
+  const y1 = Math.max(y0 + 10, Math.ceil(Math.max(...rs.map(v)) / 10) * 10, 0);
   const x = (t) => m.l + ((Math.log10(t) - x0) / (x1 - x0)) * (W - m.l - m.r);
-  const y = (t) => m.t + (H - m.t - m.b) * (1 - t / y1);
-  const beats = (b, a) => v(b) >= v(a) && h(b) <= h(a) && (v(b) > v(a) || h(b) < h(a));
+  const y = (t) => m.t + (H - m.t - m.b) * (1 - (t - y0) / (y1 - y0));
+  // Rediscoveries has no better direction on the board, so more counts as better on the chart
+  const d = COL[k].dir || 1;
+  const beats = (b, a) => d * v(b) >= d * v(a) && h(b) <= h(a) && (v(b) !== v(a) || h(b) < h(a));
   const reported = (r) => r.compute?.measured === false;
   const pool = rs.filter((r) => !partial(r) && !reported(r));
   const front = pool.filter((a) => !pool.some((b) => beats(b, a))).sort((a, b) => h(a) - h(b));
-  // Not clearly beaten: every run that beats it is within the 95% interval on SUN + mSUN
-  const near = pool.filter((a) => !front.includes(a) && pool.filter((b) => beats(b, a)).every((b) => v(b) - v(a) < Math.hypot(halfWidth(a, "sun_msun"), halfWidth(b, "sun_msun"))));
+  // Not clearly beaten, every run that beats it is within the 95% interval on that column, so the front line runs through it too
+  const near = pool.filter((a) => !front.includes(a) && pool.filter((b) => beats(b, a)).every((b) => d * (v(b) - v(a)) < Math.hypot(halfWidth(a, k), halfWidth(b, k))));
+  const line = [...front, ...near].sort((a, b) => h(a) - h(b));
   const out = [];
-  for (const t of [0, y1 / 2, y1]) out.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${nf(t, 0)}%</text>`);
+  for (const t of [y0, (y0 + y1) / 2, y1]) out.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${minus(nf(t, 0))}%</text>`);
   for (let e = x0; e <= x1; e++) out.push(`<text x="${x(10 ** e)}" y="${H - m.b + 16}" text-anchor="middle" class="fill-muted text-[11px]">${e < 0 ? (10 ** e).toPrecision(1) : int(10 ** e)}</text>`);
   out.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="var(--line-2)"/>`);
   out.push(`<text x="${m.l + (W - m.l - m.r) / 2}" y="${H - 4}" text-anchor="middle" class="fill-muted text-[12px]">GPU-hours per 10k (log scale)</text>`);
-  out.push(`<text transform="translate(12 ${m.t + (H - m.t - m.b) / 2}) rotate(-90)" text-anchor="middle" class="fill-muted text-[12px]">SUN + mSUN (%)</text>`);
-  out.push(`<path d="M${x(h(front[0]))},${y(v(front[0]))}${front.slice(1).map((r) => ` H${x(h(r))} V${y(v(r))}`).join("")}" fill="none" stroke="var(--brand)" stroke-width="2" stroke-opacity=".5"/>`);
+  out.push(`<text transform="translate(12 ${m.t + (H - m.t - m.b) / 2}) rotate(-90)" text-anchor="middle" class="fill-muted text-[12px]">${esc(COL[k].label)} (%)</text>`);
+  out.push(`<path d="M${x(h(line[0]))},${y(v(line[0]))}${line.slice(1).map((r) => ` H${x(h(r))} V${y(v(r))}`).join("")}" fill="none" stroke="var(--brand)" stroke-width="2" stroke-opacity=".5"/>`);
   // Front labels sit right of the dot, left of it near the right edge, and below it when the previous label is close
   let last = null;
   for (const r of rs) {
     const on = front.includes(r);
     const [cx, cy] = [x(h(r)), y(v(r))];
     const close = near.includes(r);
-    const tip = `${fullName(r)}\nSUN + mSUN ${nf(v(r))}%\n${nf(h(r), 3)} GPU-hours per 10k${on ? "\nOn the front" : close ? "\nClose to the front. Every run that beats it is within the 95% interval on SUN + mSUN." : ""}${reported(r) ? "\nGPU time reported by the submitters and not re-measured, so it stays off the front." : ""}${partial(r) ? "\nFewer attempts than protocol v2 asks for, so it stays off the front." : ""}`;
+    const tip = `${fullName(r)}\n${COL[k].label} ${minus(nf(v(r)))}%\n${nf(h(r), 3)} GPU-hours per 10k${on ? "\nOn the front" : close ? `\nClose to the front. Every run that beats it is within the 95% interval on ${COL[k].label}.` : ""}${reported(r) ? "\nGPU time reported by the submitters and not re-measured, so it stays off the front." : ""}${partial(r) ? "\nFewer attempts than protocol v2 asks for, so it stays off the front." : ""}`;
     const ring = close ? `<circle cx="${cx}" cy="${cy}" r="8" fill="none" stroke="var(--brand)" stroke-width="1.5" stroke-opacity=".6"/>` : "";
     out.push(`<g${tipAttr(tip)}${partial(r) ? ` opacity=".45"` : ""}><circle cx="${cx}" cy="${cy}" r="10" fill="transparent"/>${ring}<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 4}" fill="${on ? "var(--brand)" : "var(--surface)"}" stroke="${on ? "var(--surface)" : "var(--ink-2)"}" stroke-width="${on ? 2 : 1.5}"${reported(r) ? ` stroke-dasharray="2 1.5"` : ""}/></g>`);
   }
-  for (const r of front) {
+  for (const r of line) {
     const [cx, cy] = [x(h(r)), y(v(r))];
     const end = cx > W * 0.75;
     const below = last && cx - last[0] < 140 && Math.abs(cy - last[1]) < 18;
     out.push(`<text x="${cx + (end ? -9 : 9)}" y="${cy + (below ? 16 : -8)}" text-anchor="${end ? "end" : "start"}" class="pointer-events-none fill-ink-2 text-[12px] font-semibold">${esc(S.group === "All" ? fullName(r) : r.model)}</text>`);
     last = [cx, cy + (below ? 24 : 0)];
   }
-  return `<svg viewBox="0 0 ${W} ${H}" class="block h-auto w-full select-none" role="img" aria-label="SUN + mSUN against GPU-hours per 10k">${out.join("")}</svg>`;
+  const pick = `<label class="flex items-center justify-end gap-2 text-[13px] font-semibold text-muted">Y axis<select class="rounded-lg border border-muted/80 bg-surface px-2 py-1 text-[13px] font-semibold text-ink">${ks.map((c) => `<option value="${c}"${c === k ? " selected" : ""}>${esc(COL[c].label)}</option>`).join("")}</select></label>`;
+  return `${pick}<svg viewBox="0 0 ${W} ${H}" class="block h-auto w-full select-none" role="img" aria-label="${esc(COL[k].label)} against GPU-hours per 10k">${out.join("")}</svg>`;
 }
 
 function selectView(id) {
@@ -790,6 +803,8 @@ function selectView(id) {
 // The ranking metric leads every view, so the rank is always explained.
 // Columns no run of a protocol measures, such as the board's Vendi scores under v1, are left out rather than shown as —.
 const measured = (protocol) => (k) => D.runs.some((r) => r.protocol === protocol && r.values[k] != null);
+// A tab with no column measured under the protocol, such as Diversity under v1, is hidden and the board falls back to the overview.
+const hasColumns = (v) => v.id === "overview" || v.columns.some((k) => k !== "sun_msun" && measured(S.proto)(k));
 const viewKeys = (view, rankKey) => [rankKey, ...view.columns.filter((k) => k !== rankKey && measured(S.proto)(k) && !(S.proto === "v2" && S.relax && COL[k].relaxed === "none"))];
 
 // The tab bar's two rows, ranking tabs first, then metric tabs, each with its label and hint.
@@ -811,7 +826,7 @@ function viewFacts(view, keys) {
 const pillClass = (on) => `rounded-full border px-3 py-1 text-[14px] font-semibold ${on ? "border-brand bg-brand-soft text-brand-ink" : "border-line-2 bg-surface text-ink-2 hover:border-brand"}`;
 
 function updateBoard() {
-  if (!D.views.some((v) => v.id === S.view)) S.view = "overview";
+  if (!D.views.some((v) => v.id === S.view && hasColumns(v))) S.view = "overview";
   if (![...D.training_groups, "All"].includes(S.group)) S.group = "MP-20";
   if (S.kind !== "All" && !KINDS.includes(S.kind)) S.kind = "All";
   const view = D.views.find((v) => v.id === S.view);
@@ -847,8 +862,9 @@ function updateBoard() {
     b.setAttribute("aria-selected", on);
     b.tabIndex = on ? 0 : -1;
     const soft = v.id === "overview" && !D.views.find((x) => x.id === S.view).ranking;
-    b.className = `group inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[14px] font-semibold ${on ? "border-brand text-ink" : soft ? "border-line-2 text-ink-2 hover:text-ink" : "border-transparent text-muted hover:text-ink"}`;
+    b.className = `group inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[14px] font-semibold ${on ? "border-brand text-ink" : soft ? "border-line-2 text-ink-2 hover:text-ink" : "border-transparent text-muted hover:text-ink"}${hasColumns(v) ? "" : " hidden"}`;
   }
+  for (const o of $$("#board-view option")) o.hidden = o.disabled = !hasColumns(D.views.find((v) => v.id === o.value));
   $("#board-view").value = view.id;
   $("#board-panel").setAttribute("aria-labelledby", `tab-${view.id}`);
   const tabs = $("[aria-selected=true]", $("#tabs")).closest("[data-row]");
@@ -967,7 +983,7 @@ function markPicked() {
     const on = ids.includes(id);
     tr.classList.toggle("picked", on);
     tr.style.setProperty("--pick", on ? pickColor(slotOf(id)) : "");
-    tr.style.setProperty("--picked", on && !S.own.has(id) ? "transparent" : "");
+    tr.style.setProperty("--picked", on && !S.own.has(id) ? "var(--surface)" : "");
     $("[data-pick]", tr).setAttribute("aria-pressed", on);
   }
   renderTray();
