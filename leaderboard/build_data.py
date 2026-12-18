@@ -224,7 +224,7 @@ VIEWS = [
      ["element", "element_count", "formula_types", "space_group", "prototypes", "site", "size"]),
     ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
      ["hhi_production", "hhi_reserve"]),
-    ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size. The chart puts SUN + mSUN against GPU-hours per 10k for the runs shown, and the Y axis menu swaps in another column of the SUN + mSUN tab. Filled runs are on the front, where no other run is both better on that column and uses fewer GPU-hours. A ring marks runs beaten only within the 95% interval, which SUN + mSUN and the three ranking tabs have. Dashed runs report their own GPU time and stay off the front, as do greyed runs with fewer attempts.",
+    ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size. The chart puts SUN + mSUN against GPU-hours per 10k for the runs shown, and the Y axis menu swaps in another column of the SUN + mSUN tab. Filled runs are on the front, where no other run is both better on that column and uses fewer GPU-hours, and for Rediscoveries more counts as better. A ring marks runs beaten only within the 95% interval, which SUN + mSUN and the three ranking tabs have, and the front line runs through them too. Dashed runs report their own GPU time and stay off the front, as do greyed runs with fewer attempts.",
      ["gpu_hours", "batch", "peak_vram", "gb_hours"]),
 ]
 

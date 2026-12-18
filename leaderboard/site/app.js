@@ -742,7 +742,7 @@ function renderBoard() {
 // A column of the SUN + mSUN tab, SUN + mSUN unless the reader picks another, against GPU-hours per 10k for the runs shown, following the Raw | Relaxed switch.
 // A run is on the front when no other run is both better on that column and uses fewer GPU-hours.
 function computeChart(runs) {
-  const ks = viewKeys(D.views.find((x) => x.id === "overview"), "sun_msun").filter((c) => COL[c].dir && COL[c].unit === "%");
+  const ks = viewKeys(D.views.find((x) => x.id === "overview"), "sun_msun").filter((c) => COL[c].unit === "%" && c !== "drop_2500");
   const k = ks.includes(S.cy) ? S.cy : "sun_msun";
   const rs = runs.filter((r) => r.values.gpu_hours > 0 && Number.isFinite(r.values[k]));
   if (!rs.length) return "";
@@ -756,31 +756,33 @@ function computeChart(runs) {
   const y1 = Math.max(y0 + 10, Math.ceil(Math.max(...rs.map(v)) / 10) * 10, 0);
   const x = (t) => m.l + ((Math.log10(t) - x0) / (x1 - x0)) * (W - m.l - m.r);
   const y = (t) => m.t + (H - m.t - m.b) * (1 - (t - y0) / (y1 - y0));
-  const d = COL[k].dir;
+  // Rediscoveries has no better direction on the board, so more counts as better on the chart
+  const d = COL[k].dir || 1;
   const beats = (b, a) => d * v(b) >= d * v(a) && h(b) <= h(a) && (v(b) !== v(a) || h(b) < h(a));
   const reported = (r) => r.compute?.measured === false;
   const pool = rs.filter((r) => !partial(r) && !reported(r));
   const front = pool.filter((a) => !pool.some((b) => beats(b, a))).sort((a, b) => h(a) - h(b));
-  // Not clearly beaten: every run that beats it is within the 95% interval on SUN + mSUN
+  // Not clearly beaten, every run that beats it is within the 95% interval on that column, so the front line runs through it too
   const near = pool.filter((a) => !front.includes(a) && pool.filter((b) => beats(b, a)).every((b) => d * (v(b) - v(a)) < Math.hypot(halfWidth(a, k), halfWidth(b, k))));
+  const line = [...front, ...near].sort((a, b) => h(a) - h(b));
   const out = [];
   for (const t of [y0, (y0 + y1) / 2, y1]) out.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t)}" text-anchor="end" dominant-baseline="central" class="fill-muted text-[11px]">${minus(nf(t, 0))}%</text>`);
   for (let e = x0; e <= x1; e++) out.push(`<text x="${x(10 ** e)}" y="${H - m.b + 16}" text-anchor="middle" class="fill-muted text-[11px]">${e < 0 ? (10 ** e).toPrecision(1) : int(10 ** e)}</text>`);
   out.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="var(--line-2)"/>`);
   out.push(`<text x="${m.l + (W - m.l - m.r) / 2}" y="${H - 4}" text-anchor="middle" class="fill-muted text-[12px]">GPU-hours per 10k (log scale)</text>`);
   out.push(`<text transform="translate(12 ${m.t + (H - m.t - m.b) / 2}) rotate(-90)" text-anchor="middle" class="fill-muted text-[12px]">${esc(COL[k].label)} (%)</text>`);
-  out.push(`<path d="M${x(h(front[0]))},${y(v(front[0]))}${front.slice(1).map((r) => ` H${x(h(r))} V${y(v(r))}`).join("")}" fill="none" stroke="var(--brand)" stroke-width="2" stroke-opacity=".5"/>`);
+  out.push(`<path d="M${x(h(line[0]))},${y(v(line[0]))}${line.slice(1).map((r) => ` H${x(h(r))} V${y(v(r))}`).join("")}" fill="none" stroke="var(--brand)" stroke-width="2" stroke-opacity=".5"/>`);
   // Front labels sit right of the dot, left of it near the right edge, and below it when the previous label is close
   let last = null;
   for (const r of rs) {
     const on = front.includes(r);
     const [cx, cy] = [x(h(r)), y(v(r))];
     const close = near.includes(r);
-    const tip = `${fullName(r)}\n${COL[k].label} ${minus(nf(v(r)))}%\n${nf(h(r), 3)} GPU-hours per 10k${on ? "\nOn the front" : close ? "\nClose to the front. Every run that beats it is within the 95% interval on ${COL[k].label}." : ""}${reported(r) ? "\nGPU time reported by the submitters and not re-measured, so it stays off the front." : ""}${partial(r) ? "\nFewer attempts than protocol v2 asks for, so it stays off the front." : ""}`;
+    const tip = `${fullName(r)}\n${COL[k].label} ${minus(nf(v(r)))}%\n${nf(h(r), 3)} GPU-hours per 10k${on ? "\nOn the front" : close ? `\nClose to the front. Every run that beats it is within the 95% interval on ${COL[k].label}.` : ""}${reported(r) ? "\nGPU time reported by the submitters and not re-measured, so it stays off the front." : ""}${partial(r) ? "\nFewer attempts than protocol v2 asks for, so it stays off the front." : ""}`;
     const ring = close ? `<circle cx="${cx}" cy="${cy}" r="8" fill="none" stroke="var(--brand)" stroke-width="1.5" stroke-opacity=".6"/>` : "";
     out.push(`<g${tipAttr(tip)}${partial(r) ? ` opacity=".45"` : ""}><circle cx="${cx}" cy="${cy}" r="10" fill="transparent"/>${ring}<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 4}" fill="${on ? "var(--brand)" : "var(--surface)"}" stroke="${on ? "var(--surface)" : "var(--ink-2)"}" stroke-width="${on ? 2 : 1.5}"${reported(r) ? ` stroke-dasharray="2 1.5"` : ""}/></g>`);
   }
-  for (const r of front) {
+  for (const r of line) {
     const [cx, cy] = [x(h(r)), y(v(r))];
     const end = cx > W * 0.75;
     const below = last && cx - last[0] < 140 && Math.abs(cy - last[1]) < 18;
