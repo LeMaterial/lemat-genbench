@@ -61,6 +61,12 @@ PACKAGE = LOCAL / "materialite_samples_v1"
 RESCORED = LOCAL / "rescored_package"
 # Substitution-free SUN, ×-SUN and structure types of each run, as {<submission_id>: {"raw": {...}, "relaxed": {...}}}
 NOVELTY = LOCAL / "novelty_scores.json"
+NOVELTY_RANKINGS = {
+    "sf_sun": "sun_msun_sf",
+    "shuffles": "sf_shuffles",
+    "x_sun": "sun_msun_cross",
+    "structure_types": "sun_msun_prototypes",
+}
 # What the preset tabs read from each package set, one JSON per set, filled on the set's first build (tab_terms)
 TABS = LOCAL / "tabs"
 TRAINING_SPLITS = {"MP-20": LOCAL / "training/mp_20", "Alex-MP-20": LOCAL / "training/alex_mp_20"}  # train.csv, val.csv
@@ -1005,9 +1011,16 @@ def rediscovered(n, terms):
     return out
 
 
-def novelty_scores(sid, modes):
-    """SF-SUN, ×-SUN and structure types of one run from NOVELTY, with the share of (m)SUN that SF-SUN drops."""
-    for mode, scores in read_optional_json(NOVELTY).get(sid, {}).items():
+def novelty_scores(sid, modes, rankings=None):
+    """SF-SUN, ×-SUN and unique prototypes of one run, with the share of (m)SUN that SF-SUN drops.
+
+    They come from the run's own summary, unless NOVELTY has the run.
+    """
+    own = {
+        mode: {name: round(ranks[key], 2) for name, key in NOVELTY_RANKINGS.items() if ranks.get(key) is not None}
+        for mode, ranks in (rankings or {}).items()
+    }
+    for mode, scores in read_optional_json(NOVELTY).get(sid, own).items():
         values = modes[mode]["values"]
         values.update(scores)
         if values["sun_msun"] and scores.get("sf_sun") is not None:
@@ -1236,7 +1249,7 @@ def build_v2_run(sub, models, v1_papers, fields):
     note = (sub.get("training_set_note") or "").strip()
     training = [] if kind else [label] if label else [note.split(" (")[0]]
     checkpoint = sub.get("checkpoint_url") or meta.get("checkpoint")
-    sampled_by = {"sampled_pretrained": "benchmark", "sampled_own_training": "benchmark", "sampled_own_model": "benchmark" if checkpoint else "submitter"}.get(source)
+    sampled_by = {"sampled_pretrained": "benchmark", "sampled_own_training": "benchmark", "sampled_own_model": "benchmark" if checkpoint else "submitter", "submitted": "submitter"}.get(source)
     sampling = re.sub(r"^ours; ", "", sub.get("sampling_note") or "") or None
     measured_compute = read_optional_json(COMPUTE).get(sub["run_name"], {})
     measured_seconds = number(measured_compute.get("gpu_seconds_per_1000"))
@@ -1281,11 +1294,14 @@ def build_v2_run(sub, models, v1_papers, fields):
         "code": sub.get("code_url") or meta.get("code"),
         "checkpoint": checkpoint,
         "sampled_by": sampled_by,
-        "family": None if kind else meta.get("family"),
-        "post_training": None if kind else meta.get("post_training", "none"),
-        "post_training_note": meta.get("post_training_note"),
+        "family": None if kind else meta.get("family") or sub.get("family"),
+        "post_training": None if kind else meta.get("post_training") or sub.get("post_training") or "none",
+        "post_training_note": meta.get("post_training_note") or sub.get("post_training_note"),
         "protocol": "v2",
-        "sampling": None if kind else {"note": sampling, "raw": bool(sub.get("raw"))},
+        "sampling": None if kind else {
+            "note": sampling, "raw": bool(sub.get("raw")),
+            **{k: sub[k] for k in ("n_drawn", "rejection_filter") if sub.get(k) is not None},
+        },
         "compute": {**timing, **extra} or None,
         "structures": {"visibility": visibility(sub)},
         "prerelaxed": False,
@@ -1324,7 +1340,7 @@ def build_v2_run(sub, models, v1_papers, fields):
     if terms and (why := "no structures.parquet" if df is None else tab_check(df, terms)):
         SKIPPED[sid] = why
         terms = None
-    novelty_scores(sid, modes)
+    novelty_scores(sid, modes, sub.get("rankings"))
     if terms:
         for mode, v in rediscovered(len(df), terms).items():
             modes[mode]["values"].update(v)

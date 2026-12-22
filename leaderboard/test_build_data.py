@@ -259,6 +259,22 @@ def test_novelty_scores_join_the_run_with_the_share_they_drop(monkeypatch, tmp_p
     assert modes["relaxed"]["values"] == {"sun_msun": 20.0, "sf_sun": 15.0, "x_sun": 5.0, "sf_sun_drop": -25.0}
 
 
+def test_a_scored_submission_brings_its_own_novelty_scores_and_disclosures(monkeypatch, tmp_path):
+    monkeypatch.setattr(build_data, "NOVELTY", tmp_path / "missing.json")
+    ranks = {"sun_msun_sf": 0.0149, "sf_shuffles": 25.0, "sun_msun_cross": 0.01, "sun_msun_prototypes": 0.0123}
+    run = build_v2_run({
+        "n_attempts": 10_000, "submission_id": "s", "run_name": "s", "model_name": "New", "training_set": "mp-20",
+        "sample_source": "submitted", "raw": True, "timestamp": "20261222_120000", "folder": tmp_path,
+        "family": "flow", "post_training": "rl", "post_training_note": "GRPO",
+        "n_drawn": 12_000, "rejection_filter": "valid charges",
+        "relaxed_sun": 0.0001, "relaxed_msun": 0.0001, "rankings": {"relaxed": ranks},
+    }, {}, {}, {k: {"key": f"relaxed_{k}", "models": {}} for k in ("sun", "msun")})
+    values = run["modes"]["relaxed"]["values"]
+    assert (values["sf_sun"], values["shuffles"], values["x_sun"], values["structure_types"]) == (0.01, 25.0, 0.01, 0.01)
+    assert (run["family"], run["post_training"], run["sampled_by"], run["tier"]) == ("flow", "rl", "submitter", "samples")
+    assert run["sampling"] == {"note": None, "raw": True, "n_drawn": 12_000, "rejection_filter": "valid charges"}
+
+
 def test_novelty_lost_counts_raw_discoveries_once():
     # Attempt 3 loses its novelty on two of three relaxations, attempt 5 is not a discovery
     terms = {"hits": {"raw": [0, 1, 2, 3, 4]}, "lost": [0, 0, 0, 2 / 3, 0, 1]}
