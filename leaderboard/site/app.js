@@ -1594,9 +1594,9 @@ function lib(name) {
 
 const PROTOCOL_N = 10000;
 const FIELD_GROUPS = [
-  ["Route", ""],
+  ["Route", "Both routes get the same scores. Adding the script earns the ⭐."],
   ["Model", ""],
-  ["Provenance", "With public weights in Checkpoint, a structures-only run is marked 🔓 Open checkpoint. Without them it is marked 🔒 Structures only. A run submitted with a script is marked ⭐ Checked in either case."],
+  ["Provenance", "Sending structures only? A link to public weights changes the mark from 🔒 to 🔓."],
   ["Sampling", ""],
   ["Publication", "The results and every field except the email and the recipe link are published with the run."],
   ["Attestations", "Both are required."],
@@ -1606,8 +1606,8 @@ const FIELDS = {
   route: {
     group: "Route", type: "enum", values: ["script", "structures"], required: true, label: "Route",
     choices: {
-      script: ["Structures and a script", "The structures are submitted with the script that generated them. LeMat-GenBench reruns a few batches under its own seed, checks that they match the submitted structures and measures memory and GPU-hours. A private model may provide a private image that is used only for this check.", "⭐ Checked"],
-      structures: ["Structures only", "The structures are scored in the same way, but they cannot be checked against the model and no compute is reported.", "🔓 Open checkpoint or 🔒 Structures only"],
+      script: ["Structures and a script", "Send your structures with the script that made them. We rerun a few batches to check that they match, and measure GPU time and memory for you. If your model is private, send a private image and we'll use it only for this check.", "⭐ Checked, once the rerun matches"],
+      structures: ["Structures only", "Send your structures and you're done. They are scored and ranked like any other run, but we can't check them against your model or measure its compute.", "🔓 Open checkpoint if your weights are public, 🔒 Structures only if not"],
     },
   },
   recipe_url: { group: "Route", type: "url", when: [(m) => m.route === "script", "with route: script"], forbid: true, label: "Recipe link", hint: "A public repository or archive, or a private repository or image shared with LeMat-GenBench. The link is never published.", placeholder: "https://github.com/…" },
@@ -1855,7 +1855,7 @@ function renderSubmit() {
   const choice = (k, f) =>
     `<div data-field class="text-[13px] font-semibold text-ink-2 sm:col-span-2">${f.label === f.group ? "" : `${esc(f.label)}${star(f)}`}<div class="mt-1 grid gap-2 sm:grid-cols-2">${f.values
       .map(
-        (v, i) => `<label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line-2 p-3 font-normal has-[:checked]:border-brand has-[:checked]:bg-brand-soft"><input type="radio" name="${k}" value="${v}"${i ? "" : " checked"} class="mt-1 shrink-0 accent-brand"><span><span class="font-semibold text-ink">${esc(f.choices[v][0])}</span><br><span class="text-[13px] text-ink-2">${esc(f.choices[v][1])}</span>${f.choices[v][2] ? `<span class="mt-2 block text-[12px] font-semibold text-brand-ink">Marked ${esc(f.choices[v][2])}</span>` : ""}</span></label>`,
+        (v, i) => `<label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line-2 p-3 font-normal has-[:checked]:border-brand has-[:checked]:bg-brand-soft"><input type="radio" name="${k}" value="${v}"${i ? "" : " checked"} class="mt-1 shrink-0 accent-brand"><span><span class="font-semibold text-ink">${esc(f.choices[v][0])}</span><br><span class="text-[13px] text-ink-2">${esc(f.choices[v][1])}</span>${f.choices[v][2] ? `<span class="mt-2 block text-[12px] font-semibold text-brand-ink">${esc(f.choices[v][2])}</span>` : ""}</span></label>`,
       )
       .join("")}</div></div>`;
   const wide = ["family_note", "post_training_note", "recipe_url", "rejection_filter", "training_set_note"];
@@ -1867,7 +1867,12 @@ function renderSubmit() {
       : `<label data-field class="block text-[13px] font-semibold text-ink-2${wide.includes(k) ? " sm:col-span-2" : ""}">${esc(f.label)}${star(f)}${control(k, f)}${hint(f)}</label>`;
   // What the linked script must do, shown under the Route choice while it is script.
   const RECIPE = `<div id="recipe-note" class="mt-3 rounded-xl bg-raised p-4 text-[13px] text-ink-2">
-        <p>The script is either a Dockerfile, or <code>setup.sh</code> and <code>generate.sh</code> for a Linux machine with one GPU. <code>setup.sh</code> installs the environment and downloads the weights. <code>generate.sh</code> takes the number of attempts, the seed and the batch size, and writes <code>structures.csv</code> without network access. A Dockerfile performs the same steps in its build and its run command. Any rejection filter is applied inside the script.</p>
+        <p>Link a Dockerfile, or these two files for a Linux machine with one GPU:</p>
+        <ul class="mt-1.5 list-disc space-y-1 pl-5">
+          <li><code class="text-ink">setup.sh</code> installs everything and downloads the weights.</li>
+          <li><code class="text-ink">generate.sh</code> writes <code>structures.csv</code>, without network access. It takes the number of attempts, the seed and the batch size.</li>
+        </ul>
+        <p class="mt-1.5">If you use a rejection filter, apply it inside the script. The command looks like this:</p>
         <pre class="mt-3 overflow-x-auto rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[13px] text-ink">generate --n ${PROTOCOL_N} --seed 0 --batch-size 256 --out structures.csv</pre>
       </div>`;
   const fieldsets = FIELD_GROUPS.map(
