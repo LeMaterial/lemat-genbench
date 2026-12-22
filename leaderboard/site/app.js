@@ -71,8 +71,6 @@ const LINK_ICON = {
   Checkpoint: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
   Structures: '<circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><circle cx="12" cy="12" r="2.2"/><path d="m7.8 7.8 2.4 2.4M16.2 7.8l-2.4 2.4M7.8 16.2l2.4-2.4M16.2 16.2l-2.4-2.4"/>',
 };
-const MINUS_ICON = '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>';
-const VIEW_ICON = { composition: MINUS_ICON, symmetry: MINUS_ICON, chemistry: MINUS_ICON };
 const icon = (paths, cls = "link-icon") =>
   `<svg viewBox="0 0 24 24" width="16" height="16" class="${cls}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const GITHUB_ICON = '<span class="link-icon link-icon-github" aria-hidden="true"></span>';
@@ -664,11 +662,8 @@ function renderBoard() {
   <div class="mt-6 border-b border-line max-sm:-mx-4 max-sm:mt-3">
     <div role="tablist" aria-label="View" id="tabs" data-row class="-mb-px flex items-end overflow-x-auto max-sm:px-2 max-sm:[scrollbar-width:none]">
       ${TAB_GROUPS.map(([label, hint, ranking], i) => {
-        const buttons = D.views.filter((v) => !!v.ranking === ranking).map((v) => {
-          const paths = VIEW_ICON[v.id];
-          const mark = paths ? icon(paths, "hidden size-3.5 shrink-0 group-aria-selected:text-brand-ink lg:block") : "";
-          return `<button type="button" role="tab" id="tab-${v.id}" aria-controls="board-panel" data-view="${v.id}">${mark}${v.label}</button>`;
-        }).join("");
+        const buttons = D.views.filter((v) => !!v.ranking === ranking)
+          .map((v) => `<button type="button" role="tab" id="tab-${v.id}" aria-controls="board-panel" data-view="${v.id}">${v.label}</button>`).join("");
         return `<div role="presentation" class="flex shrink-0 flex-col${i ? " ml-2 border-l border-line pl-2" : ""}"><span role="presentation" class="cursor-help self-start px-3 pb-1 text-[11px] max-sm:hidden font-semibold uppercase tracking-wider text-muted"${tipAttr(`${label}\n${hint[0].toUpperCase()}${hint.slice(1)}.`)}>${label}</span><div role="presentation" class="flex gap-1">${buttons}</div></div>`;
       }).join("")}
     </div>
