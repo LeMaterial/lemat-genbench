@@ -18,6 +18,7 @@ share does not, unless the fault is marked as permanent.
 import json
 import multiprocessing
 import os
+import pickle
 from copy import deepcopy
 
 import numpy as np
@@ -50,6 +51,7 @@ from stage_fakes import (
 )
 
 from lemat_genbench.batched import stage
+from lemat_genbench.batched.checkpoint import Checkpoint
 from lemat_genbench.preprocess import multi_mlip_preprocess
 from lemat_genbench.preprocess.multi_mlip_preprocess import (
     MultiMLIPStabilityPreprocessor,
@@ -834,3 +836,53 @@ def test_normal_pool_resumes_after_resolving_held_structures(
     assert len(result.warnings) == (1 if failure == "culprit" else 0)
     assert len([m for m in messages if "Startup self-check" in m]) == 1
     assert multiprocessing.active_children() == []
+
+
+def test_restarted_run_continues_from_its_checkpoint(fakes, tmp_path, monkeypatch):
+    structures = make_structures()
+    reference = run(deepcopy(structures), "per_structure")
+    checkpoint = tmp_path / "checkpoint"
+    monkeypatch.setattr(MultiMLIPStabilityPreprocessor, "checkpoint", checkpoint)
+    calls = []
+
+    def pass_or_stop(*args):
+        calls.append(args[1])
+        if len(calls) == 3:
+            raise KeyboardInterrupt  # stopped before the third model
+        return model_pass(*args)
+
+    model_pass = stage._run_model_pass
+    monkeypatch.setattr(stage, "_run_model_pass", pass_or_stop)
+    with pytest.raises(KeyboardInterrupt):
+        run(deepcopy(structures), "batched")
+
+    # Cut off the last entry of the second model, as a kill in the middle of a write does.
+    [first] = checkpoint.glob(f"{MLIPS[0]}-*.pkl")
+    [second] = checkpoint.glob(f"{MLIPS[1]}-*.pkl")
+    kept = {p.name: count_entries(p) for p in (first, second)}
+    assert 1 < kept[second.name] < len(structures), "failed structures must not be kept"
+    second.write_bytes(second.read_bytes()[:-20])
+
+    monkeypatch.setattr(stage, "_run_model_pass", model_pass)
+    result = run(deepcopy(structures), "batched")
+    assert_same_results(reference, result)
+    retried = {name: 0 for name in MLIPS}
+    for path in set(checkpoint.glob("*.pkl")) - {first, second}:
+        retried[path.name.split("-")[0]] += count_entries(path)
+    assert retried[MLIPS[0]] == 0 and retried[MLIPS[1]] == 1 and retried[MLIPS[2]] > 1
+
+    # Other settings must not reuse any of it.
+    config = MultiMLIPStabilityPreprocessorConfig(
+        name="other", description="", n_jobs=1, execution_mode="batched",
+        relaxation_config={"fmax": 0.02, "steps": STEPS + 1},
+    )
+    assert Checkpoint(checkpoint, MLIPS[0], config, "linprog").load(structures) == {}
+
+
+def count_entries(path):
+    entries = 0
+    with path.open("rb") as file:
+        while file.peek(1):
+            pickle.load(file)
+            entries += 1
+    return entries

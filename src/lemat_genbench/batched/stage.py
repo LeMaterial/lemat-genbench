@@ -17,6 +17,7 @@ from pymatgen.io.ase import AseAtomsAdaptor
 
 from lemat_genbench.batched import models as batched_models
 from lemat_genbench.batched import relaxer
+from lemat_genbench.batched.checkpoint import Checkpoint
 from lemat_genbench.batched.memory import MemoryBudget, memory_error
 from lemat_genbench.models.base import (
     get_formation_energy_per_atom_from_total_energy,
@@ -548,25 +549,38 @@ def _size_pass(device_memory, structures, name, settings):
     return workers, (fraction, budget, workers)
 
 
-def _run_model_pass(structures, name, config, warnings, hull_method):
+def _run_model_pass(
+    structures, name, config, warnings, hull_method, done=None, save=None
+):
+    """One model over every structure that is not in done, the results of an earlier run by index.
+
+    save(index, result) is called for each structure once all its phases succeeded.
+    """
     start = time.monotonic()
+    done = done or {}
+    if len(done) == len(structures):
+        logger.info(f"[{name}] All {len(done)} structures were finished by an earlier run")
+        return [done[index] for index in range(len(structures))]
+    if done:
+        logger.info(f"[{name}] {len(done)}/{len(structures)} structures were finished by an earlier run")
     settings = config.batched
-    n_workers = min(settings["workers_per_model"], len(structures))
+    n_workers = min(settings["workers_per_model"], len(structures) - len(done))
     # Independent queues let workers request enabled phases in any order.
     phases = ["single_point"]
     if config.extract_embeddings:
         phases.append("embedding")
     if config.relax_structures:
         phases.append("relaxation")
-    pending = {phase: deque(range(len(structures))) for phase in phases}
+    todo = [index for index in range(len(structures)) if index not in done]
+    pending = {phase: deque(todo) for phase in phases}
     deferred = {phase: {} for phase in phases}
     outcomes = {phase: {} for phase in phases}
     # Keep the first cause for each missing phase/quantity and emit it once,
     # after retries and any whole-model drops have reached their final outcome.
     failures = {}
-    completed = dict.fromkeys(phases, 0)
+    completed = dict.fromkeys(phases, len(done))
     next_progress = dict.fromkeys(phases, 10)
-    results = [{} for _ in structures]
+    results = [done.get(index, {}) for index in range(len(structures))]
     context = multiprocessing.get_context(START_METHOD)
     workers = []
     unattributed_deaths = relaxation_errors = request_caps = 0
@@ -582,6 +596,26 @@ def _run_model_pass(structures, name, config, warnings, hull_method):
     assignment = None
     final = False
     hull_warmed = False
+
+    fields_by_phase = {
+        "single_point": ("energy", "forces"),
+        "embedding": ("node_embeddings", "graph_embedding"),
+        "relaxation": ("relaxed_structure", "relaxation_energy"),
+    }
+
+    def missing_fields(index, phase):
+        return [key for key in fields_by_phase[phase] if results[index].get(key) is None]
+
+    def save_if_complete(index):
+        # A structure with any failure is left out, so a restarted run tries it again.
+        result = results[index]
+        if (
+            all(index in outcomes[p] and not missing_fields(index, p) for p in phases)
+            and isfinite(result["energy"])
+            and not result.get("relaxation_failed")
+            and not any(failed == index for failed, _ in failures)
+        ):
+            save(index, result)
 
     def report(index, quantity, error, is_memory=False, after_retry=False):
         failures.setdefault(
@@ -879,6 +913,8 @@ def _run_model_pass(structures, name, config, warnings, hull_method):
                                         hull_method,
                                     )
                         completed[phase] += 1
+                        if save:
+                            save_if_complete(index)
                         percent = 100 * completed[phase] // len(structures)
                         if percent >= next_progress[phase]:
                             logger.info(
@@ -930,14 +966,10 @@ def _run_model_pass(structures, name, config, warnings, hull_method):
             f"[{name}] Startup self-check skipped (no worker completed the comparison)."
         )
 
-    fields_by_phase = {
-        "single_point": ("energy", "forces"),
-        "embedding": ("node_embeddings", "graph_embedding"),
-        "relaxation": ("relaxed_structure", "relaxation_energy"),
-    }
-    for index, result in enumerate(results):
+    for index in todo:
+        result = results[index]
         for phase in phases:
-            missing = [key for key in fields_by_phase[phase] if result.get(key) is None]
+            missing = missing_fields(index, phase)
             if not missing and not (
                 phase == "relaxation" and result.get("relaxation_failed")
             ):
@@ -973,7 +1005,7 @@ def _run_model_pass(structures, name, config, warnings, hull_method):
     log = logger.warning if deferred_count or lost else logger.info
     log(
         f"[{name}] Batched pass: {n_workers} workers, {elapsed:.2f}s, "
-        f"{len(structures) / elapsed:.2f} structures/s, "
+        f"{len(todo) / elapsed:.2f} structures/s, "
         f"{relaxation_errors} relaxation errors, {request_caps} max_requests hits, "
         f"out-of-memory errors: {oom_errors['single_point']} single points, "
         f"{oom_errors['embedding']} embeddings, {oom_errors['relaxation']} relaxations; "
@@ -989,6 +1021,8 @@ def run_batched_stage(
     config: multi.MultiMLIPStabilityPreprocessorConfig,
     *,
     hull_method=None,
+    checkpoint=None,
+    on_batch=None,
 ) -> PreprocessorResult:
     """Evaluate one model at a time, then apply the shared property merge in order.
 
@@ -1002,6 +1036,10 @@ def run_batched_stage(
     sized worker pool and configured batches resume. Repeated unattributed deaths
     stop the run. Empty input starts no processes and loads no models. The hull method
     keyword overrides LEMAT_HULL_METHOD; the batched default is linprog.
+
+    With a checkpoint directory, each structure is written there as soon as a model
+    has finished it, and a later run with the same settings skips it. on_batch
+    receives the structures merged so far after each model.
     """
     start = time.monotonic()
     mlip_results = [{} for _ in structures]
@@ -1017,10 +1055,31 @@ def run_batched_stage(
         )
     if structures:
         for name in config.mlip_names:
-            results = _run_model_pass(structures, name, config, warnings, hull_method)
+            if checkpoint is None:
+                results = _run_model_pass(structures, name, config, warnings, hull_method)
+            else:
+                with Checkpoint(checkpoint, name, config, hull_method) as kept:
+                    results = _run_model_pass(
+                        structures, name, config, warnings, hull_method,
+                        kept.load(structures), kept.save,
+                    )
             for combined, result in zip(mlip_results, results):
                 combined[name] = result
-    processed, failed = [], []
+            if on_batch and name != config.mlip_names[-1]:
+                on_batch(_merged(structures, mlip_results, config)[0])
+    processed, failed, merge_warnings = _merged(structures, mlip_results, config)
+    return PreprocessorResult(
+        processed_structures=processed,
+        config=config,
+        computation_time=time.monotonic() - start,
+        n_input_structures=len(structures),
+        failed_indices=failed,
+        warnings=warnings + merge_warnings,
+    )
+
+
+def _merged(structures, mlip_results, config):
+    processed, failed, warnings = [], [], []
     for index, (structure, results) in enumerate(zip(structures, mlip_results)):
         try:
             processed.append(multi._merge_mlip_results(deepcopy(structure), results))
@@ -1030,11 +1089,4 @@ def run_batched_stage(
             logger.warning(
                 f"Failed to process structure {index} for {config.name}", exc_info=True
             )
-    return PreprocessorResult(
-        processed_structures=processed,
-        config=config,
-        computation_time=time.monotonic() - start,
-        n_input_structures=len(structures),
-        failed_indices=failed,
-        warnings=warnings,
-    )
+    return processed, failed, warnings
