@@ -36,13 +36,13 @@
           </a>
         </div>
         <div class="flex min-h-11 items-center justify-between px-2.5 text-ink-2 max-lg:mt-1 max-lg:border-t max-lg:border-line max-lg:pt-1 lg:contents max-lg:[&_button]:px-3 max-lg:[&_button]:py-1.5"><span class="lg:hidden">Benchmark version</span>
-        <div id="proto" role="group" aria-label="Benchmark version" class="ml-1 inline-flex items-center gap-0.5 rounded-md border border-line-2 p-0.5 text-[13px] font-semibold" data-tip="Benchmark version&#10;v2: 10,000 raw attempts per run, relaxed by the benchmark.&#10;v1: 2,500 structures, raw or pre-relaxed: the runs of the current leaderboard.&#10;Each version is ranked on its own.">
-          <button type="button" data-proto="v2" aria-pressed="true" class="rounded px-1.5 py-0.5">v2</button>
-          <button type="button" data-proto="v1" aria-pressed="false" class="rounded px-1.5 py-0.5">v1</button>
+        <div id="proto" role="group" aria-label="Benchmark version" class="ml-1 inline-flex items-center gap-0.5 rounded-md border border-line-2 p-0.5 text-[13px] font-semibold" data-tip="Benchmark version&#10;Current: 10,000 raw structures per run, relaxed by the benchmark.&#10;Previous: 2,500 structures per run, raw or pre-relaxed.&#10;Each version has its own ranking.">
+          <button type="button" data-proto="v2" aria-pressed="true" class="rounded px-1.5 py-0.5">Current</button>
+          <button type="button" data-proto="v1" aria-pressed="false" class="rounded px-1.5 py-0.5">Previous</button>
         </div>
         </div>
         <div class="flex min-h-11 items-center justify-between px-2.5 text-ink-2 max-lg:has-[>.hidden]:hidden lg:contents max-lg:[&_button]:px-3 max-lg:[&_button]:py-1.5"><span class="lg:hidden">Structures scored</span>
-        <div id="relax" role="group" aria-label="Structures scored" class="ml-1 inline-flex items-center gap-0.5 rounded-md border border-line-2 p-0.5 text-[13px] font-semibold" data-tip="Structures scored&#10;Relaxed: ORB, MACE and UMA each relax every structure and judge their own result; the board shows the mean of the three.&#10;Raw: the structures as submitted, before relaxation.&#10;v2 only.">
+        <div id="relax" role="group" aria-label="Structures scored" class="ml-1 inline-flex items-center gap-0.5 rounded-md border border-line-2 p-0.5 text-[13px] font-semibold" data-tip="Structures scored&#10;Relaxed: ORB, MACE and UMA each relax every structure and judge their own result; the board shows the mean of the three.&#10;Raw: the structures as submitted, before relaxation.">
           <button type="button" data-relax="relaxed" aria-pressed="true" class="rounded px-1.5 py-0.5">Relaxed</button>
           <button type="button" data-relax="raw" aria-pressed="false" class="rounded px-1.5 py-0.5">Raw</button>
         </div>
@@ -57,6 +57,13 @@
     </div>
   </header>
 
+  <div class="border-b border-line bg-brand-soft text-ink">
+    <p class="site-container py-2 text-[13px]">
+      <span id="switch-date">The <a href="https://huggingface.co/spaces/LeMaterial/LeMat-GenBench" class="font-semibold">previous leaderboard</a> stays the default until <strong class="font-bold">January 3, 2027</strong>, when this one takes over.</span>
+      New submissions are 10,000 raw structures. Already on the board? <a href="#/submit" class="font-semibold">Submit your model again</a> and we'll rescore it.
+    </p>
+  </div>
+
   <div class="border-b border-line bg-warn-bg text-warn-ink">
     <p class="site-container py-2 text-[13px]">
       <strong class="font-bold">Local LeMat-GenBench preview.</strong>
@@ -70,7 +77,7 @@
     <div class="site-container flex flex-wrap items-center gap-x-5 gap-y-1 py-6 text-[13px] text-muted">
       <span>LeMat-GenBench by <a href="https://lematerial.org" class="font-semibold">LeMaterial</a></span>
       <span>With contributions from <a href="https://stases.github.io/" class="font-semibold">Tin Hadži Veljković</a> and <a href="https://github.com/C-Bone-UCL" class="font-semibold">Cyprien Bone</a></span>
-      <a href="https://huggingface.co/spaces/LeMaterial/LeMat-GenBench" class="inline-flex items-center gap-1.5"><img src="icons/hugging-face.svg" width="16" height="16" alt="" class="link-icon">Current leaderboard</a>
+      <a href="https://huggingface.co/spaces/LeMaterial/LeMat-GenBench" class="inline-flex items-center gap-1.5"><img src="icons/hugging-face.svg" width="16" height="16" alt="" class="link-icon">Previous leaderboard</a>
       <a href="https://huggingface.co/spaces/LeMaterial/LeMat-GenBench/discussions" class="font-semibold">Question?</a>
     </div>
   </footer>
