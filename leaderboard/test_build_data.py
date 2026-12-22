@@ -47,12 +47,12 @@ def test_board_builds_without_operator_inputs(monkeypatch, tmp_path):
     assert run["modes"]["relaxed"]["counts"]["sun"] == pytest.approx(1)
     # Each tab ranks by its own headline, and the slider score is gone
     ranks = {v["id"]: v["rank"] for v in snapshot["views"]}
-    assert (ranks["overview"], ranks["chemistry"], ranks["composition"]) == ("sun_msun", "novel_chemistry", "composition")
+    assert (ranks["overview"], ranks["chemistry"], ranks["composition"]) == ("sun_msun", "sf_sun", "composition")
     assert "score" not in snapshot and "score" not in run["values"] and "se" not in run
     # A Raw-only column is left out under Relaxed, even when the board computes it
     assert {c["key"]: c["relaxed"] for c in snapshot["columns"]}["novelty_lost"] == "none"
-    # Every tab says what it compares against
-    assert all(v["ref"] for v in snapshot["views"])
+    # Every tab opens with one short sentence
+    assert all(0 < len(v["description"]) <= 100 for v in snapshot["views"])
 
 
 @pytest.mark.parametrize("seconds, speed", [(0, 1), (3600, 0.5), (None, None)])  # 3600 s per 1000 is 10 GPU-hours per 10k
@@ -94,13 +94,14 @@ def test_v2_prefers_submitted_checkpoint_url(monkeypatch, tmp_path, curated_chec
 def test_drop_from_2500_counts_repeats_and_fades_under_one_percent(monkeypatch, tmp_path):
     monkeypatch.setattr(build_data, "COMPUTE", tmp_path / "compute.json")
     monkeypatch.setattr(build_data, "SKIPPED", {})
+    monkeypatch.setattr(build_data, "TRAINING_SETS", tmp_path / "training_sets.json")
     budgets = [
         {"view": "raw", "at_2500_pct": 20.0, "at_n_pct": 16.0, "n_hits": 2000, "n_attempts": 10_000},
         {"view": "relaxed", "at_2500_pct": 10.0, "at_n_pct": 9.95, "n_hits": 1000.4, "n_attempts": 10_000},
     ]
     hits = list(range(0, 10_000, 5))
     terms = {"n": 10_000, "hits": {"raw": hits}, "lost": [0] * 10_000, "budgets": budgets,
-             "views": {"raw": {"swaps": [], "types": {str(a): a for a in hits}, "rediscoveries": None}}}
+             "views": {v: {"rediscoveries": None} for v in ("raw", "orb", "mace", "uma")}}
     monkeypatch.setattr(build_data, "tab_terms", lambda sid, group: terms)
     pd.DataFrame({"attempt_index": range(10_000)[::-1], "raw_sun": [a % 5 == 0 for a in range(10_000)][::-1],
                   "raw_msun": False}).to_parquet(tmp_path / "structures.parquet")
@@ -238,37 +239,24 @@ def test_waterfall_steps_add_up_to_the_shown_drop():
     assert build_data.waterfall([(3, {"a": 3})], 100, "s")["s_drop"] == 0.0
 
 
-def test_novel_chemistry_takes_out_swaps_then_repeats():
-    df = pd.DataFrame(
-        {
-            "raw_sun": [True, True, False, False, False, False],
-            "raw_msun": [False, False, True, True, True, False],
-        }
-    )
-    # Attempt 0 is a swap, and 1 and 2 share a prototype
-    terms = {
-        "views": {
-            "raw": {
-                "swaps": [0],
-                "types": {"1": 1, "2": 1, "3": 3, "4": 4},
-                "rediscoveries": [5],
-            }
-        },
-    }
+def test_rediscovered_averages_the_energy_models():
+    terms = {"views": {"raw": {"rediscoveries": [5]}, "orb": {"rediscoveries": [1, 2]}, "mace": {"rediscoveries": [1]}, "uma": {"rediscoveries": []}}}
 
-    out = build_data.novel_chemistry(df, terms)
+    assert build_data.rediscovered(10, terms) == {"raw": {"rediscoveries": 10.0}, "relaxed": {"rediscoveries": 10.0}}
+    terms["views"]["uma"]["rediscoveries"] = None
+    assert build_data.rediscovered(10, terms)["relaxed"] == {"rediscoveries": None}
 
-    assert out == {
-        "raw": {
-            "chem_swaps": -20.0,
-            "chem_swaps_left": 66.67,
-            "chem_repeats": -20.0,
-            "chem_repeats_left": 50.0,
-            "novel_chemistry": 50.0,
-            "novel_chemistry_drop": -40.0,
-            "rediscoveries": 16.67,
-        }
-    }
+
+def test_novelty_scores_join_the_run_with_the_share_they_drop(monkeypatch, tmp_path):
+    monkeypatch.setattr(build_data, "NOVELTY", tmp_path / "novelty_scores.json")
+    build_data.NOVELTY.write_text(json.dumps({"a": {"raw": {"sf_sun": 0.0}, "relaxed": {"sf_sun": 15.0, "x_sun": 5.0}}}))
+    modes = {"raw": {"values": {"sun_msun": 0.0}}, "relaxed": {"values": {"sun_msun": 20.0}}}
+
+    build_data.novelty_scores("b", modes)
+    assert modes["relaxed"]["values"] == {"sun_msun": 20.0}
+    build_data.novelty_scores("a", modes)
+    assert modes["raw"]["values"] == {"sun_msun": 0.0, "sf_sun": 0.0}
+    assert modes["relaxed"]["values"] == {"sun_msun": 20.0, "sf_sun": 15.0, "x_sun": 5.0, "sf_sun_drop": -25.0}
 
 
 def test_novelty_lost_counts_raw_discoveries_once():
@@ -288,7 +276,7 @@ def test_tab_check_finds_a_package_that_is_another_run():
 
     assert build_data.tab_check(df, terms) is None
     assert build_data.tab_check(df.iloc[:2], terms) == "2 attempts in the parquet, 3 in the package"
-    assert build_data.tab_check(df, {**terms, "hits": {"raw": [0]}}) == "raw SUN + mSUN attempts differ from the package"
+    assert build_data.tab_check(df, {**terms, "hits": {"raw": [0]}}) == "raw (m)SUN attempts differ from the package"
 
 
 def package_set(root, sid):
@@ -300,7 +288,7 @@ def package_set(root, sid):
 def test_tab_terms_reuses_a_cache_only_while_its_inputs_are_unchanged(monkeypatch, tmp_path):
     import sys
 
-    for name, path in {"PACKAGE": "package", "TABS": "tabs", "SKIPPED": None, "TRAINING_SPLITS": None}.items():
+    for name, path in {"PACKAGE": "package", "REMATCHED": "rematched", "TABS": "tabs", "SKIPPED": None, "TRAINING_SPLITS": None}.items():
         monkeypatch.setattr(build_data, name, tmp_path / path if path else {})
     assert build_data.tab_terms("a", "Baseline") is None
     assert build_data.SKIPPED == {"a": "no a.parquet, a.duplicate_pairs.parquet, a.csv.gz, a.relaxed_structures.parquet in package"}
@@ -334,7 +322,7 @@ def test_sun_msun_joins_the_curves_on_the_same_grid(monkeypatch, tmp_path, capsy
     (tmp_path / "summary.json").write_text("{}")
     curves = {"grid": [100, 200], "geometries": {"raw": {"novel": {"mean": [0.5, 0.4]}}}}
     (tmp_path / "sample_size_curves.json").write_text(json.dumps(curves))
-    terms = {"curves": {"grid": [100, 200], "geometries": {"raw": {"mean": [0.2, 0.1]}, "orb": {"mean": [0.3, 0.2]}}}}
+    terms = {"curves": {"grid": [100, 200], "geometries": {"raw": {"sun_msun": {"mean": [0.2, 0.1]}}, "orb": {"sun_msun": {"mean": [0.3, 0.2]}}}}}
 
     def stats(terms):
         build_data.export_stats(tmp_path, {"id": "r", "run_name": "r"}, terms, [None], {})
@@ -499,6 +487,8 @@ def test_compute_json_overrides_timing_with_unified_gpu(tmp_path, monkeypatch):
     }
     values = run["modes"]["raw"]["values"]
     assert values["gpu_hours"] == 1.0
+    # 2,000 of 10,000 attempts are SUN or mSUN
+    assert values["gpu_hours_per_sun"] == 0.5
     assert values["batch"] == 480
     assert values["peak_vram"] == 1.14
     assert values["gb_hours"] == 1.14
