@@ -52,9 +52,15 @@ def pruning_is_exact(fingerprinter) -> bool:
         from material_hasher.similarity.structure_matchers import (
             PymatgenStructureSimilarity,
         )
+
+        from lemat_genbench.fingerprinting.utils import DisorderAwareSimilarity
     except ImportError:
         return False
-    if type(fingerprinter) is not PymatgenStructureSimilarity:
+    # Orderings of one disordered crystal also need the same composition to match.
+    if type(fingerprinter) not in (
+        PymatgenStructureSimilarity,
+        DisorderAwareSimilarity,
+    ):
         return False
     matcher = getattr(fingerprinter, "matcher", None)
     if type(matcher) is not StructureMatcher:
@@ -198,7 +204,9 @@ def novelty_cache_key(structure, fingerprinter):
         for site in structure
     ]
     digest.update(json.dumps(species, separators=(",", ":")).encode())
-    settings = json.dumps(fingerprinter.matcher.as_dict(), sort_keys=True)
+    settings = json.dumps(
+        [type(fingerprinter).__name__, fingerprinter.matcher.as_dict()], sort_keys=True
+    )
     return settings, digest.digest()
 
 

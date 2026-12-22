@@ -120,8 +120,18 @@ def test_matches_known():
     assert sv.matches_known(layered, [rocksalt(), b2]) == 1
     assert sv.matches_known(b2.copy().scale_lattice(b2.volume * 1.03), [b2]) == 0
     assert sv.matches_known(rocksalt(), [b2]) is None
+    # A lone B2 cell and its layered ordering match whichever comes first.
+    assert sv.same_material(b2, layered) and sv.same_material(layered, b2)
     # Uniqueness uses the same check: the layered ordering duplicates B2, rocksalt is new.
     assert sv.duplicates([b2, rocksalt(), layered, b2.copy()]) == [None, None, 0, 0]
-    assert sv.BENCHMARK.fit(
+    assert sv.ORDERED.fit(
         rocksalt(), rocksalt(lattice=5.8)
     )  # the benchmark's matcher rescales volume
+
+
+def test_duplicates_checks_all_earlier_structures_not_only_kept(monkeypatch):
+    # Non-transitive chain: A matches B, B matches C, A does not match C.
+    a, b, c = rocksalt(lattice=5.5), rocksalt(lattice=5.6), rocksalt(lattice=5.7)
+    pairs = {(id(b), id(a)), (id(c), id(b))}
+    monkeypatch.setattr(sv, "same_material", lambda x, y: (id(x), id(y)) in pairs)
+    assert sv.duplicates([a, b, c]) == [None, 0, 1]

@@ -194,4 +194,6 @@
   .board tbody tr.picked td { background-color: var(--picked); }
   .board tbody tr.picked td:first-child { box-shadow: inset 4px 0 0 var(--pick); }
   .katex { font-size: 1.05em; }
+  /* Big enough to tap on phones. */
+  @media (width < 40rem) { main [role="group"] button { min-height: 2.25rem; } }
 }

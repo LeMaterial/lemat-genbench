@@ -68,44 +68,54 @@ pretrained-only ranking; search does not change ranks.
 
 ## 3. Ranking and the experimental switch
 
-- **Overview and Discovery rank by SUN + mSUN**, as a share of all attempts, the same
+- **Overview and Discovery rank by (m)SUN**, as a share of all attempts, the same
   quantity the public leaderboard sorts by (MSUN+SUN). Its 95% interval is
   binomial, $\pm 1.96\sqrt{p(1-p)/n}$. When nothing was counted ($p = 0$)
   the cell shows "≤" and the one-sided Wilson bound $z^2/(n + z^2)$ (0.15% at
   2,500) instead of a zero-width interval. Two adjacent ranked rows are
   marked ≈ when $|p_1 - p_2| < 1.96\sqrt{\mathrm{SE}_1^2 + \mathrm{SE}_2^2}$;
   the tooltip names the row it is tied to.
-- **Ranking.** Each tab ranks by its headline, SUN + mSUN or what a preset tab
-  leaves of it. Model and compare pages keep SUN + mSUN as their headline.
+- **Ranking.** Each tab ranks by its headline: (m)SUN, what a drift tab leaves
+  of it, SF-SUN for Novel chemistry, or the GPU-hours per 1,000 (m)SUN
+  structures for Compute (lowest first, runs timed on an NVIDIA L4 only). Model and compare pages keep (m)SUN as their headline.
 - **Radar**, beside the title on wide screens and above the table on narrow
   ones. It draws the top five of the current ranking, or the reader's own set. A
   row click adds a run in place of the lowest-ranked run left from the top five,
-  × in the card removes one, and Top 5 resets the set. A run keeps its colour
+  × in the card removes one (shown on row hover, always on touch screens), and
+  Top 5 resets the set. The info icon by the title says how to use it. A run keeps its colour
   while it stays. Six axes, each on a fixed 0 to 1 scale with better outward:
-  SUN + mSUN, the share of it Composition drift, Symmetry drift and Novel
-  chemistry keep, low energy ($1/(1 + E/0.1)$) and fast ($1/(1 + t/10)$). A
+  (m)SUN (to 100%), the scores of the Composition drift, Symmetry drift and
+  Novel chemistry tabs (to 50%, so each axis orders runs as its tab does), low energy ($1/(1 + E/0.1)$) and fast ($1/(1 + t/10)$). A
   missing value is a gap, and an axis no run measures is dropped. The compare
   page draws the same radar.
 - **Column names** are right-aligned with their numbers, on one line when there is
-  room and on two balanced lines when there isn't. The flask stays with the first
-  word, the direction arrow with the last, and a unit is the second line.
+  room and on two balanced lines when there isn't. The direction arrow stays
+  with the last word, and a unit is the second line.
 - The footer's **Question?** link opens the discussions of the public Space.
 - **Phones and tablets**: below 64rem the header is one bar, with the links and
   the version switch behind a menu button (Relaxed | Raw too, except on the
-  board, where it sits beside the Filters button). On phones the table drops the
+  board, where it sits beside the Search, filter button, which opens both). The tabs are one strip
+  that swipes sideways, so the table starts high on the screen. It drops the
   ± from its cells (the model page has it) so three metrics fit beside the
   names, and scrolls in a box of 80% of the screen so its header row stays
   visible.
 - **The ranking metric leads every view**, right after the model, so the rank
   is always explained by a number on screen. Cells hold numbers only (no bars
   or percentile shading, since rows are already in order), so the table is as
-  wide as its columns. Headers are labels only; the unit line appears only for
+  wide as its columns. Headers are labels only,
+  shortened where the tab or group gives the rest (the hover has the full name); the unit line appears only for
   physical units (eV/atom, Å), because the caption states that rates are in %.
   Only the sorted column is tinted.
-- **SUN + mSUN tab** shows the headline, then Rediscoveries, the drop from 2,500
+- **(m)SUN tab** shows the headline, then Unique, Novel, SUN, Rediscoveries, Drop at 10k
   and Known once relaxed beside it (not added or taken off), what each preset
-  tab leaves of it with the rank change, and GPU-hours. Three chips and the view
-  description appear below the search bar.
+  tab leaves of it with the rank change, and GPU-hours. One dark sentence
+  below the search bar says what the tab shows, and the rest opens under
+  "How it's counted".
+- **The table stays level.** Switching tabs never moves the table or its first
+  row. The sentence above it takes the height of the longest one, the caption
+  keeps to one line, "How it's counted" floats over the table, every header has
+  the same height, and the Compute chart sits beside the table (below it under
+  80rem).
 - **Comparing.** Clicking a row picks it (up to five, lettered A to E in pick
   order, each with its own colour, checked pairwise for colour-vision
   deficiency); the rank number is the keyboard toggle. Picks survive sorting
@@ -113,10 +123,9 @@ pretrained-only ranking; search does not change ranks.
   their difference and which is better per metric; with more, an ordering
   with ≈ where neighbours are within their 95% interval, and the best value
   per metric in bold.
-- **Experimental metrics** are always shown. They carry the flask described
-  below.
-- Every experimental column is marked with a flask glyph in its header and
-  tooltip, so a screenshot cannot pass one off as an official number.
+- **Experimental metrics** are always shown. They are described below.
+- Every experimental column says so in its tooltip and in the CSV, and the
+  About page lists them. Headers carry no mark.
 
 The composite score was never agreed on; keeping it experimental lets people
 try it without the board endorsing it.
@@ -146,7 +155,7 @@ try it without the board endorsing it.
 ## 5. Sampling and compute disclosure
 
 The model page reads top to bottom: a header (facts line, paper, code and
-checkpoint links), the SUN + mSUN result with where the attempts went, one
+checkpoint links), the (m)SUN result with where the attempts went, one
 compact strip per metric against the other models (secondary numbers such as
 spreads and counts in the hover of each value; every value in a CSV download),
 then a folded "Run details" section. Each number appears once. The attempt
@@ -234,12 +243,18 @@ structures: {visibility, url}
 Columns gain `experimental: true` where it applies.
 
 Views (`VIEWS` in `build_data.py`, the ranking metric is prepended by the board)
-are SUN + mSUN, Composition drift, Symmetry drift and Novel chemistry in the
-Rankings row, then Discovery, Energy, Distances to LeMat-Bulk, Diversity, Supply
-risk and Compute in the Metrics row. The two drift tabs take credit off a run's
-SUN + mSUN in element counts, elements and space groups it fills above its own
-training set (training share plus 2 binomial sigmas), with the SUN + mSUN left
-after each step in small grey. Runs trained on other data show —. Discovery
+are (m)SUN, Composition drift, Symmetry drift, Novel chemistry and Compute in
+the Rankings row, then Discovery, Energy, Distances to LeMat-Bulk, Diversity and
+Supply risk in the Metrics row. The two drift tabs take credit off a run's
+(m)SUN in element counts, elements and space groups it fills above its own
+training set (training share plus 2 binomial sigmas), with the (m)SUN left
+after each step in small grey. Runs trained on other data show —. Novel
+chemistry ranks by SF-SUN (swap-free SUN), the distinct (m)SUN structures that
+cannot be made from a LeMat-Bulk crystal by swapping elements within a column of
+the periodic table or among the rare earths. Beside it are the number of
+unique prototypes, then ×-SUN as MatterGen2 defines it (arXiv 2612.17224). The
+shuffled share is computed but only listed in the About page and CSV. They are separate
+columns and are not combined into one score. Discovery
 groups its columns under "Whole submission" (valid,
 unique, novel: separate checks on every structure), "Stable" (stable → unique
 → SUN) and "Metastable" (0 < E above hull ≤ 0.1 eV/atom → unique → mSUN);
@@ -253,7 +268,7 @@ CSV export includes them.
 |---|---|---|
 | Tiers, samples-only hidden, re-evaluation link | yes | `sampled_by` filled |
 | Family pills, RL chip and switch | yes | from the manifest |
-| SUN + mSUN ranking, preset tabs, flask marks | yes | |
+| (m)SUN ranking, preset tabs | yes | |
 | Protocol switch, v2 by default | yes | |
 | Disclosure card | "not reported" | filled |
 | Structures visibility | "not shown" | anonymous, or a link to the viewer |
@@ -269,7 +284,7 @@ without sign-off.
 
 ## Decisions to confirm
 
-1. Default ranking on SUN + mSUN (public-board parity) rather than SUN alone.
+1. Default ranking on (m)SUN (public-board parity) rather than SUN alone.
 2. Hide samples-only runs by default (the meeting's call); the runs it hides
    today are listed in the tooltip of the board's Samples only toggle.
 3. Family taxonomy above.

@@ -53,14 +53,19 @@ HULL = OUT.parent / "hull"
 # pymatgen warns about noble gases with no electronegativity whenever it writes their formulas.
 warnings.filterwarnings("ignore", "No Pauling electronegativity", UserWarning)
 BUNDLES = LOCAL / "v2_runs"
+# Runs scored again with the disorder-aware matcher by rematch.py: <submission_id>/{summary.json,structures.parquet,pairs.parquet}
+REMATCHED = LOCAL / "rematched"
 # materialite's raw and relaxed atoms per snapshot run: raw/<id>.csv.gz and relaxed/<id>.relaxed_structures.parquet
 PACKAGE = LOCAL / "materialite_samples_v1"
+# The same package with the flags and duplicate pairs of the runs in REMATCHED, laid out by scored_package
+RESCORED = LOCAL / "rescored_package"
+# Swap-free SUN, ×-SUN and structure types of each run, as {<submission_id>: {"raw": {...}, "relaxed": {...}}}
+NOVELTY = LOCAL / "novelty_scores.json"
 # What the preset tabs read from each package set, one JSON per set, filled on the set's first build (tab_terms)
 TABS = LOCAL / "tabs"
-SUBSTITUTION_INDEX = LOCAL / "substitution_index"  # LeMat-Bulk under Tin's element maps, built on first use
 TRAINING_SPLITS = {"MP-20": LOCAL / "training/mp_20", "Alex-MP-20": LOCAL / "training/alex_mp_20"}  # train.csv, val.csv
-JOBS = 8  # worker processes for the cached per-run computations
-TABS_VERSION = 2  # bump when a tab rule changes, so every cached tab file is recomputed
+JOBS = 4  # worker processes for the cached per-run computations
+TABS_VERSION = 3  # bump when a tab rule changes, so every cached tab file is recomputed
 PACKAGE_FILES = ("per_attempt/{}.parquet", "duplicates/{}.duplicate_pairs.parquet", "raw/{}.csv.gz", "relaxed/{}.relaxed_structures.parquet")
 SKIPPED = {}  # set id -> why its tabs show a dash, printed at the end of the build
 STANDARD_N = 2500  # structures per run in protocol v1
@@ -82,15 +87,15 @@ GROUPS = [
 # key: (source, label, unit, direction, group, digits, definition)
 # A rate's source is a count column, shown as a share of all submitted structures.
 RATES = {
-    "sun_msun": (None, "SUN + mSUN", "%", 1, "discovery", 2, "Stable or metastable, unique and novel."),
+    "sun_msun": (None, "(m)SUN", "%", 1, "discovery", 2, "Stable or metastable, unique and novel."),
     "sun": ("sun_count", "SUN", "%", 1, "discovery", 2, "Stable (energy above hull ≤ 0 eV/atom), unique within the set and absent from LeMat-Bulk."),
     "msun": ("msun_count", "mSUN", "%", 1, "discovery", 2, "Metastable (0 < energy above hull ≤ 0.1 eV/atom), unique and novel. SUN structures are not counted again."),
     "valid": ("overall_valid_count", "Valid", "%", 1, "validity", 2, "Passes every validity check: charge neutrality, interatomic distances and physical plausibility."),
     "charge_neutral": ("charge_neutral_count", "Charge neutral", "%", 1, "validity", 2, "Charge-balanced under oxidation-state and bond-valence analysis."),
     "distance_valid": ("distance_valid_count", "Distances", "%", 1, "validity", 2, "No two atoms closer than the minimum distance set by their radii."),
     "plausibility_valid": ("plausibility_valid_count", "Plausible", "%", 1, "validity", 2, "Plausible density, lattice parameters, file format and symmetry."),
-    "unique": ("unique_count", "Unique", "%", 1, "novelty", 2, "Distinct from every other structure in the set. Protocol v2 uses StructureMatcher among structures with the same reduced formula, v1 used BAWL fingerprints."),
-    "novel": ("novel_count", "Novel", "%", 1, "novelty", 2, "Absent from LeMat-Bulk, about 5 million computed entries from Materials Project, Alexandria and OQMD."),
+    "unique": ("unique_count", "Unique", "%", 1, "novelty", 2, "Distinct from every other structure in the set. Protocol v2 uses StructureMatcher among structures with the same reduced formula, and two orderings of one disordered crystal count as the same structure. v1 used BAWL fingerprints."),
+    "novel": ("novel_count", "Novel", "%", 1, "novelty", 2, "Absent from LeMat-Bulk, about 5 million computed entries from Materials Project, Alexandria and OQMD. In protocol v2 a structure is also known when it is another ordering of a LeMat-Bulk entry, with atoms of similar elements trading sites."),
     "stable": ("stable_count", "Stable", "%", 1, "stability", 2, "Energy above hull ≤ 0 eV/atom."),
     "unique_in_stable": ("unique_in_stable_count", "Stable, unique", "%", 1, "stability", 2, "Stable and unique within the set."),
     "metastable": ("metastable_count", "Metastable", "%", 1, "stability", 2, "0 < energy above hull ≤ 0.1 eV/atom; stable structures are not counted."),
@@ -178,18 +183,20 @@ SPEED_ANCHOR = 10
 DERIVED = {
     "grade_speed": ("Speed grade", "0–1", 1, "compute", 2, f"1 / (1 + GPU-hours per 10k / {SPEED_ANCHOR}): 1 at no time, ½ at {SPEED_ANCHOR} GPU-hours."),
     "n": ("Structures", "", 0, "discovery", 0, "Structures in the submission; every rate is a share of these."),
-    "comp_arity": ("Element count", "%", 1, "distribution", 1, "Share of SUN + mSUN lost to numbers of distinct elements per structure (1 to 4, and 5 or more) that the run fills above its training set. Compounds of many elements often sit in chemical systems where LeMat-Bulk has no phase, so they pass novelty and stability easily. A bin is over-filled when the run's share of it, counted over the run's valid structures, is above the training share plus 2 binomial sigmas, which include the sampling error of both sets. A SUN or mSUN structure in a bin filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
-    "comp_elements": ("Elements", "%", 1, "distribution", 1, "Share of the SUN + mSUN lost, after element count, to elements the run uses more often than its training set, with the same band. Shares count each element once per structure it appears in. A structure's loss is the mean over its elements."),
-    "composition": ("Composition drift", "%", 1, "distribution", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
-    "sym_space_group": ("Space groups", "%", 1, "distribution", 1, "Share of SUN + mSUN lost to space groups at 0.1 Å that the run fills above its training set, with the same band as Composition drift. Nearly all of it falls on P1 and low-symmetry groups such as Pm and Cm, the groups left when a symmetric structure is distorted along one direction. Real crystals rarely take them. Under Raw it mostly charges atom positions that are not yet relaxed, since the training structures are relaxed. Relaxed values pool the three energy models."),
-    "symmetry": ("Symmetry drift", "%", 1, "distribution", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
-    "chem_swaps": ("Known structures and easy swaps", "%", 1, "discovery", 1, "Share of SUN + mSUN that matches a LeMat-Bulk structure with elements swapped for chemically similar ones (15 element groups), or matches one with the same elements at these looser tolerances. Raw checks the submitted structure, Relaxed each energy model's relaxed one. Lengths are compared after both cells are scaled to the same volume, and ltol 0.2 lets the axes change by different amounts, as they do when a larger ion goes in. Atom positions (stol 0.3) are loose to stand in for relaxing the known structure with the new elements, which the check does not do. Angles keep a low tolerance of 5°."),
-    "chem_repeats": ("Repeated prototypes (counted once)", "%", 1, "discovery", 1, "Share of SUN + mSUN lost, after swaps, because structures of one prototype count once together. Two structures match when pymatgen's StructureMatcher fits them with element labels ignored, at the same tolerances as swaps, and structures linked by such matches share a prototype. A prototype the run makes n times keeps 1/n per member, so the tab counts distinct structure types."),
-    "novel_chemistry": ("Novel chemistry", "%", 1, "discovery", 2, "SUN + mSUN left after every step, per 100 attempts. The small grey number is the total drop from SUN + mSUN."),
-    "drop_2500": ("Drop from 2,500", "%", 1, "discovery", 1, "How much SUN + mSUN falls from a random 2,500 of the run's attempts to all of them, as a share of the 2,500 value. The 2,500 value is the mean over every such sample, so the drop comes only from the run repeating its own discoveries. More attempts would likely drop it further. The hover gives how many discoveries repeat an earlier one. Faded when the drop is under 1%. Relaxed values average the three energy models."),
-    "novelty_lost": ("Known once relaxed", "%", 1, "discovery", 2, "Raw only. Raw SUN + mSUN per 100 attempts that is no longer novel once relaxed, because the energy model moves it onto a LeMat-Bulk structure. A structure counts for the share of the three energy models that do this. The small grey number is the same loss as a share of SUN + mSUN. Under Relaxed these structures are not in SUN + mSUN, and those that match nothing in the training set can count as rediscoveries."),
+    "comp_arity": ("Element count", "%", 1, "distribution", 1, "Share of (m)SUN lost to numbers of distinct elements per structure (1 to 4, and 5 or more) that the run fills above its training set. Compounds of many elements often sit in chemical systems where LeMat-Bulk has no phase, so they pass novelty and stability easily. A bin is over-filled when the run's share of it, counted over the run's valid structures, is above the training share plus 2 binomial sigmas, which include the sampling error of both sets. A SUN or mSUN structure in a bin filled to twice that band keeps half its credit. Relaxed values pool the three energy models."),
+    "comp_elements": ("Elements", "%", 1, "distribution", 1, "Share of the (m)SUN lost, after element count, to elements the run uses more often than its training set, with the same band. Shares count each element once per structure it appears in. A structure's loss is the mean over its elements."),
+    "composition": ("Composition drift", "%", 1, "distribution", 2, "(m)SUN left after every step, per 100 attempts. The small grey number is the total drop from (m)SUN."),
+    "sym_space_group": ("Space groups", "%", 1, "distribution", 1, "Share of (m)SUN lost to space groups at 0.1 Å that the run fills above its training set, with the same band as Composition drift. Nearly all of it falls on P1 and low-symmetry groups such as Pm and Cm, the groups left when a symmetric structure is distorted along one direction. Real crystals rarely take them. Under Raw it mostly charges atom positions that are not yet relaxed, since the training structures are relaxed. Relaxed values pool the three energy models."),
+    "symmetry": ("Symmetry drift", "%", 1, "distribution", 2, "(m)SUN left after every step, per 100 attempts. The small grey number is the total drop from (m)SUN."),
+    "x_sun": ("×-SUN", "%", 1, "discovery", 2, "MatterGen2's score (arXiv 2612.17224). (m)SUN structures left when a structure is also known if merging its similar elements (radii within 30%, electronegativities within 1.0) makes it match a LeMat-Bulk entry, or an earlier structure of the run, treated the same way. Only entries whose elements contain the structure's, or are contained in them, are compared. Shown per 100 attempts."),
+    "sf_sun": ("SF-SUN", "%", 1, "discovery", 2, "Swap-free SUN. (m)SUN structures that can't be made from a crystal in LeMat-Bulk by swapping elements within a column of the periodic table, or among the rare earths. Two structures of the run that differ only by such swaps count once. Hydrogen, the noble gases and the actinides are never swapped. Both the submitted structure and its relaxed endpoint are checked. The small grey number is the drop from (m)SUN."),
+    "shuffles": ("Shuffled", "%", 0, "discovery", 1, "Share of SF-SUN whose sites and amounts of each column match a LeMat-Bulk entry, or another structure of the run, with the atoms on different sites. They count as new, because swapping whole elements can't make them."),
+    "structure_types": ("Unique prototypes", "%", 1, "discovery", 2, "Distinct prototypes among the (m)SUN structures, per 100 attempts. Two structures share a prototype when pymatgen's StructureMatcher fits them with element labels ignored (ltol 0.2, stol 0.3, angle 5°), either as they are or with every element replaced by its column. The count goes through the structures in random order and keeps those that match none kept before, averaged over 20 orders. Compared only within the run, and only for relaxed structures. More attempts give more repeats, so compare runs of the same size."),
+    "gpu_hours_per_sun": ("GPU-hours per 1,000 (m)SUN", "h", -1, "compute", 3, "GPU-hours on one NVIDIA L4 to generate 1,000 (m)SUN structures. Relaxation and scoring are not included. Runs timed on another GPU have no value."),
+    "drop_2500": ("Drop at 10k", "%", 1, "discovery", 1, "How much (m)SUN falls from a random 2,500 of the run's attempts to all of them, as a share of the 2,500 value. The 2,500 value is the mean over every such sample, so the drop comes only from the run repeating its own discoveries. More attempts would likely drop it further. The hover gives how many discoveries repeat an earlier one. Faded when the drop is under 1%. Relaxed values average the three energy models."),
+    "novelty_lost": ("Known once relaxed", "%", 1, "discovery", 2, "Raw only. Raw (m)SUN per 100 attempts that is no longer novel once relaxed, because the energy model moves it onto a LeMat-Bulk structure. A structure counts for the share of the three energy models that do this. The small grey number is the same loss as a share of (m)SUN. Under Relaxed these structures are not in (m)SUN, and those that match nothing in the training set can count as rediscoveries."),
     "novelty_lost_rediscovered": ("Back as rediscoveries once relaxed", "%", 1, "discovery", 2, "Raw only. The part of Known once relaxed that counts as a rediscovery under Relaxed, per 100 attempts, averaged over the three energy models. The rest relaxes onto a training structure, or fails validity, stability or uniqueness once relaxed."),
-    "rediscoveries": ("Rediscoveries", "%", 0, "discovery", 2, "Valid, stable or metastable, unique structures that match LeMat-Bulk but nothing in the run's training set (train and validation splits), per 100 attempts. Shown next to SUN + mSUN, not added to it. Only comparable between runs trained on the same data."),
+    "rediscoveries": ("Rediscoveries", "%", 0, "discovery", 2, "Valid, stable or metastable, unique structures that match LeMat-Bulk but nothing in the run's training set (train and validation splits), per 100 attempts. Shown next to (m)SUN, not added to it. Only comparable between runs trained on the same data."),
     "element": ("Element diversity", "", 0, "diversity", 1, "How many elements the valid structures spread over, and how evenly, as a Vendi score, the number of equally common elements that would be just as varied. Each structure counts each of its elements once. Higher is more varied, which is not the same as better chemistry, since real crystals lean on a few elements such as oxygen."),
     "element_count": ("Element count diversity", "", 0, "diversity", 2, "How varied the number of distinct elements per valid structure is, as a Vendi score, the number of equally common element counts that would be just as varied. A run that spreads into compounds of five or more elements scores high here and can lose credit for them in Composition drift."),
     "formula_types": ("Formula diversity", "", 0, "diversity", 0, "How varied the anonymous formulas (ABC2 and so on) of the valid structures are, as a Vendi score, the number of equally common formulas that would be just as varied. It equals the number of distinct formulas when all are equally common and is lower when a few dominate. Higher is more varied. Computed by the board."),
@@ -198,6 +205,14 @@ DERIVED = {
     "site": ("Site number diversity", "", 0, "diversity", 1, "How varied the number of sites in the primitive cell at 0.1 Å is across the valid structures, as a Vendi score, the number of equally common cell sizes that would be just as varied. Primitive cells make a conventional and a primitive cell of one structure count the same. Computed by the board from the submitted structures."),
     "size": ("Physical size", "", 0, "diversity", 1, "How varied the valid structures are in density, volume per atom and packing fraction, as the mean of three Vendi scores, each the number of equally common bins that would be just as varied. Density is binned at 0.5 g/cm³, volume per atom at 1 Å³ and packing fraction, from covalent radii, at 0.05. All three are the same for any cell of a structure, so a conventional and a primitive cell count the same. Relaxed scores take the mean over the three energy models' relaxed structures. Computed by the board. LeMat-GenBench v1's evaluator value also binned the lattice lengths and fell as runs grew."),
 }
+# Shorter names for the table headers, where the tab or the group above already gives the rest. Hovers and charts keep the full ones.
+SHORT = {
+    "composition": "Composition", "symmetry": "Symmetry", "unique_in_stable": "Unique", "unique_in_metastable": "Unique",
+    "gpu_hours": "GPU-h / 10k", "gb_hours": "GB-h / 10k", "gpu_hours_per_sun": "GPU-h / 1k (m)SUN",
+    "js": "Symmetry, composition", "mmd": "Volume, density", "fid": "Embedding",
+    "element": "Elements", "element_count": "Element count", "formula_types": "Formulas", "space_group": "Space groups",
+    "prototypes": "Prototypes", "site": "Site count",
+}
 # Board-computed columns the same under Raw and Relaxed, since relaxing keeps the elements and sites come from the submitted cells.
 SAME_RELAXED = ("element", "element_count", "formula_types", "site")
 RAREFY = 2_500  # valid structures behind each Diversity score, so runs of different sizes compare
@@ -205,56 +220,90 @@ SIZE_BINS = (0.5, 1, 0.05)  # density in g/cm³ and packing fraction at the eval
 
 # The ranking metric is prepended to every view by the board.
 VIEWS = [
-    # The main tab ranks by SUN + mSUN, then shows what each preset tab leaves of it and the sampling cost.
-    ("overview", "SUN + mSUN", "",
-     ["sun_msun", "rediscoveries", "drop_2500", "novelty_lost", "composition", "symmetry", "novel_chemistry", "gpu_hours"]),
-    ("composition", "Composition drift", "SUN + mSUN after taking off structures in element counts, then elements, that the run makes more often than its own training data (MP-20 or Alex-MP-20). Compounds of many elements often sit in chemical systems where LeMat-Bulk has no phase, so they pass novelty and stability easily. Every percentage is of SUN + mSUN, and the grey number is what is left after that step. Runs trained on other data show —.",
+    # Tab, label, the one sentence above the table, the points behind "How it's counted", columns.
+    # The main tab ranks by (m)SUN, then shows what each preset tab leaves of it and the sampling cost.
+    ("overview", "(m)SUN", "Stable or metastable, unique and new structures, per 100 submitted.",
+     [
+      "Unique and Novel are shares of all submitted structures, each checked on its own. SUN counts only the stable ones.",
+      "Rediscoveries and Drop at 10k are not added to (m)SUN or taken off it.",
+      "The columns after them show what is left of (m)SUN on the other ranking tabs, with the change of rank.",
+     ],
+     ["sun_msun", "unique", "novel", "sun", "rediscoveries", "drop_2500", "novelty_lost", "composition", "symmetry", "sf_sun", "gpu_hours"]),
+    ("composition", "Composition drift", "(m)SUN without the element counts and elements a model makes more often than its training data.",
+     [
+      "Element counts are taken off first, then elements. The training data is MP-20 or Alex-MP-20.",
+      "Compounds of many elements often sit in chemical systems where LeMat-Bulk has no phase, so they pass novelty and stability easily.",
+      "Percentages are shares of (m)SUN, and the grey number is what is left after that step.",
+      "Runs trained on other data show —.",
+     ],
      ["comp_arity", "comp_elements", "composition"]),
-    ("symmetry", "Symmetry drift", "SUN + mSUN after taking off structures in space groups the run fills more than its own training data (MP-20 or Alex-MP-20), mostly P1 and other low-symmetry groups of distorted structures. Under Raw this mostly charges unrelaxed atom positions, so read Relaxed for symmetry. Every percentage is of SUN + mSUN, and the grey number is what is left after that step. Runs trained on other data show —.",
+    ("symmetry", "Symmetry drift", "(m)SUN without the space groups a model fills more often than its training data.",
+     [
+      "These are mostly P1 and other low-symmetry groups of distorted structures. The training data is MP-20 or Alex-MP-20.",
+      "Under Raw this mostly charges atom positions that are not relaxed yet, so read Relaxed for symmetry.",
+      "Percentages are shares of (m)SUN, and the grey number is what is left after that step.",
+      "Runs trained on other data show —.",
+     ],
      ["sym_space_group", "symmetry"]),
-    ("chemistry", "Novel chemistry", "SUN + mSUN after taking off known structures and easy element swaps of LeMat-Bulk entries, then counting each prototype once. What stays is a structure type absent from LeMat-Bulk, including ordered superstructures of known ones, or a known type with elements outside the 15 swap groups. Fe, Co and Ni are not grouped, so swaps among them pass here. More attempts give more repeats, so compare runs of the same size. Every percentage is of SUN + mSUN, and the grey number is what is left after that step.",
-     ["chem_swaps", "chem_repeats", "novel_chemistry"]),
-    ("discovery", "Discovery", "Checks on the whole submission, then the stable and metastable branches, each narrowing to unique and then novel structures. Every rate is a share of all submitted structures.",
+    ("chemistry", "Novel chemistry", "(m)SUN structures that can't be made by swapping similar elements in a known crystal.",
+     [
+      "SF-SUN sets the order. A swap stays within a column of the periodic table, or among the rare earths, and the known crystals are those of LeMat-Bulk.",
+      "Unique prototypes counts the different arrangements of atoms among the (m)SUN structures, whatever their elements.",
+      "×-SUN is the score of [MatterGen2 (arXiv 2612.17224)](https://arxiv.org/abs/2612.17224). It merges similar elements instead of swapping them.",
+      "The three are separate scores, not steps of one, and all are shares of the submitted structures.",
+     ],
+     ["sf_sun", "structure_types", "x_sun"]),
+    ("discovery", "Discovery", "How many structures pass each check, as a share of all submitted structures.",
+     [
+      "Novelty is checked against LeMat-Bulk, and stability against its hull.",
+      "The first checks cover the whole submission. The stable and metastable branches then narrow to unique, then to novel structures.",
+     ],
      ["valid", "unique", "novel", "stable", "unique_in_stable", "sun", "metastable", "unique_in_metastable", "msun"]),
-    ("energy", "Energy", "Distance from the hull, agreement between the three energy models, and how far atoms move on relaxation. Spreads and formation energy are in the hover of each value.",
+    ("energy", "Energy", "How far structures are from the hull, and how far their atoms move when relaxed.",
+     [
+      "Energies come from three models, each with its own hull of LeMat-Bulk, and one column shows how much they disagree.",
+      "Spreads and formation energy are in the hover of each value.",
+     ],
      ["ehull", "ehull_ensemble_std", "rmsd"]),
-    ("distribution", "Distances to LeMat-Bulk", "Distances between the set and the reference data. Lower is closer.",
+    ("distribution", "Distances to LeMat-Bulk", "How far the generated structures are from LeMat-Bulk. Lower is closer.",
+     [],
      ["js", "mmd", "fid"]),
-    ("diversity", "Diversity", "Vendi scores of the valid structures, each the number of equally common values that would be just as varied, for chemistry first and structure second. Higher means more varied and is neither better nor worse. Every score is the mean over 10 draws of 2,500 valid structures, so runs of different sizes compare. A run with fewer valid structures uses all of them and reads a little low. Under Raw, space groups and prototypes mostly reflect atom positions that are not yet relaxed, so read Relaxed for them.",
+    ("diversity", "Diversity", "How varied the valid structures are. Higher is more varied, which is neither better nor worse.",
+     [
+      "Each value is a Vendi score, the number of equally common values that would be just as varied.",
+      "Scores are the mean over 10 draws of 2,500 valid structures, so runs of different sizes compare. A run with fewer uses all of them and reads a little low.",
+      "Under Raw, space groups and prototypes mostly reflect atom positions that are not relaxed yet, so read Relaxed for them.",
+     ],
      ["element", "element_count", "formula_types", "space_group", "prototypes", "site", "size"]),
-    ("hhi", "Supply risk", "Concentration of where the elements are produced and held. Lower is safer. The combined index is in the hover of each value.",
+    ("hhi", "Supply risk", "How concentrated the production and reserves of the elements are. Lower is safer.",
+     [
+      "HHI is the Herfindahl-Hirschman index, on a scale of 0 to 10. The combined index is in the hover of each value.",
+     ],
      ["hhi_production", "hhi_reserve"]),
-    ("compute", "Compute", "Sampling cost re-measured on a single NVIDIA L4 (24 GB) at tuned max batch size with warmup and multi-trial timing. External submissions show their reported GPU and batch size. The chart puts SUN + mSUN against GPU-hours per 10k for the runs shown, and the Y axis menu swaps in another column of the SUN + mSUN tab. Filled runs are on the front, where no other run is both better on that column and uses fewer GPU-hours, and for Rediscoveries more counts as better. A ring marks runs beaten only within the 95% interval, which SUN + mSUN and the three ranking tabs have, and the front line runs through them too. Dashed runs report their own GPU time and stay off the front, as do greyed runs with fewer attempts.",
-     ["gpu_hours", "batch", "peak_vram", "gb_hours"]),
+    ("compute", "Compute", "GPU-hours it takes to generate 1,000 (m)SUN structures.",
+     [
+      "We measure sampling again on one NVIDIA L4 (24 GB), at the largest batch size that works best, with warmup and several trials. External submissions show the GPU and batch size they report.",
+      "The chart puts (m)SUN against GPU-hours per 10k. The Y axis menu swaps in another column of the (m)SUN tab.",
+      "Filled runs are on the front, where no other run is both better on that column and uses fewer GPU-hours. For Rediscoveries, more counts as better.",
+      "A ring marks runs beaten only within the 95% interval, which (m)SUN, the drift tabs and SF-SUN have. The front line runs through them too.",
+      "Dashed runs report their own GPU time and stay off the front, as do greyed runs with fewer attempts.",
+     ],
+     ["gpu_hours_per_sun", "gpu_hours", "batch", "peak_vram", "gb_hours"]),
 ]
 
-RANK = {"composition": "composition", "symmetry": "symmetry", "chemistry": "novel_chemistry"}
+RANK = {"composition": "composition", "symmetry": "symmetry", "chemistry": "sf_sun", "compute": "gpu_hours_per_sun"}
 RANKING = ("overview", *RANK)  # tabs in the ranking group, the rest are metrics
 
-# What each tab compares with, shown in the grey line above its description.
-VIEW_REF = {
-    "overview": "Compared with LeMat-Bulk and its hull",
-    "composition": "Compared with the run's training set",
-    "symmetry": "Compared with the run's training set",
-    "chemistry": "Compared with LeMat-Bulk and the run itself",
-    "discovery": "Compared with LeMat-Bulk and its hull",
-    "energy": "Compared with each energy model's LeMat-Bulk hull",
-    "distribution": "Compared with LeMat-Bulk",
-    "diversity": "Measured on the run itself",
-    "hhi": "On a fixed 0 to 10 scale",
-    "compute": "Measured cost per 10,000 structures",
-}
 
 # Column groups drawn as a header row: (label, tooltip, columns).
 VIEW_GROUPS = {
     "overview": [
-        ("Beside SUN + mSUN", "Shown next to SUN + mSUN, not added to it or taken off it.", ["rediscoveries", "drop_2500", "novelty_lost"]),
-        ("Left after each tab", "SUN + mSUN left after each preset tab's steps, per 100 attempts. The arrow is the rank change against SUN + mSUN, counting only runs clearly above or below it.", ["composition", "symmetry", "novel_chemistry"]),
+        ("Beside (m)SUN", "Shown next to (m)SUN, not added to it or taken off it.", ["rediscoveries", "drop_2500", "novelty_lost"]),
+        ("(m)SUN left after", "(m)SUN each ranking tab leaves, per 100 attempts. The arrow is the rank change against (m)SUN, counting only runs clearly above or below it.", ["composition", "symmetry", "sf_sun"]),
         ("Compute", "GPU-hours to sample 10,000 structures. The Compute tab has batch size, memory and the cost chart.", ["gpu_hours"]),
     ],
-    "composition": [("SUN + mSUN lost to", "Each step is a share of SUN + mSUN, taken in order. The grey number is the SUN + mSUN left after it, per 100 attempts.", ["comp_arity", "comp_elements"])],
-    "symmetry": [("SUN + mSUN lost to", "Each step is a share of SUN + mSUN, taken in order. The grey number is the SUN + mSUN left after it, per 100 attempts.", ["sym_space_group"])],
-    "chemistry": [("SUN + mSUN lost to", "Each step is a share of SUN + mSUN, taken in order. The grey number is the SUN + mSUN left after it, per 100 attempts.", ["chem_swaps", "chem_repeats"])],
+    "composition": [("(m)SUN lost to", "Each step is a share of (m)SUN, taken in order. The grey number is the (m)SUN left after it, per 100 attempts.", ["comp_arity", "comp_elements"])],
+    "symmetry": [("(m)SUN lost to", "Each step is a share of (m)SUN, taken in order. The grey number is the (m)SUN left after it, per 100 attempts.", ["sym_space_group"])],
     "discovery": [
         ("Whole submission", "Separate checks, each on every submitted structure.", ["valid", "unique", "novel"]),
         ("Stable", "Energy above hull ≤ 0 eV/atom, then unique within the set, then novel: SUN.", ["stable", "unique_in_stable", "sun"]),
@@ -443,6 +492,8 @@ def export_structures(folder, run, counts, relaxed=None, terms=None):
         "metastable": [value(x, lambda v: int(0 < v <= 0.1)) for x in e],
         **{k: [value(x, lambda v: round(float(v), 3) + 0.0) for x in df[c]] for k, c in ATTEMPT_FLOATS.items()},
     }
+    # The LeMat-Bulk entry a structure is another ordering of, for the runs scored with the disorder-aware matcher
+    cols |= {f"ordering_of_{v}": [value(x, str) for x in df[f"disordered_match_{v}"]] for v in ("raw", *ENERGY_MODELS) if f"disordered_match_{v}" in df}
     for key, count in ATTEMPT_COUNTS.items():
         assert sum(filter(None, cols[key])) == counts[count], f"{run['id']}: {key} sums to {sum(filter(None, cols[key]))}, the board says {counts[count]}"
     if relaxed and all(f"relaxed_{k}_{m}" in df for k in RELAXED_FLAGS for m in ENERGY_MODELS):
@@ -692,7 +743,7 @@ def hull_references(formulas):
 
 
 def waterfall(parts, n, score):
-    """Percent of SUN + mSUN each step takes, what is left after it, and the score with its total drop, pooled over views.
+    """Percent of (m)SUN each step takes, what is left after it, and the score with its total drop, pooled over views.
 
     Each part is one view's discoveries and the credit left after each step, in order."""
     base, scale = sum(d for d, _ in parts), 100 / (n * len(parts))
@@ -710,7 +761,7 @@ def waterfall(parts, n, score):
 
 
 def band_tabs(df, train):
-    """Composition and Symmetry of one run, raw and relaxed. SUN + mSUN credit lost in bins the run fills above its training set's band."""
+    """Composition and Symmetry of one run, raw and relaxed. (m)SUN credit lost in bins the run fills above its training set's band."""
     ref = {
         "space_group": dict(enumerate(train["space_group"], 1)),
         "arity": dict(
@@ -786,7 +837,7 @@ def band_tabs(df, train):
         for m in ENERGY_MODELS
         if f"relaxed_space_group_number_symprec0p1_{m}" in df
     ]
-    # Relaxed pools the energy models, as the relaxed SUN + mSUN is their mean
+    # Relaxed pools the energy models, as the relaxed (m)SUN is their mean
     return {
         mode: {
             k: x
@@ -798,10 +849,52 @@ def band_tabs(df, train):
     }
 
 
+def scored_package(sid):
+    """The package root of one set, with the flags and duplicate pairs of its rescored run when it has one."""
+    run = REMATCHED / sid
+    if not run.exists():
+        return PACKAGE
+    import pandas as pd
+
+    for folder in ("raw", "relaxed", "per_attempt", "duplicates"):
+        (RESCORED / folder).mkdir(parents=True, exist_ok=True)
+    raw, relaxed, attempts, pairs = (RESCORED / f.format(sid) for f in ("raw/{}.csv.gz", "relaxed/{}.relaxed_structures.parquet", "per_attempt/{}.parquet", "duplicates/{}.duplicate_pairs.parquet"))
+    for link, target in ((raw, PACKAGE / raw.relative_to(RESCORED)), (relaxed, PACKAGE / relaxed.relative_to(RESCORED)), (attempts, run / "structures.parquet")):
+        if not link.is_symlink():
+            link.symlink_to(target)
+    source = run / "pairs.parquet"
+    if not pairs.exists() or pairs.stat().st_mtime < source.stat().st_mtime:
+        pd.read_parquet(source).rename(columns={"view": "geometry"}).to_parquet(pairs)
+    return RESCORED
+
+
+def sample_curves(root, sid, table):
+    """Unique, novel, unique and novel, and (m)SUN rates against the number of attempts, per view."""
+    from lemat_genbench.hacking import budgets, package
+
+    pairs = package.duplicate_pairs(root, sid)
+    grid, sun_msun = budgets.set_curves(root, sid)
+    items = {}
+    for view in ("raw", *package.MODELS):
+        valid, novel = (package.flag(table, k if view == "raw" else f"relaxed_{k}_{view}") for k in ("valid", "novel"))
+        mine = pairs[pairs["geometry"] == view]
+        items[view] = {
+            "unique": budgets.keep_first_items(mine, valid, valid),
+            "novel": [(int(a), ()) for a in novel.nonzero()[0]],
+            "un": budgets.keep_first_items(mine, valid & novel, valid),
+        }
+    items["relaxed_mean"] = {k: [x for m in package.MODELS for x in items[m][k]] for k in items["raw"]}
+    return {"grid": grid, "geometries": {
+        view: {k: budgets._curve(len(table), xs, grid, len(package.MODELS) if view == "relaxed_mean" else 1, budgets.CURVE_SETTINGS["z"]) for k, xs in ks.items()} | {"sun_msun": sun_msun[view]}
+        for view, ks in items.items()
+    }}
+
+
 def tab_terms(sid, group):
-    """Swaps, prototype types and rediscoveries per view of one package set, with its novelty lost and budgets."""
+    """Rediscoveries per view of one package set, with its novelty lost, budgets and sample-size curves."""
     path = TABS / f"{sid}.json"
-    files = [PACKAGE / f.format(sid) for f in PACKAGE_FILES]
+    root = scored_package(sid)
+    files = [root / f.format(sid) for f in PACKAGE_FILES]
     if missing := [f.name for f in files if not f.exists()]:
         SKIPPED[sid] = f"no {', '.join(missing)} in {PACKAGE.name}"
         return None
@@ -822,60 +915,32 @@ def tab_terms(sid, group):
     if path.exists() and (old := json.loads(path.read_text())).get("key") == key:
         return old
     try:
-        from lemat_genbench.fingerprinting.reference_index import load_reference_dataset
         from lemat_genbench.hacking import (
             budgets,
             novelty_loss,
             package,
-            prototypes,
             rediscoveries,
-            substitution,
         )
-        from lemat_genbench.hacking import substitution_index as si
-        from lemat_genbench.references import LEMAT_BULK
     except ImportError as e:
         raise SystemExit(
             f"{sid} has no file in {TABS}. Run the build once in the project environment, uv run python leaderboard/build_data.py ({e})"
         )
 
-    # Built once per LeMat-Bulk revision. It took about 70 minutes with 12 workers, so expect longer at JOBS = 8.
-    if not (SUBSTITUTION_INDEX / "meta.json").exists():
-        si.build_index(
-            load_reference_dataset(
-                LEMAT_BULK.repo_id, LEMAT_BULK.config, revision=LEMAT_BULK.revision
-            ),
-            SUBSTITUTION_INDEX,
-            JOBS,
-        )
-    index = si.SubstitutionIndex(SUBSTITUTION_INDEX)
-    _, rows = substitution.substitution_set(
-        PACKAGE, sid, index, relaxed=True, jobs=JOBS
-    )
-    swaps = rows[(rows["map"] == "M2") & rows["matched"]]
-
     # Rediscoveries need the run's training splits, so baselines and other sets get none
     found = (
-        rediscoveries.set_rediscoveries(PACKAGE, sid, training, JOBS)[0]
+        rediscoveries.set_rediscoveries(root, sid, training, JOBS)[0]
         if training
         else {}
     )
-    # Swaps leave first, then the types, as on the Novel chemistry tab
-    views = {}
-    for view in rediscoveries.VIEWS:
-        s = sorted(int(a) for a in swaps.attempt[swaps.view == view])
-        views[view] = {
-            "swaps": s,
-            "types": prototypes.set_types(PACKAGE, sid, view, set(s), JOBS),
-            "rediscoveries": found.get(view),
-        }
+    views = {view: {"rediscoveries": found.get(view)} for view in rediscoveries.VIEWS}
     # SUN or mSUN attempts per view, so the build can check the run's parquet agrees with the package
     flags = {"raw": ("raw_sun", "raw_msun")} | {
         m: (f"relaxed_sun_{m}", f"relaxed_msun_{m}") for m in package.MODELS
     }
     table = package.per_attempt(
-        PACKAGE,
+        root,
         sid,
-        columns=[*novelty_loss.COLUMNS, *(c for cs in flags.values() for c in cs)],
+        columns=[*novelty_loss.COLUMNS, "valid", *(c for cs in flags.values() for c in cs)],
     )
     hits = {
         view: (package.flag(table, a) | package.flag(table, b)).nonzero()[0].tolist()
@@ -886,8 +951,8 @@ def tab_terms(sid, group):
         "n": len(table),
         "hits": hits,
         "lost": [round(float(x), 4) for x in novelty_loss.lost_per_attempt(table)],
-        "budgets": budgets.set_rows(PACKAGE, sid),
-        "curves": dict(zip(("grid", "geometries"), budgets.set_curves(PACKAGE, sid))),
+        "budgets": budgets.set_rows(root, sid),
+        "curves": sample_curves(root, sid, table),
         "views": views,
     }
 
@@ -913,12 +978,12 @@ def tab_check(df, terms):
             continue
         mine = (df[sun].fillna(False) | df[msun].fillna(False)).astype(bool)
         if mine.to_numpy().nonzero()[0].tolist() != hits:
-            return f"{view} SUN + mSUN attempts differ from the package"
+            return f"{view} (m)SUN attempts differ from the package"
     return None
 
 
 def novelty_lost(n, terms):
-    """Raw SUN + mSUN lost to structures that stop being novel once relaxed, per 100 attempts and as a share."""
+    """Raw (m)SUN lost to structures that stop being novel once relaxed, per 100 attempts and as a share."""
     disc = terms["hits"]["raw"]
     lost = sum(terms["lost"][a] for a in disc)
     # The part that comes back as Relaxed rediscoveries, per energy model then averaged
@@ -931,43 +996,31 @@ def novelty_lost(n, terms):
     }
 
 
-def novel_chemistry(df, terms):
-    """Novel chemistry steps and rediscoveries of one run, raw and relaxed, from its tab terms."""
-
-    def steps(view, sun, msun):
-        """Discoveries, what is left after each step, and rediscoveries of one view."""
-        t = terms["views"][view]
-        swaps, types = set(t["swaps"]), {int(a): x for a, x in t["types"].items()}
-        size = Counter(types.values())
-        hit = (df[sun].fillna(False) | df[msun].fillna(False)).astype(bool)
-        disc = [a for a, h in enumerate(hit) if h]
-        kept = {a: 1 / size[types[a]] for a in disc if a not in swaps}
-        left = {"chem_swaps": len(kept), "chem_repeats": sum(kept.values())}
-        found = t["rediscoveries"]
-        return len(disc), left, None if found is None else len(found)
-
-    views = {"raw": [("raw", "raw_sun", "raw_msun")]}
-    views["relaxed"] = [
-        (m, f"relaxed_sun_{m}", f"relaxed_msun_{m}")
-        for m in ENERGY_MODELS
-        if f"relaxed_sun_{m}" in df
-    ]
+def rediscovered(n, terms):
+    """Rediscoveries per 100 attempts, raw and as the mean of the energy models, None without training splits."""
     out = {}
-    for mode, vs in views.items():
-        if not vs:
-            continue
-        # Relaxed pools the energy models, as the relaxed SUN + mSUN is their mean
-        parts = [steps(*v) for v in vs]
-        out[mode] = waterfall(
-            [(d, left) for d, left, _ in parts], len(df), "novel_chemistry"
-        )
-        found = [r for _, _, r in parts]
-        out[mode]["rediscoveries"] = (
-            None
-            if None in found
-            else round(100 * sum(found) / (len(df) * len(parts)), 2)
-        )
+    for mode, views in (("raw", ("raw",)), ("relaxed", ENERGY_MODELS)):
+        found = [terms["views"][v]["rediscoveries"] for v in views]
+        out[mode] = {"rediscoveries": None if None in found else round(100 * sum(map(len, found)) / (n * len(found)), 2)}
     return out
+
+
+def novelty_scores(sid, modes):
+    """SF-SUN, ×-SUN and structure types of one run from NOVELTY, with the share of (m)SUN that SF-SUN drops."""
+    for mode, scores in read_optional_json(NOVELTY).get(sid, {}).items():
+        values = modes[mode]["values"]
+        values.update(scores)
+        if values["sun_msun"] and scores.get("sf_sun") is not None:
+            values["sf_sun_drop"] = -round(100 * (1 - scores["sf_sun"] / values["sun_msun"]), 1) or 0.0
+
+
+def rematched(folder):
+    """The run's folder scored again by rematch.py, or its own when it has none."""
+    new = REMATCHED / folder.name
+    if new.exists():
+        return new
+    print(f"{folder.name}: still scored with the ordinary matcher, run rematch.py")
+    return folder
 
 
 def package_geometry(df, sid):
@@ -1014,13 +1067,14 @@ def export_stats(folder, run, terms, relaxed_reasons, columns):
     benchmarks = record.get("benchmarks") or {}
     sun = (benchmarks.get("sun") or {}).get("metadata") or {}
     curves = read("sample_size_curves.json")
-    # SUN + mSUN joins the curves when the run's tab terms share their grid
+    (curves or {}).pop("forecast", None)  # fitted on the counts before rematch.py, and not shown
+    # The run's curves are drawn again from its package set, so they follow the board's matching and carry (m)SUN
     if curves and terms and terms["curves"]["grid"] != curves["grid"]:
-        print(f"{run['id']}: no SUN + mSUN curve, its grid differs from the sample size curves")
+        print(f"{run['id']}: no (m)SUN curve, its grid differs from the sample size curves")
     elif curves and terms:
         for g, c in terms["curves"]["geometries"].items():
             if g in curves["geometries"]:
-                curves["geometries"][g]["sun_msun"] = c
+                curves["geometries"][g].update(c)
     for series in (s for g in (curves or {}).get("geometries", {}).values() for s in g.values()):
         for k, xs in series.items():
             series[k] = [None if x is None else round(x, 5) for x in xs]
@@ -1204,8 +1258,11 @@ def build_v2_run(sub, models, v1_papers, fields):
     cost = {"gpu_hours": None if seconds is None else round(seconds / 360, 4), "batch": extra.get("batch_size"), "peak_vram": extra.get("peak_vram_gb")}
     cost["gb_hours"] = None if None in (cost["gpu_hours"], cost["peak_vram"]) else round(cost["gpu_hours"] * cost["peak_vram"], 4)
     cost["grade_speed"] = None if cost["gpu_hours"] is None else round(grade("half_point", SPEED_ANCHOR, cost["gpu_hours"]), 6)
-    for m in modes.values():  # compute does not change with relaxation
+    for m in modes.values():  # compute does not change with relaxation, what it finds does
         m["values"].update(cost)
+        found = m["values"]["sun_msun"]
+        timed = cost["gpu_hours"] is not None and "L4" in (gpu_name or "")
+        m["values"]["gpu_hours_per_sun"] = round(10 * cost["gpu_hours"] / found, 4) if timed and found else None
     date = stamp_date(sub.get("timestamp"))
     notes = (sampling[0].upper() + sampling[1:] + ".") if kind else f"Training data: {note}." if note and note.lower() != (label or "").lower() else None
     fid_models = [m.upper() for m in ENERGY_MODELS if number(sub.get(f"distribution_frechet_distance_{m}")) is not None]
@@ -1267,12 +1324,12 @@ def build_v2_run(sub, models, v1_papers, fields):
     if terms and (why := "no structures.parquet" if df is None else tab_check(df, terms)):
         SKIPPED[sid] = why
         terms = None
-    # Novel chemistry for every package set, baselines and private runs included
+    novelty_scores(sid, modes)
     if terms:
-        for mode, v in novel_chemistry(df, terms).items():
+        for mode, v in rediscovered(len(df), terms).items():
             modes[mode]["values"].update(v)
         modes["raw"]["values"].update(novelty_lost(len(df), terms))
-    # Drop from 2,500 attempts to all of them, with the repeated discoveries that cause it, faded under 1% of SUN + mSUN
+    # Drop from 2,500 attempts to all of them, with the repeated discoveries that cause it, faded under 1% of (m)SUN
     for row in terms["budgets"] if terms else []:
         a, b = row["at_2500_pct"], row["at_n_pct"]
         if row["view"] in modes and a > 0:
@@ -1327,9 +1384,11 @@ PLAIN = {
     "composition": "The discoveries left once crowded element counts and elements are taken out.",
     "sym_space_group": "The part of the discoveries lost because the model crowds into space groups more than its training data does, mostly P1 and other low-symmetry groups.",
     "symmetry": "The discoveries left once crowded space groups are taken out.",
-    "chem_swaps": "The part of the discoveries that are LeMat-Bulk structures, or easy element swaps of them.",
-    "chem_repeats": "The part lost because discoveries of one prototype count once together.",
-    "novel_chemistry": "The discoveries left once easy swaps are out and each prototype counts once.",
+    "sf_sun": "The discoveries that are more than a known crystal with one element swapped for its neighbor in the same column.",
+    "x_sun": "The discoveries left when similar elements count as the same element, as MatterGen2 defines it.",
+    "shuffles": "The part of SF-SUN that has the atoms of a known crystal on different sites.",
+    "structure_types": "How many different arrangements of atoms the discoveries have, whatever their elements.",
+    "gpu_hours_per_sun": "How much GPU time the model needs to find 1,000 new materials that could plausibly exist.",
     "drop_2500": "How much the model's discovery rate falls as it samples more, because it repeats itself.",
     "novelty_lost": "The discoveries per 100 attempts that match a LeMat-Bulk entry once relaxed.",
     "novelty_lost_rediscovered": "The structures known once relaxed that turn up as rediscoveries under Relaxed.",
@@ -1358,6 +1417,7 @@ def columns(fields):
         c["relaxed_provisional"] = bool(fields.get(c["key"], {}).get("provisional"))
         c["experimental"] = c["key"] in DERIVED and c["key"] != "n"
         c["plain"] = PLAIN[c["key"]]
+        c["short"] = SHORT.get(c["key"], c["label"])
     return [{("def" if k == "def_" else k): v for k, v in c.items()} for c in cols]
 
 
@@ -1395,7 +1455,7 @@ def board(rows, v2, snapshot, models=None):
         "training_sets": {k: v for k, v in read_optional_json(TRAINING_SETS).items() if k != "_comment"},
         "groups": [dict(id=g, label=label, description=d) for g, label, d in GROUPS],
         "columns": cols,
-        "views": [dict(id=v, label=label, description=d, columns=c, rank=RANK.get(v, "sun_msun"), ranking=v in RANKING, ref=VIEW_REF[v], groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, c in VIEWS],
+        "views": [dict(id=v, label=label, description=d, details=pts, columns=c, rank=RANK.get(v, "sun_msun"), ranking=v in RANKING, groups=[dict(label=gl, tip=gt, columns=gc) for gl, gt, gc in VIEW_GROUPS.get(v, [])]) for v, label, d, pts, c in VIEWS],
         "runs": sorted(runs, key=lambda r: -r["values"]["sun_msun"]),
     }
 
@@ -1425,6 +1485,9 @@ def main():
         sub["timing_gpu"] = gpus.get(sub.get("timing_gpu"), sub.get("timing_gpu"))
     # Every run's structures, for its Composition and Symmetry. Only public runs' structures are exported.
     snapshot_download(V2_REPO, repo_type="space", allow_patterns=[f"data/{sub['path']}/structures.parquet" for sub in v2["submissions"] if "path" in sub])
+    for sub in v2["submissions"]:
+        if (folder := rematched(sub["folder"])) != sub["folder"]:
+            sub.update(json.loads((folder / "summary.json").read_text()) | {"timing_gpu": sub["timing_gpu"], "folder": folder})
     start = time.time()
     data = board(rows, v2, date.today().isoformat())
     OUT.parent.mkdir(parents=True, exist_ok=True)
