@@ -249,7 +249,7 @@ Supply risk in the Metrics row. The two drift tabs take credit off a run's
 (m)SUN in element counts, elements and space groups it fills above its own
 training set (training share plus 2 binomial sigmas), with the (m)SUN left
 after each step in small grey. Runs trained on other data show —. Novel
-chemistry ranks by SF-SUN (swap-free SUN), the distinct (m)SUN structures that
+chemistry ranks by SF-SUN (substitution-free SUN), the distinct (m)SUN structures that
 cannot be made from a LeMat-Bulk crystal by swapping elements within a column of
 the periodic table or among the rare earths. Beside it are the number of
 unique prototypes, then ×-SUN as MatterGen2 defines it (arXiv 2612.17224). The
