@@ -19,8 +19,6 @@ disorder rule):
     elements merged.
 """
 
-import math
-
 import numpy as np
 import pandas as pd
 from pymatgen.core import Structure
@@ -317,13 +315,3 @@ def score(records, config, index, validity, jobs=1, training=None, cross=None):
     sample_size = {"version": 2, "n_attempts": n, "grid": grid, "settings": {"method": "exact expectation over random subsets"},
                    "geometries": geometries}
     return pd.DataFrame(cols), counts, sample_size
-
-
-def relaxed_means(counts, n):
-    """Mean over energy models of each relaxed count, as a fraction of attempts."""
-    out = {}
-    for key in [k.removesuffix("_orb") for k in counts if k.endswith("_orb")]:
-        out[key.replace("_count", "_rate") if key.endswith("_count") else key] = (
-            sum(counts[f"{key}_{m}"] for m in MODELS) / len(MODELS) / n if n else math.nan
-        )
-    return out

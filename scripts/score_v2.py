@@ -14,9 +14,11 @@ import json
 import math
 import os
 import sys
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
+from pymatgen.core import Composition, Structure
 
 sys.path.insert(0, str(Path(__file__).parent))
 from extract_benchmark_metrics import extract_metrics_from_results  # noqa: E402
@@ -33,11 +35,11 @@ from lemat_genbench.utils.distribution_utils import (  # noqa: E402
     compute_frechetdist_with_cache,
     load_reference_stats_cache,
     map_space_group_to_crystal_system,
+    one_hot_encode_composition,
 )
 from lemat_genbench.v2.cross import CrossIndex  # noqa: E402
 from lemat_genbench.v2.score import (  # noqa: E402
     MODELS,
-    relaxed_means,
     score,
     structure,
 )
@@ -140,6 +142,32 @@ def set_level(records, embeddings, df, config):
     }
 
 
+def relaxed_level(df, config):
+    """Each energy model's relaxed metrics (``relaxed_<metric>_<model>``) and their mean over the models. Ratios are over
+    every attempt; the others over the valid endpoints of the model."""
+    ratios = {"validity_ratio": "valid", "uniqueness_ratio": "unique", "novelty_ratio": "novel",
+              "stability_stable_ratio": "stable", "stability_metastable_ratio": "metastable",
+              "sun_rate": "sun", "msun_rate": "msun", "metasun_rate": "metasun"}
+    out = {}
+    for m in MODELS:
+        ends = df[df[f"relaxed_valid_{m}"].astype(bool)]
+        found = {key: float(df[f"relaxed_{column}_{m}"].mean()) for key, column in ratios.items()}
+        found["stability_e_above_hull_mean"] = float(ends[f"relaxed_e_above_hull_{m}"].mean())
+        found["stability_formation_energy_mean"] = float(ends[f"relaxed_formation_energy_{m}"].mean())
+        ends = ends[ends[f"relaxed_space_group_number_symprec0p1_{m}"].notna()]
+        groups = [int(g) for g in ends[f"relaxed_space_group_number_symprec0p1_{m}"]]
+        found["diversity_space_group_coverage_symprec0p1"] = len(set(groups)) / 230
+        structures = []
+        for species in ends.species:
+            counts, fractions = one_hot_encode_composition(Composition(Counter(species)))
+            s = Structure(np.eye(3), [], [])
+            s.properties["distribution_properties"] = {"CompositionCounts": counts, "Composition": fractions}
+            structures.append(s)
+        found["distribution_js_distance_symprec0p1"] = js_distance(structures, groups, config) if structures else math.nan
+        out.update({f"relaxed_{key}_{m}": value for key, value in found.items()})
+    return out | {f"relaxed_{key}": sum(out[f"relaxed_{key}_{m}"] for m in MODELS) / len(MODELS) for key in found}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", type=Path)
@@ -159,7 +187,7 @@ def main():
     summary = {
         **(json.loads(submission.read_text()) if submission.exists() else {}),
         "protocol_version": f"lemat-genbench-v2 {CONFIG}", "n_attempts": len(df), **counts,
-        **relaxed_means({k: v for k, v in counts.items() if k.startswith("relaxed_") and k.endswith(MODELS)}, len(df)),
+        **relaxed_level(df, config),
         **set_level(records, embeddings, df, config),
     }
     args.out.mkdir(parents=True, exist_ok=True)

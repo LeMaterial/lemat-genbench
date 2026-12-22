@@ -3,11 +3,13 @@ import json
 import sys
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 import score_submission  # noqa: E402
+import score_v2  # noqa: E402
 
 MANIFEST = {
     "route": "structures", "model_name": "M", "family": "flow", "training_set": "mp-20", "post_training": "none",
@@ -50,3 +52,17 @@ def test_a_bad_manifest_or_a_used_folder_is_refused(tmp_path):
     (out / "notes.txt").write_text("mine")
     with pytest.raises(SystemExit, match="not empty"):
         score_submission.prepare(submission, out)
+
+
+def test_relaxed_level_uses_the_names_the_board_reads(monkeypatch):
+    monkeypatch.setattr(score_v2, "js_distance", lambda structures, groups, config: len(structures) / 10)
+    flags = dict.fromkeys(("valid", "unique", "novel", "stable", "metastable", "sun", "msun", "metasun"), [True, False])
+    df = pd.DataFrame({"species": [["Na", "Cl"], None]} | {f"relaxed_{key}_{m}": value for m in score_v2.MODELS for key, value in {
+        **flags, "e_above_hull": [0.1, 5.0], "formation_energy": [-1.0, 5.0], "space_group_number_symprec0p1": [225, None],
+    }.items()})
+    found = score_v2.relaxed_level(df, {})
+    for suffix in ("", "_orb", "_mace", "_uma"):  # Ratios over both attempts, the rest over the valid one
+        assert found[f"relaxed_validity_ratio{suffix}"] == found[f"relaxed_metasun_rate{suffix}"] == 0.5
+        assert found[f"relaxed_stability_e_above_hull_mean{suffix}"] == pytest.approx(0.1)
+        assert found[f"relaxed_diversity_space_group_coverage_symprec0p1{suffix}"] == pytest.approx(1 / 230)
+        assert found[f"relaxed_distribution_js_distance_symprec0p1{suffix}"] == pytest.approx(0.1)
