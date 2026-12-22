@@ -158,19 +158,19 @@ def match_formula(task):
         row = {
             "job": job,
             "i": i,
-            "novel_u": not any(fit(sv.BENCHMARK, u, x) for x in refs),
+            "novel_u": not any(fit(sv.ORDERED, u, x) for x in refs),
             "novel_r": None,
             "known_mg_r": None,
             "dup_u": [],
             "dup_r": [],
         }
         if r is not None:
-            row["novel_r"] = not any(fit(sv.BENCHMARK, r, x) for x in refs)
+            row["novel_r"] = not any(fit(sv.ORDERED, r, x) for x in refs)
             row["known_mg_r"] = sv.matches_known(r, refs) is not None if refs else False
         for j, uj, rj in seen[job]:
-            if fit(sv.BENCHMARK, u, uj):
+            if fit(sv.ORDERED, u, uj):
                 row["dup_u"].append(j)
-            if r is not None and rj is not None and fit(sv.BENCHMARK, r, rj):
+            if r is not None and rj is not None and fit(sv.ORDERED, r, rj):
                 row["dup_r"].append(j)
         seen[job].append((i, u, r))
         out.append(row)
@@ -348,7 +348,7 @@ def table(job_dir, feat, hull, relaxed=None, relaxed_hulls=None):
     for i in np.flatnonzero(valid & (t["e_r_mean"] <= 0)):
         r = relaxed_structure(recs[i]["properties"])
         t["kept_r"][i] = r is not None and fit(
-            sv.BENCHMARK, sv.as_structure(recs[i]["input"]), sv.as_structure(r)
+            sv.ORDERED, sv.as_structure(recs[i]["input"]), sv.as_structure(r)
         )
     # Discovery hull: each relaxed entry against the references and the run's other entries. It can
     # only raise E_hull, so only structures within 0.1 eV/atom (or stable on two MLIPs) need it.

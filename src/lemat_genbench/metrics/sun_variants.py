@@ -13,8 +13,8 @@ without rerunning the MLIPs:
   tier of Prakash et al., arXiv:2610.03880.
 - ``symmetry_labels``: space group, element-agnostic Wyckoff template (Kazeev et al.,
   ICML 2025) and a per-element Wyckoff prototype.
-- ``matches_known``: MatterGen's disorder-aware matcher (Zeni et al., Nature 2025),
-  which also treats orderings of interchangeable elements as known.
+- ``same_material``: the benchmark's structure matcher, with MatterGen's rule for disorder
+  (Zeni et al., Nature 2025): orderings of interchangeable elements are one material.
 """
 
 from collections import Counter, defaultdict
@@ -189,8 +189,9 @@ def structure_labels(structure, symprec=0.1):
 def substitution_groups(elements, radius_tol=0.3, x_tol=1.0):
     """Groups of elements that can share a site: relative atomic-radius difference <= 0.3 and
     Pauling electronegativity difference <= 1.0, merged transitively (MatterGen's rule)."""
+    elements = sorted({Element(getattr(e, "symbol", e)) for e in elements})
     groups = []
-    for a, b in combinations(sorted({Element(str(e)) for e in elements}), 2):
+    for a, b in combinations(elements, 2):
         if (
             a.atomic_radius is None
             or b.atomic_radius is None
@@ -225,56 +226,51 @@ def disorder(structure):
     return s
 
 
-BENCHMARK = StructureMatcher(
-    ltol=0.1
-)  # PymatgenStructureSimilarity(tolerance=0.1), the benchmark's matcher
-ORDERED = StructureMatcher(
-    ltol=0.2, stol=0.3, angle_tol=5, primitive_cell=True, scale=True
-)
+TOLERANCE = dict(ltol=0.1, stol=0.3, angle_tol=5)
+ORDERED = StructureMatcher(**TOLERANCE)
+# Same tolerances. The supercell search lets an ordering match a disordered cell smaller than its own.
 DISORDERED = StructureMatcher(
-    ltol=0.2,
-    stol=0.3,
-    angle_tol=5,
-    primitive_cell=True,
-    scale=True,
+    **TOLERANCE,
     attempt_supercell=True,
     allow_subset=True,
     comparator=OrderDisorderElementComparator(),
 )
 
 
+def mixed_fit(a, b):
+    """Whether ``a`` and ``b`` have the same reduced formula and match once the interchangeable elements of ``a``
+    share their sites."""
+    if a.composition.reduced_formula != b.composition.reduced_formula:
+        return False
+    mixed = disorder(a)
+    return mixed is not None and DISORDERED.fit(
+        mixed, b.copy().remove_oxidation_states()
+    )
+
+
+def same_material(a, b):
+    """Whether two structures match, directly or as two orderings of one disordered crystal."""
+    return ORDERED.fit(a, b) or mixed_fit(a, b)
+
+
 def matches_known(structure, references):
-    """Index of the first reference with the same reduced formula that matches ``structure``,
-    directly or after disordering its interchangeable elements; None if there is none."""
-    formula = structure.composition.reduced_formula
-    same = [
-        (k, r)
-        for k, r in enumerate(references)
-        if r.composition.reduced_formula == formula
-    ]
-    for k, r in same:
-        if ORDERED.fit(structure, r):
-            return k
-    dis = disorder(structure) if same else None
-    if dis is not None:
-        for k, r in same:
-            if DISORDERED.fit(dis, r):
-                return k
-    return None
+    """Index of the first reference that is the ``same_material`` as ``structure``, or None."""
+    return next(
+        (k for k, r in enumerate(references) if same_material(structure, r)), None
+    )
 
 
 def duplicates(structures):
-    """Uniqueness with the novelty check: for each structure, the index of an earlier kept one that
-    ``matches_known`` matches (same formula, directly or after disordering interchangeable elements),
-    or None if it is the first of its kind. Pass the structures best first (e.g. by energy) so each
-    class keeps its best member."""
-    kept, out = defaultdict(list), []
+    """Uniqueness with the novelty check: for each structure, the index of the first earlier one
+    that ``matches_known`` matches (same formula, directly or after disordering interchangeable
+    elements), or None if no earlier structure matches. Pass the structures best first (e.g. by
+    energy) so each class keeps its best member."""
+    seen, out = defaultdict(list), []
     for k, s in enumerate(structures):
-        same = kept[s.composition.reduced_formula]
+        same = seen[s.composition.reduced_formula]
         j = matches_known(s, [structures[i] for i in same])
         out.append(None if j is None else same[j])
-        if j is None:
-            same.append(k)
+        same.append(k)
     return out
 
 

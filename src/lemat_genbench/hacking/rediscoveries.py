@@ -58,8 +58,10 @@ def training_structures(paths, formulas):
     """Training structures with one of ``formulas``, by reduced formula."""
     out = defaultdict(list)
     for path in paths:
-        table = pd.read_csv(path)
+        table = pd.read_csv(path, keep_default_na=False)
         column = next(c for c in ("reduced_formula", "pretty_formula") if c in table)
+        # Alex-MP-20 stores sodium nitride, NaN, as a blank
+        table[column] = table[column].replace("", "NaN")
         table = table[table[column].map(reduced).isin(formulas)]
         for formula, cif in zip(table[column], table["cif"]):
             out[reduced(formula)].append(Structure.from_str(cif, fmt="cif"))

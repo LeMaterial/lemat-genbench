@@ -47,3 +47,12 @@ def test_known_structure_absent_from_training_is_a_rediscovery(tmp_path):
     found, n = rediscoveries.set_rediscoveries(tmp_path, "s", [tmp_path / "train.csv"])
     assert n == 3
     assert found == {"raw": [1], "orb": [], "mace": [], "uma": []}
+
+
+def test_training_split_reads_sodium_nitride_as_a_formula(tmp_path):
+    # Its formula, NaN, is a blank in the Alex-MP-20 files
+    cif = rocksalt(5.0, "Na", "N").to(fmt="cif")
+    for name, formula in (("blank", ""), ("written", "NaN")):
+        path = tmp_path / f"{name}.csv"
+        pd.DataFrame({"reduced_formula": [formula], "cif": [cif]}).to_csv(path, index=False)
+        assert set(rediscoveries.training_structures([path], {"NaN"})) == {"NaN"}
