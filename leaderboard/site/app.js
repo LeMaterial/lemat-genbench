@@ -105,7 +105,7 @@ const trainingText = (r) => (r.baseline ? BASELINE_LABEL[r.baseline] : r.trainin
 const fullName = (r) => `${r.model} (${trainingText(r)})${r.prerelaxed ? ", pre-relaxed" : ""}`;
 const protocolN = (r) => D.protocols[r.protocol] ?? D.standard_n;
 const nonstandard = (r) => r.values.n !== protocolN(r);
-// A protocol v2 run with fewer attempts than the protocol asks for is shown greyed and not ranked.
+// A protocol v2 run with fewer attempts than the protocol asks for stays off the board. Its own page still opens.
 const partial = (r) => r.protocol === "v2" && !r.baseline && r.values.n < protocolN(r);
 const PROTOCOL_TIP = {
   v1: "Protocol v1\n2,500 structures per run, submitted raw or pre-relaxed: the runs of the current leaderboard.",
@@ -223,7 +223,7 @@ function flags(r) {
   const rej = rejection(r);
   if (rej > 0) out.push({ text: `filtered ${nf(100 * rej, 0)}%`, tip: `Rejection sampling\n${nf(100 * rej, 1)}% of the generated structures were discarded before submission: ${r.sampling.rejection_filter || "filter not described"}.` });
   if (nonstandard(r))
-    out.push({ text: `${int(r.values.n)} structures`, tip: `${int(r.values.n)} structures, not ${int(protocolN(r))}\n${partial(r) ? "Fewer attempts than protocol v2 asks for, so the run is shown greyed and not ranked." : "Rates use this smaller count, so the margin of error is wider."}` });
+    out.push({ text: `${int(r.values.n)} structures`, tip: `${int(r.values.n)} structures, not ${int(protocolN(r))}\n${partial(r) ? "Fewer attempts than protocol v2 asks for, so the run is not on the board." : "Rates use this smaller count, so the margin of error is wider."}` });
   if (r.prerelaxed) out.push({ text: "pre-relaxed", tip: "Pre-relaxed\nSubmitted after relaxation, under protocol v1. Protocol v2 submissions are raw." });
   return out;
 }
@@ -332,7 +332,7 @@ function peersOf(runs) {
   const groups = new Set(runs.map((r) => r.group));
   const g = groups.size === 1 ? [...groups][0] : null;
   // The board's switches apply here too; the runs being shown always count.
-  const pool = D.runs.filter((r) => !r.baseline && r.protocol === runs[0].protocol && (runs.includes(r) || (passesSwitches(r) && !partial(r))));
+  const pool = D.runs.filter((r) => !r.baseline && r.protocol === runs[0].protocol && (runs.includes(r) || passesSwitches(r)));
   const same = g && D.training_groups.slice(0, 2).includes(g) && pool.filter((r) => r.group === g).length >= 8;
   return {
     runs: pool.filter((r) => !same || r.group === g),
@@ -371,7 +371,6 @@ const S = {
   view: store.get("view", "overview"),
   baselines: store.get("baselines", true),
   rl: store.get("rl", true),
-  partial: store.get("partial", false),
   samples: store.get("samples", false),
   codeAndCheckpoint: store.get("codeAndCheckpoint", false),
   proto: store.get("proto", "v2"),
@@ -442,9 +441,9 @@ const countLine = (r, k) => `${int(r.counts[k])} of ${int(r.values.n)} structure
 
 const hasCodeAndCheckpoint = (r) => isHttpLink(r.code) && isHttpLink(r.checkpoint);
 function boardExclusion(r) {
+  if (partial(r)) return "it has fewer attempts than the protocol asks for";
   if (!S.samples && r.tier === "samples" && r.protocol !== "v2") return "Samples only is off";
   if (!S.rl && r.post_training === "rl") return "RL-tuned is off";
-  if (!S.partial && partial(r)) return "Smaller runs is off";
   if (S.codeAndCheckpoint && !hasCodeAndCheckpoint(r)) return "Code + checkpoint is on";
   return "";
 }
@@ -485,7 +484,7 @@ function compareMetric(a, b, key, dir) {
 // Search changes which rows are shown. Ranks use the filtered cohort before search.
 function boardRows(rankKey) {
   const models = onBoard().filter((r) => !r.baseline && keep(r));
-  const { ranked, rank, tie } = rankRuns(models.filter((r) => !partial(r)), rankKey);
+  const { ranked, rank, tie } = rankRuns(models, rankKey);
   const q = S.q.trim().toLowerCase();
   const match = (r) => !q || `${r.model} ${trainingText(r)}`.toLowerCase().includes(q);
   const { key, dir } = S.sort;
@@ -650,7 +649,6 @@ function renderBoard() {
     <div role="group" aria-label="Show" class="flex flex-wrap gap-1.5">
       ${toggle("show-rl", '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>', "RL-tuned", "RL-tuned\nModels tuned with a reward after pretraining. Hide them for a ranking of the others.")}
       ${toggle("show-samples", '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M10 12a2 2 0 1 1 2.5 1.9c-.3.1-.5.4-.5.8v.3"/><path d="M12 18h.01"/>', "Samples only", "")}
-      ${toggle("show-partial", '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>', "Smaller runs", "Smaller runs\nRuns with fewer attempts than the protocol asks for. Hidden by default. When shown they are greyed and not ranked.")}
       ${toggle("show-baselines", '<path d="M6 20v-8M12 20V6M18 20v-5"/><path d="M3 10h18" stroke-dasharray="2 3"/>', "Baselines", "Baselines\nDataset samples and non-ML generators, sorted with the models for reference and not ranked.")}
       ${toggle("show-code-checkpoint", LINK_ICON.Checkpoint, "Code + checkpoint", "Code + checkpoint\nShow only models with links to both their public code and model weights.")}
     </div>
@@ -700,7 +698,6 @@ function renderBoard() {
     ["show-baselines", "baselines"],
     ["show-rl", "rl"],
     ["show-samples", "samples"],
-    ["show-partial", "partial"],
     ["show-code-checkpoint", "codeAndCheckpoint"],
   ])
     $(`#${id}`).addEventListener("change", (e) => {
@@ -754,7 +751,7 @@ function computeChart(runs) {
   const d = COL[k].dir || 1;
   const beats = (b, a) => d * v(b) >= d * v(a) && h(b) <= h(a) && (v(b) !== v(a) || h(b) < h(a));
   const reported = (r) => r.compute?.measured === false;
-  const pool = rs.filter((r) => !partial(r) && !reported(r));
+  const pool = rs.filter((r) => !reported(r));
   const front = pool.filter((a) => !pool.some((b) => beats(b, a))).sort((a, b) => h(a) - h(b));
   // Not clearly beaten, every run that beats it is within the 95% interval on that column, so the front line runs through it too
   const near = pool.filter((a) => !front.includes(a) && pool.filter((b) => beats(b, a)).every((b) => d * (v(b) - v(a)) < Math.hypot(halfWidth(a, k), halfWidth(b, k))));
@@ -772,9 +769,9 @@ function computeChart(runs) {
     const on = front.includes(r);
     const [cx, cy] = [x(h(r)), y(v(r))];
     const close = near.includes(r);
-    const tip = `${fullName(r)}\n${COL[k].label} ${minus(nf(v(r)))}%\n${nf(h(r), 3)} GPU-hours per 10k${on ? "\nOn the front" : close ? `\nClose to the front. Every run that beats it is within the 95% interval on ${COL[k].label}.` : ""}${reported(r) ? "\nGPU time reported by the submitters and not re-measured, so it stays off the front." : ""}${partial(r) ? "\nFewer attempts than protocol v2 asks for, so it stays off the front." : ""}`;
+    const tip = `${fullName(r)}\n${COL[k].label} ${minus(nf(v(r)))}%\n${nf(h(r), 3)} GPU-hours per 10k${on ? "\nOn the front" : close ? `\nClose to the front. Every run that beats it is within the 95% interval on ${COL[k].label}.` : ""}${reported(r) ? "\nGPU time reported by the submitters and not re-measured, so it stays off the front." : ""}`;
     const ring = close ? `<circle cx="${cx}" cy="${cy}" r="8" fill="none" stroke="var(--brand)" stroke-width="1.5" stroke-opacity=".6"/>` : "";
-    out.push(`<g${tipAttr(tip)}${partial(r) ? ` opacity=".45"` : ""}><circle cx="${cx}" cy="${cy}" r="10" fill="transparent"/>${ring}<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 4}" fill="${on ? "var(--brand)" : "var(--surface)"}" stroke="${on ? "var(--surface)" : "var(--ink-2)"}" stroke-width="${on ? 2 : 1.5}"${reported(r) ? ` stroke-dasharray="2 1.5"` : ""}/></g>`);
+    out.push(`<g${tipAttr(tip)}><circle cx="${cx}" cy="${cy}" r="10" fill="transparent"/>${ring}<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 4}" fill="${on ? "var(--brand)" : "var(--surface)"}" stroke="${on ? "var(--surface)" : "var(--ink-2)"}" stroke-width="${on ? 2 : 1.5}"${reported(r) ? ` stroke-dasharray="2 1.5"` : ""}/></g>`);
   }
   for (const r of line) {
     const [cx, cy] = [x(h(r)), y(v(r))];
@@ -862,13 +859,12 @@ function updateBoard() {
     // Keep part of the next tab in sight, so it shows there are more
     tabs.scrollLeft += Math.min(0, active.left - bounds.left - 48) + Math.max(0, active.right - bounds.right + 48);
   }
-  const eligible = models.filter((r) => inFilters(r) && (!S.codeAndCheckpoint || hasCodeAndCheckpoint(r)));
+  const eligible = models.filter((r) => inFilters(r) && !partial(r) && (!S.codeAndCheckpoint || hasCodeAndCheckpoint(r)));
   const samplesOnly = eligible.filter((r) => r.tier === "samples");
   $("#show-samples-label").dataset.tip = `Samples only\nNo paper and no public checkpoint, so they cannot be checked. Hidden by default.\n${samplesOnly.map(fullName).join("\n")}`;
   for (const [id, n] of [
     ["show-rl", eligible.filter((r) => r.post_training === "rl").length],
     ["show-samples", samplesOnly.length],
-    ["show-partial", eligible.filter(partial).length],
     ["show-baselines", boardBaselines().length],
   ]) {
     $(`#${id}-label [data-count]`).textContent = n;
@@ -876,7 +872,6 @@ function updateBoard() {
   }
   $("#show-rl").checked = S.rl;
   $("#show-samples").checked = S.samples;
-  $("#show-partial").checked = S.partial;
   $("#show-code-checkpoint").checked = S.codeAndCheckpoint;
   $("#show-code-checkpoint-label [data-count]").textContent = models.filter((r) => keep(r) && hasCodeAndCheckpoint(r)).length;
   $("#show-baselines").checked = S.baselines;
@@ -899,7 +894,6 @@ function updateBoard() {
     S.rl ? "" : "no RL",
     S.samples && !S.codeAndCheckpoint ? "samples only shown" : "",
     S.baselines ? "" : "no baselines",
-    S.partial ? "smaller runs shown" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -916,7 +910,7 @@ function updateBoard() {
     moves: new Map(keys.filter(tabResult).map((k) => [k, rankMoves(ranked, k)])),
   };
   const cells = (r) => keys.map((k) => dataCell(r, k, ctx)).join("");
-  const body = (r) => `<tr data-row="${r.id}" class="cursor-pointer${r.baseline ? " baseline" : ""}${partial(r) ? " opacity-45" : ""}">${modelCell(r, rank.get(r.id), ctx)}${cells(r)}</tr>`;
+  const body = (r) => `<tr data-row="${r.id}" class="cursor-pointer${r.baseline ? " baseline" : ""}">${modelCell(r, rank.get(r.id), ctx)}${cells(r)}</tr>`;
   const span = keys.length + 1;
   // Under Relaxed, random decorations (RandomEnum) set a floor on the ranking tabs, drawn as a dashed row where their value falls
   const floorRun = S.proto === "v2" && S.relax && view.ranking && view.id !== "compute" && S.sort.key === rk && S.sort.dir === bestFirst(rk) ? onBoard().find((r) => r.baseline && r.model === "RandomEnum") : null;
@@ -950,7 +944,7 @@ function updateBoard() {
   table.scrollTo(tableScroll);
 
   const nBase = rows.filter((r) => r.baseline).length;
-  const nMissing = rows.filter((r) => !r.baseline && !partial(r) && r.values[rk] == null).length;
+  const nMissing = rows.filter((r) => !r.baseline && r.values[rk] == null).length;
   $("#caption").innerHTML = [
     `<strong class="font-semibold text-ink">Ranked by ${esc(compactBoard.matches ? COL[rk].short : COL[rk].label)} ${arrow(COL[rk].dir)}</strong>`,
     S.proto === "v2" && !compactBoard.matches ? `<strong class="font-semibold text-ink">${S.relax ? "Relaxed" : "Raw"}</strong>` : "",
@@ -1091,7 +1085,7 @@ function legendCards(rankKey, hasRates) {
       ${S.proto === "v1" ? item(muted("no checkpoint"), "Has a paper, but the weights are not public. Rows without this tag have public weights.") : ""}
       ${S.proto === "v1" ? item(muted("samples only"), "No paper and no public weights. Hidden unless you turn them on under Show.") : ""}
       ${S.proto === "v1" ? item(muted("pre-relaxed"), "Relaxed before submission, so its relaxation RMSD can't be compared with raw runs.") : ""}
-      ${item(muted("1,000 structures"), S.proto === "v2" ? "Fewer attempts than protocol v2 asks for. Shown greyed and not ranked." : "Fewer structures than the protocol asks for. Rates use this smaller count, so the margin of error is wider.")}
+      ${S.proto === "v1" ? item(muted("1,000 structures"), "Fewer structures than the protocol asks for. Rates use this smaller count, so the margin of error is wider.") : ""}
       ${item(`<span class="block rounded px-1.5 text-ink-2 baseline-swatch">baseline</span>`, "Dataset samples and simple non-ML generators. Shown for reference, not ranked.")}
     </ul></div>
   <div class="rounded-xl border border-line bg-surface p-4 text-[13px] text-ink-2"><h3 class="font-display text-[14px] font-semibold text-ink">Reading the table</h3>
@@ -1264,7 +1258,7 @@ function renderModel(id, query) {
   if (partial(r)) rankText = "Fewer attempts than protocol v2 asks for, so not ranked";
   else if (!r.baseline) {
     const key = "sun_msun";
-    const cohort = D.runs.filter((o) => !o.baseline && !partial(o) && o.protocol === r.protocol && o.group === r.group && (o === r || passesSwitches(o)));
+    const cohort = D.runs.filter((o) => !o.baseline && o.protocol === r.protocol && o.group === r.group && (o === r || passesSwitches(o)));
     const { rank } = rankRuns(cohort, key);
     rankText = rank.has(r.id)
       ? `${ordinal(rank.get(r.id))} of ${rank.size} ${r.group === "Other" ? "models with other training data" : `${r.group} models`}`

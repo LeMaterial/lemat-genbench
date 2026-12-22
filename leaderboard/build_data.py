@@ -286,7 +286,7 @@ VIEWS = [
       "The chart puts (m)SUN against GPU-hours per 10k. The Y axis menu swaps in another column of the (m)SUN tab.",
       "Filled runs are on the front, where no other run is both better on that column and uses fewer GPU-hours. For Rediscoveries, more counts as better.",
       "A ring marks runs beaten only within the 95% interval, which (m)SUN, the drift tabs and SF-SUN have. The front line runs through them too.",
-      "Dashed runs report their own GPU time and stay off the front, as do greyed runs with fewer attempts.",
+      "Dashed runs report their own GPU time and stay off the front.",
      ],
      ["gpu_hours_per_sun", "gpu_hours", "batch", "peak_vram", "gb_hours"]),
 ]
