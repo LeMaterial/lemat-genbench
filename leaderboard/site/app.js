@@ -422,10 +422,10 @@ function setRelax(on, remember = false) {
   for (const r of D.runs) if (r.modes) Object.assign(r, r.modes[on ? "relaxed" : "raw"]);
   syncRelax();
 }
-// The board has its own Relaxed | Raw row, so the header switch shows on the other pages only.
+// The board has its own Relaxed | Raw row, so the header switch shows only on the other pages with scores.
 function syncRelax() {
   const box = $("#relax");
-  const shown = S.proto === "v2" && app.dataset.page !== "board";
+  const shown = S.proto === "v2" && ["m", "s", "compare"].includes(app.dataset.page);
   box.classList.toggle("hidden", !shown);
   box.classList.toggle("inline-flex", shown);
   for (const b of $$("[data-relax]")) {
