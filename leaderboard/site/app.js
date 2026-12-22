@@ -59,7 +59,7 @@ const TIERS = {
   paper: ["paper, no checkpoint", "A paper describes the model, but no public checkpoint was found, so the samples cannot be regenerated."],
   samples: ["samples only", "No paper and no public checkpoint: only the submitted samples. Hidden unless Samples only is on under Show."],
 };
-// Protocol v2 runs carry these marks instead of the tiers, shown on the board and on the submit page.
+// Protocol v2 runs carry these marks instead of the tiers, shown on the board and explained on the About page.
 const MARKS = {
   checked: ["⭐", "Checked", "LeMat-GenBench sampled the model itself, or a script or private image came with the structures and a rerun of a few batches matches them."],
   open: ["🔓", "Open checkpoint", "Only structures were submitted, but the weights are public, so the structures can be regenerated."],
@@ -1622,10 +1622,10 @@ const FIELDS = {
   paper_url: { group: "Provenance", type: "url", label: "Paper", placeholder: "https://arxiv.org/abs/…" },
   code_url: { group: "Provenance", type: "url", label: "Code", placeholder: "https://github.com/…" },
   checkpoint_url: { group: "Provenance", type: "url", label: "Checkpoint", hint: "Public weights the samples came from.", placeholder: "https://huggingface.co/…" },
-  rejection_sampling: { group: "Sampling", type: "bool", required: true, label: "Some generated structures were discarded before submission (rejection sampling)", short: "Rejection sampling" },
+  rejection_sampling: { group: "Sampling", type: "bool", required: true, label: "Some generated structures were discarded before submission (rejection sampling)", short: "Rejection sampling", hint: "Allowed, but the run is marked ✂️ and not ranked." },
   n_drawn: { group: "Sampling", type: "int", when: [(m) => m.rejection_sampling === true, "with rejection_sampling: true"], forbid: true, label: "Structures generated in total", hint: "Every generated structure, kept or discarded. The structures file contains the kept ones." },
   rejection_filter: { group: "Sampling", type: "string", when: [(m) => m.rejection_sampling === true, "with rejection_sampling: true"], forbid: true, label: "Rejection filter", hint: "What was discarded and how.", placeholder: "SMACT charge balance" },
-  mlip_in_loop: { group: "Sampling", type: "bool", short: "MLIP in the loop", label: "The model calls an MLIP or DFT during generation, for example for relaxation or guidance inside the sampling loop." },
+  mlip_in_loop: { group: "Sampling", type: "bool", short: "MLIP in the loop", label: "The model calls an MLIP or DFT during generation, for example for relaxation or guidance inside the sampling loop.", hint: "The run is marked ⚛️ and ranked on relaxed scores only." },
   structures_visibility: {
     group: "Publication", type: "enum", values: ["anonymous", "public"], required: true, label: "Structures",
     choices: {
@@ -1816,7 +1816,7 @@ async function runCheck(files, manifest) {
       const drawn = manifest?.rejection_sampling === true && Number.isInteger(manifest.n_drawn) ? manifest.n_drawn : null;
       if (drawn != null && drawn < count) push("bad", `Structures generated in total (${int(drawn)}) is below the number of attempts in the structures file (${int(count)}). It counts every generated structure, kept or discarded.`);
       else if (drawn === count) push("warn", "Structures generated in total equals the number of attempts in the structures file, so no structure was discarded. Untick rejection sampling.");
-      else if (drawn != null) push("warn", `Rejection sampling discarded ${nf(100 * (1 - count / drawn), 1)}% of the generated structures. The run will carry a ✂️ mark and will be shown greyed and unranked.`);
+      else if (drawn != null) push("warn", `Rejection sampling discarded ${nf(100 * (1 - count / drawn), 1)}% of the generated structures. The run will be marked ✂️ and not ranked.`);
     }
   } catch (e) {
     push("bad", `The check could not run: ${e.message}.`);
@@ -1870,11 +1870,6 @@ function renderSubmit() {
         <p>The script is either a Dockerfile, or <code>setup.sh</code> and <code>generate.sh</code> for a Linux machine with one GPU. <code>setup.sh</code> installs the environment and downloads the weights. <code>generate.sh</code> takes the number of attempts, the seed and the batch size, and writes <code>structures.csv</code> without network access. A Dockerfile performs the same steps in its build and its run command. Any rejection filter is applied inside the script.</p>
         <pre class="mt-3 overflow-x-auto rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[13px] text-ink">generate --n ${PROTOCOL_N} --seed 0 --batch-size 256 --out structures.csv</pre>
       </div>`;
-  // Marks that can sit next to any of the three in MARKS.
-  const EXTRA_MARKS = [
-    ["✂️", "Filtered", "Generated structures were discarded before submission, and the run is then shown greyed and unranked."],
-    ["⚛️", "MLIP in the loop", "The model calls an MLIP or DFT during generation, and the run is then ranked on relaxed scores but not on raw scores."],
-  ];
   const fieldsets = FIELD_GROUPS.map(
     ([g, note]) => `<fieldset class="min-w-0 border-t border-line pt-5 first:border-0 first:pt-0">
       <legend class="font-display text-[15px] font-semibold">${g}</legend>${note ? `<p class="text-[13px] text-muted">${note}</p>` : ""}
@@ -1901,10 +1896,6 @@ function renderSubmit() {
     <p class="mt-3 inline-block rounded-lg bg-warn-bg px-3 py-1.5 text-[14px] font-semibold text-warn-ink">Uploads are not open yet: they open here with protocol v2.</p>
   </section>
 
-  <div class="mt-6">${card(`<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><h2 class="font-display text-xl font-semibold">How runs are marked</h2><p class="text-[13px] text-muted">All routes are scored on the same ${int(PROTOCOL_N)} raw attempts. The marks indicate how much of the run can be checked and how it was generated.</p></div>
-    <div class="mt-4 grid gap-3 sm:grid-cols-3">${Object.values(MARKS).map(([m, title, text]) => `<div class="rounded-xl bg-raised p-4"><p class="flex items-center gap-2 font-display text-[15px] font-semibold"><span class="text-[20px] leading-none" aria-hidden="true">${m}</span>${title}</p><p class="mt-1.5 text-[13px] text-ink-2">${text}</p></div>`).join("")}</div>
-    <div class="mt-3 grid gap-3 sm:grid-cols-2">${EXTRA_MARKS.map(([m, title, text]) => `<p class="flex gap-2.5 rounded-xl border border-line px-4 py-3 text-[13px] text-ink-2"><span class="text-[16px] leading-tight" aria-hidden="true">${m}</span><span><span class="font-semibold text-ink">${title}.</span> ${text}</span></p>`).join("")}</div>`)}</div>
-
   <ol class="mt-6 grid gap-2 sm:grid-cols-3">${STEPS.map(
     ([title, sub], i) => `<li><button type="button" data-goto="${i + 1}" class="flex w-full items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-left hover:border-brand">${badge(i)}
       <span class="min-w-0"><span class="block font-display text-[15px] font-semibold">${title}</span><span data-step-status="${i}" class="block truncate text-[13px] text-muted">${sub}</span></span></button></li>`,
@@ -1912,17 +1903,16 @@ function renderSubmit() {
 
   ${step(
     0,
-    `<ul class="mt-4 space-y-3 text-[14px] text-ink-2">
-        <li><strong class="text-ink">Every attempt, as generated.</strong> No MLIP or DFT relaxation, no deduplication, no filtering (if a rejection filter is used, specify it in step 2). The benchmark relaxes every structure with ORB, MACE and UMA.</li>
-        <li><strong class="text-ink">Failures stay in.</strong> An attempt that produced nothing, or something that does not parse, is an empty cell or an empty <code>.cif</code>. It counts as a failed attempt.</li>
-        <li><strong class="text-ink">Exactly ${int(PROTOCOL_N)} rows.</strong> A file with fewer is scored out of ${int(PROTOCOL_N)}, so the missing rows count as failed attempts. A file with more is rejected.</li>
-        <li><strong class="text-ink">One file</strong>, one of:
-          <ul class="mt-1 list-disc space-y-0.5 pl-5">
-            <li><code class="text-ink">structures.csv</code>: a <code>structure</code> column holding one pymatgen <code>Structure.as_dict()</code> as JSON per row, and an optional <code>id</code> column;</li>
-            <li><code class="text-ink">structures.csv.gz</code>: the same, gzipped;</li>
-            <li><code class="text-ink">structures.zip</code>: only <code>.cif</code> files, one structure each.</li>
-          </ul></li>
-      </ul>`,
+    `<p class="mt-3 max-w-3xl text-[15px] text-ink">Send all ${int(PROTOCOL_N)} structures exactly as your model generated them. Don't relax, deduplicate or filter them, and leave failed attempts empty.</p>
+    <p class="mt-1.5 text-[14px] text-ink-2">Put them in one file: <code>structures.csv</code>, <code>structures.csv.gz</code>, or <code>structures.zip</code> with one CIF per structure.</p>
+    <details class="group mt-3 text-[14px] text-ink-2">
+      <summary class="w-fit cursor-pointer list-none font-semibold text-brand-ink hover:underline [&::-webkit-details-marker]:hidden">File format and missing rows <span class="inline-block transition-transform group-open:rotate-90" aria-hidden="true">›</span></summary>
+      <ul class="mt-2 max-w-3xl list-disc space-y-1.5 pl-5">
+        <li><strong class="text-ink">CSV:</strong> a <code>structure</code> column with one pymatgen <code>Structure.as_dict()</code> as JSON per row. An <code>id</code> column is optional.</li>
+        <li><strong class="text-ink">Failed attempts:</strong> an empty cell, or an empty <code>.cif</code> in the zip. A structure that can't be read also counts as failed.</li>
+        <li><strong class="text-ink">Row count:</strong> below ${int(PROTOCOL_N)}, the missing rows count as failed. Above ${int(PROTOCOL_N)}, the file is rejected.</li>
+      </ul>
+    </details>`,
   )}
 
   ${step(
@@ -2083,7 +2073,7 @@ function renderAbout() {
     </div>
 
     <h2 class="mt-10 font-display text-xl font-semibold">How the tabs work</h2>
-    <div class="mt-3 space-y-3 text-[15px] text-ink-2"><p>The tabs sit in two rows. Rankings set their own order. (m)SUN ranks by the share of attempts that are stable or metastable, unique and novel. Composition drift and Symmetry drift each take credit off (m)SUN and rank by what is left. Novel chemistry ranks by the (m)SUN structures that are not an easy element swap of a known crystal, and Compute by the GPU time they cost. Metrics show more numbers and keep the (m)SUN order.</p><p>Each tab opens with one sentence. How it's counted, next to it, opens the details and says which columns Relaxed | Raw changes.</p><p>A drift tab reads as a waterfall. Each step is a share of (m)SUN, the grey number after it is the (m)SUN left per 100 attempts, and the result column is what stays. On the (m)SUN tab the arrow next to each result is the rank change against (m)SUN, counting only runs clearly above or below.</p><p>Composition drift and Symmetry drift compare a run with its own training data. A bin or space group is over-filled when the run's share of it is above the training share plus 2 binomial sigmas, and (m)SUN structures in it lose part of their credit.</p><p><strong class="text-ink">SF-SUN</strong>, swap-free SUN, counts the distinct (m)SUN structures that cannot be made from a crystal in LeMat-Bulk by swapping elements within a column of the periodic table, or among the rare earths. <strong class="text-ink">×-SUN</strong> is the metric of MatterGen2 (<a class="underline" href="https://arxiv.org/abs/2612.17224">arXiv 2612.17224</a>), which merges elements of similar radius and electronegativity. Structure types counts how many different structures are left when only the arrangement of the atoms matters.</p></div>
+    <div class="mt-3 space-y-3 text-[15px] text-ink-2"><p>The tabs sit in two rows. Rankings set their own order. (m)SUN ranks by the share of attempts that are stable or metastable, unique and novel. Composition drift and Symmetry drift each take credit off (m)SUN and rank by what is left. Novel chemistry ranks by the (m)SUN structures that are not an easy element swap of a known crystal, and Compute by the GPU time they cost. Metrics show more numbers and keep the (m)SUN order.</p><p>Each tab opens with one sentence. How it's counted, under it, opens the details and says which columns Relaxed | Raw changes.</p><p>A drift tab reads as a waterfall. Each step is a share of (m)SUN, the grey number after it is the (m)SUN left per 100 attempts, and the result column is what stays. On the (m)SUN tab the arrow next to each result is the rank change against (m)SUN, counting only runs clearly above or below.</p><p>Composition drift and Symmetry drift compare a run with its own training data. A bin or space group is over-filled when the run's share of it is above the training share plus 2 binomial sigmas, and (m)SUN structures in it lose part of their credit.</p><p><strong class="text-ink">SF-SUN</strong>, swap-free SUN, counts the distinct (m)SUN structures that cannot be made from a crystal in LeMat-Bulk by swapping elements within a column of the periodic table, or among the rare earths. <strong class="text-ink">×-SUN</strong> is the metric of MatterGen2 (<a class="underline" href="https://arxiv.org/abs/2612.17224">arXiv 2612.17224</a>), which merges elements of similar radius and electronegativity. Structure types counts how many different structures are left when only the arrangement of the atoms matters.</p></div>
 
     <h2 class="mt-10 font-display text-xl font-semibold">Provenance</h2>
     <div class="mt-3 space-y-3 text-[15px] text-ink-2">
