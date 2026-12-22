@@ -1032,7 +1032,6 @@ function radar(marks) {
 // The picked runs, or the top five of the current ranking until a row is picked.
 function renderProfile() {
   const rk = boardKey();
-  const { rank } = boardRows(rk);
   const mine = S.picked.length > 0;
   const runs = chartIds().map((id) => RUN[id]);
   const mode = S.proto === "v2" ? ` · ${S.relax ? "Relaxed" : "Raw"}` : "";
@@ -1040,9 +1039,9 @@ function renderProfile() {
   $("#profile").innerHTML = `<div class="flex items-baseline justify-between gap-3"><h2 class="flex min-w-0 items-center gap-1.5 font-display text-lg font-semibold"><span class="truncate">${mine ? "Your picks" : `Top ${runs.length}: ${esc(COL[rk].label)}`}${mode}</span> <button type="button" class="shrink-0 cursor-help text-muted hover:text-ink" aria-label="${hint}"${tipAttr(hint)}>${icon('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>', "size-4")}</button></h2>${mine ? `<button type="button" data-unpick="*" class="shrink-0 text-[13px] font-semibold text-brand-ink hover:underline">Top 5</button>` : ""}</div>
     ${S.full ? `<p class="text-[13px] text-muted">5 at most. Remove one to add another.</p>` : ""}
     ${runs.length ? "" : `<p class="py-16 text-center text-[14px] text-muted">No ranked model matches the filters.</p>`}
-    <div class="mt-2 items-center gap-5 sm:flex lg:block xl:flex"><div class="min-w-0 flex-1">${runs.length ? radar(runs.map((run) => ({ run, color: pickColor(slotOf(run.id)) }))) : ""}</div>
-    <ul class="space-y-2 text-[14px] max-sm:mt-2 sm:w-60 sm:shrink-0 lg:mt-2 lg:w-auto xl:mt-0 xl:w-60">${runs
-      .map((r) => `<li class="group flex items-center gap-2"><span class="h-0.5 w-5 shrink-0 rounded-full" style="background:${pickColor(slotOf(r.id))}"></span><span class="min-w-0 leading-tight lg:flex lg:items-baseline lg:gap-2 xl:block"><a href="#/m/${r.id}" class="block truncate font-semibold text-ink no-underline hover:underline">${esc(r.model)}</a><span class="block truncate text-[12px] text-muted">${esc(trainingText(r))}</span></span><span class="num ml-auto shrink-0 text-ink-2"${tipAttr(COL[rk].label)}>${fmt(rk, r.values[rk])}</span><span class="num w-7 shrink-0 text-right text-[12px] text-muted">${rank.has(r.id) ? `#${rank.get(r.id)}` : "—"}</span><button type="button" data-unpick="${r.id}" class="grid size-5 shrink-0 place-items-center rounded-full text-muted hover:bg-track focus-visible:opacity-100 group-hover:opacity-100 max-sm:size-9 pointer-fine:opacity-0" aria-label="Remove ${esc(r.model)}">×</button></li>`)
+    <div class="mt-2 items-center gap-4 sm:flex lg:block xl:flex"><div class="min-w-0 flex-1">${runs.length ? radar(runs.map((run) => ({ run, color: pickColor(slotOf(run.id)) }))) : ""}</div>
+    <ul class="space-y-2 text-[14px] max-sm:mt-2 sm:w-50 sm:shrink-0 lg:mt-2 lg:w-auto xl:mt-0 xl:w-50">${runs
+      .map((r) => `<li class="group flex items-center gap-2"><span class="h-0.5 w-3.5 shrink-0 rounded-full" style="background:${pickColor(slotOf(r.id))}"></span><span class="min-w-0 leading-tight lg:flex lg:items-baseline lg:gap-2 xl:block"><a href="#/m/${r.id}" class="block truncate font-semibold text-ink no-underline hover:underline">${esc(r.model)}</a><span class="block truncate text-[12px] text-muted">${esc(trainingText(r))}</span></span><span class="num ml-auto shrink-0 text-ink-2"${tipAttr(COL[rk].label)}>${fmt(rk, r.values[rk])}</span><button type="button" data-unpick="${r.id}" class="grid size-5 shrink-0 place-items-center rounded-full text-muted hover:bg-track focus-visible:opacity-100 group-hover:opacity-100 max-sm:size-9 pointer-fine:opacity-0" aria-label="Remove ${esc(r.model)}">×</button></li>`)
       .join("")}</ul></div>
     ${!mine && runs.length > 1 ? `<a href="#/compare/${runs.map((r) => r.id).join("/")}" class="mt-3 inline-block text-[13px] font-semibold text-brand-ink no-underline hover:underline">Compare these ${runs.length} →</a>` : ""}`;
 }
