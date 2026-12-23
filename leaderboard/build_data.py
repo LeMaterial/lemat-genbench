@@ -1497,6 +1497,8 @@ def main():
     local = [json.loads(p.read_text()) | {"folder": p.parent} for p in sorted(BUNDLES.glob("*/summary.json"))]
     replaced = {sub["submission_id"] for sub in local}
     v2["submissions"] = [sub for sub in v2["submissions"] if sub["submission_id"] not in replaced] + local
+    hidden = read_optional_json(LOCAL / "hidden.json")  # {submission_id: reason}: runs to leave off the board
+    v2["submissions"] = [sub for sub in v2["submissions"] if sub["submission_id"] not in hidden]
     for sub in v2["submissions"]:
         sub["timing_gpu"] = gpus.get(sub.get("timing_gpu"), sub.get("timing_gpu"))
     # Every run's structures, for its Composition and Symmetry. Only public runs' structures are exported.
