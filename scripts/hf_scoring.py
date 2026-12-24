@@ -1379,11 +1379,12 @@ def find_problems(result, metrics):
     return problems
 
 
-def run_job(job_dir, config=CONFIG, checkpoint=None):
+def run_job(job_dir, config=CONFIG, checkpoint=None, training=None):
     """Where the GPU is: run the benchmark on prepared attempts and summarize the result.
 
     Protocol v2 jobs (config is V2_CONFIG) continue from the structures an earlier job left in
-    checkpoint, and also write the board's files from the per-attempt records.
+    checkpoint, and also write the board's files from the per-attempt records, with drift against
+    the training set named training (by default the manifest's).
     """
     from extract_benchmark_metrics import (
         extract_metrics_from_results,
@@ -1429,6 +1430,7 @@ def run_job(job_dir, config=CONFIG, checkpoint=None):
         print(f"relaxation facts failed: {exc}", flush=True)
     if config == V2_CONFIG and not problems:
         bundle = [sys.executable, "-u", "scripts/score_v2.py", str(job_dir / BUNDLE), str(job_dir)]
+        bundle += ["--training", training] if training else []
         if subprocess.run(bundle).returncode:
             problems.append(NO_BUNDLE)
         else:

@@ -19,7 +19,7 @@ on the local preview. The operator's inputs and caches go in
 | --- | --- |
 | `models.json` | Curated model metadata |
 | `compute.json` | Per-run compute measurements |
-| `training_sets.json` | Reference distributions created by `build_training_sets.py` |
+| `training_sets.json` | Reference distributions created by `build_training_sets.py`, which also writes the drift counts of MP-20, Alex-MP-20 and LeMat-Bulk to `src/lemat_genbench/v2/training_sets.json` |
 | `primitive_sites.json.gz` | Seed cache for primitive-cell counts |
 | `v2_runs/<submission_id>/` | Scored submissions: the `bundle` folder that `scripts/score_submission.py` writes |
 | `materialite_samples_v1/` | Raw and relaxed geometry for the structure viewer, and the per-attempt tables the preset tabs read |

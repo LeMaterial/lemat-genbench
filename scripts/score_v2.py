@@ -1,11 +1,12 @@
 """Write a protocol v2 board bundle from one or more scored blocks of attempts.
 
-    python scripts/score_v2.py OUT JOB_DIR [JOB_DIR ...] [--jobs N] [--training COUNTS.json]
+    python scripts/score_v2.py OUT JOB_DIR [JOB_DIR ...] [--jobs N] [--training NAME]
 
 Each JOB_DIR holds the ``structures.jsonl.gz`` and ``embeddings.npz`` that ``run_benchmarks.py --live-records``
 wrote with the ``leaderboard_v2`` config; blocks of one run are joined in source order. OUT gets
 ``structures.parquet`` (one row per attempt), ``summary.json`` (counts, set-level metrics, rankings) and
-``sample_size_curves.json``. The summary also gets the fields of the first JOB_DIR's ``submission.json``, if it has one.
+``sample_size_curves.json``. The summary also gets the fields of the first JOB_DIR's ``submission.json``, if it has one,
+and Composition and Symmetry drift against the training set NAME, by default the ``training_set`` of that file.
 """
 
 import argparse
@@ -38,6 +39,7 @@ from lemat_genbench.utils.distribution_utils import (  # noqa: E402
     one_hot_encode_composition,
 )
 from lemat_genbench.v2.cross import CrossIndex  # noqa: E402
+from lemat_genbench.v2.drift import band_tabs, training_sets  # noqa: E402
 from lemat_genbench.v2.score import (  # noqa: E402
     MODELS,
     score,
@@ -173,7 +175,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("job_dirs", type=Path, nargs="+")
     parser.add_argument("--jobs", type=int, default=len(os.sched_getaffinity(0)))
-    parser.add_argument("--training", type=Path, help="JSON counts over the model's training set, for drift and symmetry")
+    parser.add_argument("--training", choices=training_sets(), help="training set drift compares the run with")
     args = parser.parse_args()
 
     config = load_benchmark_config(CONFIG)
@@ -181,11 +183,14 @@ def main():
     novelty = config["novelty_settings"]
     index = get_reference_index(novelty["reference_dataset"], novelty["reference_config"], novelty["max_reference_size"])
     cross = CrossIndex(index)
-    df, counts, curves = score(records, config, index, validity(config), args.jobs,
-                               args.training and json.loads(args.training.read_text()), cross)
+    df, counts, curves = score(records, config, index, validity(config), args.jobs, cross)
     submission = args.job_dirs[0] / "submission.json"
+    submission = json.loads(submission.read_text()) if submission.exists() else {}
+    training = args.training or submission.get("training_set")
+    if training in training_sets():
+        counts["drift"] = {"training_set": training, **band_tabs(df, training_sets()[training])}
     summary = {
-        **(json.loads(submission.read_text()) if submission.exists() else {}),
+        **submission,
         "protocol_version": f"lemat-genbench-v2 {CONFIG}", "n_attempts": len(df), **counts,
         **relaxed_level(df, config),
         **set_level(records, embeddings, df, config),

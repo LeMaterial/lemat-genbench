@@ -2,6 +2,7 @@ import pytest
 from test_matching import cscl, make_reference_dataset, rocksalt
 
 from lemat_genbench.fingerprinting.reference_index import ReferenceIndex
+from lemat_genbench.v2.drift import band_tabs
 from lemat_genbench.v2.score import score
 
 CONFIG = {"preprocessor_config": {"relaxation_config": {"steps": 150}}}
@@ -21,7 +22,7 @@ def scored(s, e, novel, steps=10, orb_steps=None):
             "metrics": {"novelty.novelty.novelty": 1.0 if novel else 0.0}}
 
 
-def run(training=None):
+def run():
     records = [
         scored(rocksalt(), -0.05, True),  # SUN; NaBr in the reference has another anion
         scored(rocksalt(lattice=5.65), -0.04, True),  # the same material as the first
@@ -33,7 +34,7 @@ def run(training=None):
     for i, r in enumerate(records):
         r["source"] = f"{i:05d}.cif"
     index = ReferenceIndex(make_reference_dataset([("kcl", rocksalt("K")), ("nabr", rocksalt("Na", "Br", 5.97))]))
-    return score(records, CONFIG, index, lambda structures: [True] * len(structures), training=training)
+    return score(records, CONFIG, index, lambda structures: [True] * len(structures))
 
 
 def test_raw_and_relaxed_views():
@@ -62,19 +63,19 @@ def test_prototypes_describe_every_hit():
     assert "sun_msun_sf" not in relaxed and "sun_msun_cross" not in relaxed and "substitution" not in df
 
 
-def test_drift_and_symmetry_bands():
-    everything = {"n": 1, "elements": {"Na": 1, "Cl": 1, "Cs": 1}, "n_elements": [0, 1],
-                  "space_group": [1 if g in (221, 225) else 0 for g in range(1, 231)]}
-    nothing = {"n": 1, "elements": {}, "n_elements": [], "space_group": [0] * 230}
-    rankings = run(training=everything)[1]["rankings"]
-    for mode in ("raw", "relaxed"):
-        assert rankings[mode]["sun_msun_drift"] == pytest.approx(100 * 5 / 3 / 6)
-        assert rankings[mode]["sun_msun_symmetry"] == pytest.approx(100 * 5 / 3 / 6)
-    # An unseen feature with share p keeps 0.01 / p of a structure. ORB has one hit, MACE and UMA two, which share
-    # Cl and two elements but not their space group.
-    rankings = run(training=nothing)[1]["rankings"]
-    assert rankings["relaxed"]["sun_msun_drift"] == pytest.approx(100 * (0.01 + 0.02 + 0.02) / 3 / 6)
-    assert rankings["relaxed"]["sun_msun_symmetry"] == pytest.approx(100 * (0.01 + 0.04 + 0.04) / 3 / 6)
+def test_drift_reads_the_scored_table():
+    # A training set of rocksalt and CsCl-type chlorides holds every hit, so drift takes nothing. One without them
+    # takes credit off, less than in a full run since a band is wide over a few structures.
+    df, counts, _ = run()
+    groups = [g for g in df.space_group_number_symprec0p1 if g == g]
+    seen = {"n": 100, "elements": {"Na": 50, "Cs": 50, "Cl": 100}, "n_elements": [0, 100],
+            "space_group": [100 * groups.count(g) / len(groups) for g in range(1, 231)]}
+    unseen = {"n": 100, "elements": {"Fe": 100}, "n_elements": [100], "space_group": [100] + [0] * 229}
+    for mode, v in band_tabs(df, seen).items():
+        sun_msun = counts["rankings"][mode]["sun_msun"] if mode == "relaxed" else 100 * 2 / 6
+        assert v["composition"] == v["symmetry"] == round(sun_msun, 2)
+    for v in band_tabs(df, unseen).values():
+        assert v["composition_drop"] < -10 and v["symmetry_drop"] < -10
 
 
 def test_failed_checks_charged_species_and_empty_runs():
