@@ -154,6 +154,17 @@ def test_progress_reads_the_stage_and_a_wrapped_model_failure():
     assert hf_scoring.read_progress("")["stage"] == -1
 
 
+def test_progress_reads_batched_relaxations():
+    log = (
+        "Running Multi-MLIP preprocessor on 10000\n"
+        "[orb] relaxation: 10000/10000    stage.py:920\n"
+        "[mace] single_point: 1000/10000    stage.py:920\n"
+    )
+    progress = hf_scoring.read_progress(log)
+    assert progress["detail"] == "[mace] single_point 1000/10000"
+    assert progress["mlips"] == {"orb": "ok", "mace": "ok"}
+
+
 def test_job_files_are_limited_to_known_jobs_and_names(tmp_path, monkeypatch):
     job = "job-0123456789ab"
     monkeypatch.setattr(hf_scoring, "STATE_FILE", tmp_path / "state.json")
@@ -909,11 +920,17 @@ def test_a_short_v2_file_is_scored_with_its_missing_attempts_failed(
             "protocol": "v2",
             "file": "structures.csv",
             "status": "failed",
+            "manifest": manifest(),
         }
     hf_scoring.launch("f")
     job = hf_scoring.load()["submissions"]["f"]["job"]
+    board = json.loads((hf_scoring.JOBS / job / "submission.json").read_text())
+    assert (board["submission_id"], board["model_name"], board["sample_source"]) == ("f", "M", "submitted")
+    assert not {"contact", "recipe_url"} & board.keys()
     written = sorted((hf_scoring.JOBS / job / "cifs").iterdir())
     assert [p.stat().st_size > 0 for p in written] == [True, True, False, False, False]
+    script = (hf_scoring.JOBS / job / f"{job}.sh").read_text()
+    assert f"/{job} leaderboard_v2 " in script and f"hf-scoring-checkpoints/{content}\n" in script
     assert "not published" in hf_scoring.publish_plan(scored(protocol="v2"), None, True, {})[2]
 
 

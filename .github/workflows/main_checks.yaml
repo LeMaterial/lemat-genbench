@@ -5,9 +5,11 @@ on:
   push:
     branches:
       - main
+      - feat/genbench-revamp
   pull_request:
     branches:
       - main
+      - feat/genbench-revamp
 
 jobs:
   build:

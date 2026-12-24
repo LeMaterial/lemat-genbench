@@ -372,6 +372,9 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
             return cls(**config.to_dict())
         return super().from_config(config)
 
+    # Directory where batched mode keeps each finished structure, to continue from after a restart.
+    checkpoint = None
+
     def run(self, structures: list[Structure]) -> PreprocessorResult:
         """Process structures using the configured per-structure or batched mode.
 
@@ -383,7 +386,14 @@ class MultiMLIPStabilityPreprocessor(BasePreprocessor):
         if self.config.execution_mode == "batched":
             from lemat_genbench.batched.stage import run_batched_stage
 
-            return run_batched_stage(structures, self.config)
+            return run_batched_stage(
+                structures,
+                self.config,
+                checkpoint=self.checkpoint,
+                on_batch=self.on_batch,
+            )
+        if self.checkpoint is not None:
+            raise ValueError("Only execution_mode: batched can continue from a checkpoint")
         return super().run(structures)
 
     def _get_process_attributes(self) -> Dict[str, Any]:

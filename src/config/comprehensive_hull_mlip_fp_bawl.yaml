@@ -32,7 +32,7 @@ preprocessor_config:
       model_type: orb_v3_conservative_inf_omat
       # Each MLIP calculates energy above hull with respect to its own hull
       hull_type: orb_conserv_inf
-      # device: cpu # Device will be set by run_benchmarks.py or run_benchmarks_ssh.py
+      # device: cpu # Device will be set by run_benchmarks.py
     mace:
       model_type: mp
       hull_type: mace_mp

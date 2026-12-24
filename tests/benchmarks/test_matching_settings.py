@@ -31,18 +31,9 @@ def test_benchmark_defaults_to_legacy(benchmark_class):
 
 
 @pytest.mark.parametrize("settings", [None, False, True])
-@pytest.mark.parametrize(
-    "runner_name",
-    [
-        "run_benchmarks",
-        "run_benchmarks_ssh",
-        "run_benchmarks_single_mlip",
-        "run_benchmarks_single_mlip_ssh",
-    ],
-)
-def test_runner_matching_settings(monkeypatch, settings, runner_name):
+def test_runner_matching_settings(monkeypatch, settings):
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    runner = importlib.import_module(runner_name)
+    runner = importlib.import_module("run_benchmarks")
     config = yaml.safe_load(
         (ROOT / "src/config/comprehensive_multi_mlip_hull.yaml").read_text()
     )
@@ -73,13 +64,7 @@ def test_runner_matching_settings(monkeypatch, settings, runner_name):
     monkeypatch.setattr(BaseBenchmark, "evaluate", evaluate)
     monkeypatch.setattr(runner, "log_memory_usage", Mock())
     monkeypatch.setattr(runner, "cleanup_after_benchmark", Mock())
-    run = runner.run_remaining_benchmarks
-    kwargs = {}
-    if "single_mlip" in runner_name:
-        kwargs["mlip_name"] = "orb"
-    if runner_name == "run_benchmarks_single_mlip_ssh":
-        kwargs["n_jobs"] = 1
-    assert run([object()], list(families), config, **kwargs) == {
+    assert runner.run_remaining_benchmarks([object()], list(families), config) == {
         family: "unevaluated" for family in families
     }
     assert evaluate.call_count == 3

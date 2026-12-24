@@ -572,6 +572,7 @@ def run_remaining_preprocessors(
     monitor_memory: bool = False,
     generate_embedding_plots: bool = False,
     on_batch=None,
+    checkpoint=None,
 ):
     """Run remaining preprocessors on valid structures only.
 
@@ -705,6 +706,7 @@ def run_remaining_preprocessors(
         if on_batch:
             mlip_preprocessor.batch_size = LIVE_BATCH
             mlip_preprocessor.on_batch = on_batch
+        mlip_preprocessor.checkpoint = checkpoint
 
         # Add progress bar for structure processing
         logger.info(
@@ -1109,6 +1111,12 @@ def main():
         help="Keep this per-structure records file (.jsonl.gz) up to date as the run advances",
     )
     parser.add_argument(
+        "--checkpoint",
+        type=Path,
+        help="Keep each structure here once a model has finished it, and skip the ones already there "
+        "(execution_mode: batched only). Give a stopped run the same directory to continue it",
+    )
+    parser.add_argument(
         "--families",
         nargs="+",
         help="Specific benchmark families to run (validity is ALWAYS run regardless)",
@@ -1332,6 +1340,7 @@ def main():
             on_batch=(lambda done: live(validity_outcome, done, validity, {}))
             if args.live_records
             else None,
+            checkpoint=args.checkpoint,
         )
         coverage["preprocessors"] = {
             name: preprocessor_coverage(result)

@@ -172,7 +172,25 @@ the force noise is close to the relaxation convergence threshold, so many relaxa
 
 ## 🏃‍♂️ Usage
 
+### Score a leaderboard submission
+
+A submission is a folder with a `manifest.yaml` and one structures file of 10,000 unrelaxed structures, as described in
+the [submission form](leaderboard/submission-form.md). On a machine with a GPU:
+
+```bash
+uv run scripts/score_submission.py path/to/submission path/to/out
+```
+
+This relaxes every structure with ORB, MACE and UMA and computes every leaderboard metric. Structures are saved as they
+finish: if the run stops, the same command continues where it left off. `path/to/out/bundle` is the leaderboard entry.
+Copy it to `leaderboard/local/v2_runs/<submission_id>/` and [build the board](leaderboard/README.md) to see it.
+
+The first run downloads LeMat-Bulk, the energy hulls and the models. UMA needs access to
+[facebook/UMA](https://huggingface.co/facebook/UMA) on Hugging Face.
+
 ### Basic Usage
+
+These commands use the previous leaderboard's protocol, or run only some of the benchmarks.
 
 ```bash
 # Run all benchmark families on CIF files in a directory
@@ -185,7 +203,7 @@ uv run scripts/run_benchmarks.py --cifs structures.txt --config comprehensive_mu
 uv run scripts/run_benchmarks.py --csv my_structures.csv --config comprehensive_multi_mlip_hull --name csv_benchmark
 ```
 
-> 💡 **Tip**: Use configuration `comprehensive_multi_mlip_hull` for results comparable to the [leaderboard](https://huggingface.co/spaces/LeMaterial/LeMat-GenBench).
+> 💡 **Tip**: Use configuration `comprehensive_multi_mlip_hull` for results comparable to the previous version of the [leaderboard](https://huggingface.co/spaces/LeMaterial/LeMat-GenBench).
 
 ### Batched Multi-MLIP preprocessing
 
@@ -459,12 +477,6 @@ uv run scripts/run_benchmarks.py --csv my_structures.csv --config validity --nam
 uv run scripts/run_benchmarks.py --csv generated_structures.csv --config comprehensive_multi_mlip_hull --name csv_full_analysis
 ```
 
-### High-Performance SSH Examples
-```bash
-# Use SSH-optimized script for large datasets
-uv run scripts/run_benchmarks_ssh.py --cifs large_dataset/ --config comprehensive_multi_mlip_hull --name large_run
-```
-
 </details>
 
 <details>
@@ -489,7 +501,6 @@ uv run scripts/run_benchmarks_ssh.py --cifs large_dataset/ --config comprehensiv
 - **Small Sets**: Use `--families` to run only needed benchmarks
 - **Large Sets**: Consider running benchmarks separately for memory efficiency
 - **Caching**: Models are cached locally for faster subsequent runs
-- **SSH Optimization**: Use `run_benchmarks_ssh.py` for high-core environments
 
 </details>
 
@@ -524,7 +535,6 @@ uv run scripts/run_benchmarks.py --cifs structures/ --config validity --families
 **5. Structure-Matcher Performance:**
 - Structure-matcher is more accurate but much slower than BAWL
 - Consider using for smaller datasets or when accuracy is critical
-- Use SSH-optimized script for large datasets
 
 ### Getting Help
 - Check the [scripts documentation](scripts/README_benchmark_runner.md)

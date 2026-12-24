@@ -48,6 +48,9 @@ REPO = "LeMaterial/lemat-gen-bench-submissions"
 RESULTS_REPO = "LeMaterial/lemat-genbench-results"  # Only ever changed by pull request: merged CSVs go public.
 OTHER_TRAINING = "Others (must specify)"
 CONFIG = "comprehensive_multi_mlip_hull"
+V2_CONFIG = "leaderboard_v2"
+BUNDLE = "bundle"  # protocol v2 board files, from scripts/score_v2.py
+BUNDLE_FILES = ("structures.parquet", "summary.json", "sample_size_curves.json")
 FAMILIES = {
     "validity",
     "distribution",
@@ -158,7 +161,7 @@ source .venv/bin/activate
 export HF_DATASETS_OFFLINE=1 PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1 MLIP_PREPROCESSOR_N_JOBS=2
-python -u scripts/hf_scoring.py job {remote}
+python -u scripts/hf_scoring.py job {remote} {config} {checkpoint}
 """
 
 ACTIVE = ("launching", "pending", "running")
@@ -1157,6 +1160,28 @@ def remote_job_path(job):
     return f"{REMOTE_HOME}/{JOBS_NAME}/{job}"
 
 
+def write_attempts(job_dir, name, attempts, v2):
+    """The files run_job scores, one per attempt of the structures file called name."""
+    (job_dir / "cifs").mkdir(parents=True)
+    # CSV attempts are Structure.as_dict() JSON; an empty attempt stays an empty file.
+    suffix = ".json" if name.endswith((".csv", ".csv.gz")) else ".cif"
+    # Protocol v2 scores out of 10,000: missing attempts are written empty, so they count as failed.
+    missing = V2_ATTEMPTS - len(attempts) if v2 else 0
+    for index, attempt in enumerate(attempts + [b""] * missing):
+        (job_dir / "cifs" / f"{index:05d}{suffix}").write_bytes(attempt)
+
+
+def write_board_fields(job_dir, submission_id, manifest, timestamp):
+    """What the board shows about a v2 submission, which score_v2.py adds to its summary."""
+    # contact is an email and recipe_url may point to a private image: neither leaves the manifest.
+    fields = {k: v for k, v in manifest.items() if k in MANIFEST and k not in ("contact", "recipe_url")}
+    fields |= {
+        "submission_id": submission_id, "run_name": submission_id, "timestamp": timestamp,
+        "sample_source": "submitted", "raw": True,
+    }
+    (job_dir / "submission.json").write_text(json.dumps(fields, indent=1, default=str))
+
+
 def launch(folder):
     with state() as current:
         s = current["submissions"][folder]
@@ -1179,18 +1204,19 @@ def launch(folder):
         # Keep retries apart, including when a prior Slurm job's last status was stale.
         job = f"job-{hashlib.sha256(folder.encode()).hexdigest()[:12]}-{secrets.token_hex(4)}"
         job_dir = JOBS / job
-        (job_dir / "cifs").mkdir(parents=True)
-        # CSV attempts are Structure.as_dict() JSON; an empty attempt stays an empty file.
-        suffix = ".json" if s["file"].endswith((".csv", ".csv.gz")) else ".cif"
-        # Protocol v2 scores out of 10,000: missing attempts are written empty, so they count as failed.
-        if s.get("protocol") == "v2":
-            attempts += [b""] * (V2_ATTEMPTS - len(attempts))
-        for index, attempt in enumerate(attempts):
-            (job_dir / "cifs" / f"{index:05d}{suffix}").write_bytes(attempt)
+        v2 = s.get("protocol") == "v2"
+        write_attempts(job_dir, s["file"], attempts, v2)
+        if v2:
+            write_board_fields(job_dir, folder, s["manifest"], re.sub(r"\D", "", s["timestamp"])[:14])
         script = job_dir / f"{job}.sh"
         remote = remote_job_path(job)
         script.write_text(
-            JOB_SCRIPT.format(job=job, remote=remote, code=REMOTE_CODE, partition=PARTITION)
+            JOB_SCRIPT.format(
+                job=job, remote=remote, code=REMOTE_CODE, partition=PARTITION,
+                config=V2_CONFIG if v2 else CONFIG,
+                # Shared by every job for the same structures, so a retry continues where the last one stopped.
+                checkpoint=f"{REMOTE_HOME}/hf-scoring-checkpoints/{s['content_sha']}",
+            )
         )
         run(*SSYNC, "sync", str(REPO_ROOT), "--host", HOST, "--exclude", ".git")
         out = run(
@@ -1229,13 +1255,14 @@ def read_progress(log):
         (i for i, (_, _, marker) in enumerate(PIPELINE) if re.search(marker, log)),
         default=-1,
     )
-    bars = re.findall(r"([A-Za-z][\w ()]*?):\s+\d+%\|[^|\n]*\|\s*(\d+/\d+)", log)
+    # Progress bars, and the lines batched relaxations log instead, such as "[orb] relaxation: 100/10000".
+    bars = re.findall(r"((?:\[\w+\] )?[A-Za-z][\w ()]*?):\s+(?:\d+%\|[^|\n]*\|\s*)?(\d+/\d+)", log)
     mlips = {}
     for mlip in MLIPS:
         # Rich can wrap the model name onto the line after the warning.
         if re.search(rf"Failed to get calculator for(?:[^\n]*\n)?\s*{mlip}\b", log):
             mlips[mlip] = "failed"
-        elif f"{mlip} model loaded in worker" in log:
+        elif f"{mlip} model loaded in worker" in log or f"[{mlip}] " in log:
             mlips[mlip] = "ok"
     return {"stage": stage, "detail": " ".join(bars[-1]) if bars else "", "mlips": mlips}
 
@@ -1299,6 +1326,9 @@ def poll():
                 target.update(update)
 
 
+NO_BUNDLE = "the board files were not written"
+
+
 def finished(s, slurm_state):
     if slurm_state != "CD":
         return {"status": "failed", "failure": f"Slurm state {slurm_state}"}
@@ -1312,6 +1342,14 @@ def finished(s, slurm_state):
         return {"status": "failed", "failure": f"no usable scores: {exc}"}
     with contextlib.suppress(RuntimeError):  # Older jobs predate per-structure records.
         run("rsync", "-a", f"{remote}/{RECORDS}", str(local / RECORDS))
+    if s.get("protocol") == "v2":
+        try:
+            run("rsync", "-a", f"{remote}/{BUNDLE}/", str(local / BUNDLE))
+            missing = [name for name in BUNDLE_FILES if not (local / BUNDLE / name).is_file()]
+        except RuntimeError:
+            missing = list(BUNDLE_FILES)
+        if missing and NO_BUNDLE not in scores["problems"]:
+            scores["problems"].append(f"the board files are missing {', '.join(missing)}")
     status = "review" if scores["problems"] else "scored"
     return {"status": status, "scored_at": now(), **scores}
 
@@ -1341,15 +1379,19 @@ def find_problems(result, metrics):
     return problems
 
 
-def run_job(job_dir):
-    """Cluster side: run the benchmark on prepared CIFs and summarize the result."""
+def run_job(job_dir, config=CONFIG, checkpoint=None):
+    """Where the GPU is: run the benchmark on prepared attempts and summarize the result.
+
+    Protocol v2 jobs (config is V2_CONFIG) continue from the structures an earlier job left in
+    checkpoint, and also write the board's files from the per-attempt records.
+    """
     from extract_benchmark_metrics import (
         extract_metrics_from_results,
         parse_benchmark_string,
     )
 
     job_dir = Path(job_dir)
-    name = f"{job_dir.name}-{os.environ['SLURM_JOB_ID']}"
+    name = f"{job_dir.name}-{os.environ.get('SLURM_JOB_ID', os.getpid())}"
     attempts = sorted(
         p for p in (job_dir / "cifs").iterdir()
         if p.is_file() and p.suffix in (".cif", ".json")
@@ -1358,11 +1400,14 @@ def run_job(job_dir):
     input_list = job_dir / "attempts.txt"
     input_list.write_text("".join(f"{p.resolve()}\n" for p in attempts))
     command = [sys.executable, "-u", "scripts/run_benchmarks.py"]
-    command += ["--cifs", str(input_list), "--config", CONFIG, "--name", name]
+    command += ["--cifs", str(input_list), "--config", config, "--name", name]
     command += ["--live-records", str(job_dir / RECORDS)]
+    if config == V2_CONFIG:
+        checkpoint = Path(checkpoint or job_dir / "checkpoint")
+        command += ["--checkpoint", str(checkpoint)]
     (job_dir / RECORDS).unlink(missing_ok=True)  # A rerun must not show the previous run's.
     subprocess.run(command, check=True)
-    [output] = Path("results_final").glob(f"{name}_{CONFIG}_*.json")
+    [output] = Path("results_final").glob(f"{name}_{config}_*.json")
     result = json.loads(output.read_text())
     metrics = extract_metrics_from_results(result)
     # Problems send the row to review rather than discarding hours of computation.
@@ -1382,6 +1427,12 @@ def run_job(job_dir):
         experimental.update(relaxation_facts(job_dir / RECORDS))
     except Exception as exc:  # noqa: BLE001 - hours of scoring must not fail on an extra
         print(f"relaxation facts failed: {exc}", flush=True)
+    if config == V2_CONFIG and not problems:
+        bundle = [sys.executable, "-u", "scripts/score_v2.py", str(job_dir / BUNDLE), str(job_dir)]
+        if subprocess.run(bundle).returncode:
+            problems.append(NO_BUNDLE)
+        else:
+            shutil.rmtree(checkpoint, ignore_errors=True)  # Everything in it is in the job's own files now.
     run_info = result["run_info"]
     summary = {
         "scores": metrics,
@@ -2171,7 +2222,7 @@ def detail_panel(folder, s, status, metrics, board_row, leaderboard):
         name = f"{job}-{job_id}"
         output = [
             ("Job directory", f"{HOST}:{remote}"),
-            ("Results JSON", f"{HOST}:{REMOTE_CODE}/results_final/{name}_{CONFIG}_*.json"),
+            ("Results JSON", f"{HOST}:{REMOTE_CODE}/results_final/{name}_{V2_CONFIG if s.get('protocol') == 'v2' else CONFIG}_*.json"),
             ("Embeddings", f"{HOST}:{REMOTE_CODE}/results_final/embeddings_{name}/"),
             ("Local copy", str(JOBS / job)),
         ]

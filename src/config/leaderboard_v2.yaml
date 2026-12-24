@@ -23,6 +23,8 @@ mmd_values_file: "data/lematbulk_mmd_values_15k.pkl"
 # Fingerprinting method configuration
 fingerprint_method: "structure-matcher"
 
+use_reference_index: true  # the same matches as comparing every pair, much faster
+
 # Novelty benchmark settings (using structure-matcher)
 novelty_settings:
   reference_dataset: "LeMaterial/LeMat-Bulk"
@@ -91,6 +93,7 @@ preprocessor_config:
   extract_embeddings: true
   timeout: 300
   matmul_precision: highest
+  execution_mode: batched  # one model at a time on the GPU; the only mode that can continue after a stop
 
 version: "2.0.0"
 description: "Leaderboard protocol v2, with MLIP-specific hulls"
