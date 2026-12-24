@@ -1,0 +1,867 @@
+# Catalog of the generative runs on the LeMat-GenBench leaderboard, for leaderboard/timing/bench.py.
+# run_name is the key the board reads in leaderboard/local/compute.json.
+# baseline_timing is the time recorded with each run when it was sampled, before the unified-GPU re-measurement.
+# Fill `python` (the model environment's interpreter) and the local paths in `adapter_args` before running,
+# or pass them with --python and --adapter-args.
+
+schema_version: 1
+models:
+- id: adit__mp20__fresh
+  run_name: adit__mp20__fresh__job_291801
+  model_name: ADiT
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/facebookresearch/all-atom-diffusion-transformer
+  code_commit: b9ce505f170597a7c8ca50d13ce8e15df21cf8c9
+  precision: fp32
+  default_batch_size: 1000
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: adit
+  adapter_args:
+    repo_dir: null
+    ldm_ckpt_path: null
+    vae_ckpt_path: null
+    num_timesteps: 500
+    cfg_scale: 2.0
+    dataset_idx: 0
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 304.95
+    timing_gpu: rtx_3090
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 289.702
+    peak_gpu_memory_gb: null
+- id: alm__alexmp20__fresh
+  run_name: alm__alexmp20__fresh__job_292544
+  model_name: ALM Gen
+  training_set: alex-mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/learningmatter-mit/alm
+  code_commit: fb9faaae9dd4c815b8f85746ee92870abd0acca8
+  precision: fp32
+  default_batch_size: 16
+  min_batch_size: 1
+  max_batch_cap: 256
+  supports_batching: true
+  adapter: alm
+  adapter_args:
+    repo_dir: null
+    mattergen_pretrained: mattergen_base
+    guidance_factor: 0.5
+    prompt: __unconditional__
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 9397.0
+    timing_gpu: rtx_6000_ada
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 14565.35
+    peak_gpu_memory_gb: null
+- id: chemeleon1__alexmp20__fresh
+  run_name: chemeleon1__alexmp20__fresh__job_291803
+  model_name: Chemeleon1
+  training_set: alex-mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/hspark1212/chemeleon-dng
+  code_commit: 1f1fc6d2f84a790e821d36d25ef2cc76c9254a5f
+  precision: fp32
+  default_batch_size: 500
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: chemeleon1
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    task: dng
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 119.42
+    timing_gpu: rtx_3090
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 113.449
+    peak_gpu_memory_gb: 1.45
+- id: chemeleon1__mp20__fresh
+  run_name: chemeleon1__mp20__fresh__job_291805
+  model_name: Chemeleon1
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/hspark1212/chemeleon-dng
+  code_commit: 1f1fc6d2f84a790e821d36d25ef2cc76c9254a5f
+  precision: fp32
+  default_batch_size: 500
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: chemeleon1
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    task: dng
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 115.55
+    timing_gpu: rtx_3090
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 109.772
+    peak_gpu_memory_gb: 1.45
+- id: chemeleon2__alexmp20__fresh
+  run_name: chemeleon2__alexmp20__fresh__job_291797
+  model_name: Chemeleon2
+  training_set: alex-mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/hspark1212/chemeleon2
+  code_commit: 918378075b6d1152167990db4ce5acbd2129ab6c
+  precision: fp32
+  default_batch_size: 2000
+  min_batch_size: 1
+  max_batch_cap: 8192
+  supports_batching: true
+  adapter: chemeleon2
+  adapter_args:
+    repo_dir: null
+    ldm_ckpt_path: null
+    vae_ckpt_path: null
+    num_atom_distribution: mp-20
+    sampler: ddim
+    sampling_steps: 50
+    cfg_scale: 2.0
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 19.56
+    timing_gpu: titan_rtx
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 12.714
+    peak_gpu_memory_gb: 2.93
+- id: chemeleon2__mp20__fresh
+  run_name: chemeleon2__mp20__fresh__job_291797
+  model_name: Chemeleon2
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/hspark1212/chemeleon2
+  code_commit: 918378075b6d1152167990db4ce5acbd2129ab6c
+  precision: fp32
+  default_batch_size: 2000
+  min_batch_size: 1
+  max_batch_cap: 8192
+  supports_batching: true
+  adapter: chemeleon2
+  adapter_args:
+    repo_dir: null
+    ldm_ckpt_path: null
+    vae_ckpt_path: null
+    num_atom_distribution: mp-20
+    sampler: ddim
+    sampling_steps: 50
+    cfg_scale: 2.0
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 24.82
+    timing_gpu: titan_rtx
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 16.133
+    peak_gpu_memory_gb: 2.73
+- id: crystalflow__mp20__fresh
+  run_name: crystalflow__mp20__fresh__job_291798
+  model_name: CrystalFlow
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/ixsluo/CrystalFlow
+  code_commit: 9c25ff0245d787efd87c9d1d797a8968443608cc
+  precision: fp32
+  default_batch_size: 500
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: crystalflow
+  adapter_args:
+    repo_dir: null
+    ckpt_dir: null
+    ode_int_steps: 100
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 65.8
+    timing_gpu: titan_rtx
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 42.77
+    peak_gpu_memory_gb: null
+- id: crystalformer__mp20__release
+  run_name: crystalformer__mp20__release__job_292337
+  model_name: CrystalFormer
+  training_set: mp-20
+  sample_source: third_party_release
+  public_weights: true
+  code_url: https://github.com/deepmodeling/CrystalFormer
+  code_commit: 31508949afc51e1d17a723505ef13cb299db62a2
+  precision: fp32
+  default_batch_size: 100
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: crystalformer
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    Nf: 5
+    Kx: 16
+    Kl: 4
+    n_max: 21
+    h0_size: 256
+    num_layers: 4
+    num_heads: 8
+    key_size: 32
+    model_size: 64
+    embed_size: 32
+    atom_types: 119
+    wyck_types: 28
+    top_p: 1.0
+    temperature: 1.0
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: null
+    timing_gpu: null
+    timing_precision: null
+    a100_est_seconds_per_1000: null
+    peak_gpu_memory_gb: null
+- id: crystalite__mp20__fresh
+  run_name: crystalite__mp20__fresh__job_291801
+  model_name: Crystalite
+  training_set: mp-20
+  sample_source: sampled_own_model
+  public_weights: true
+  code_url: https://github.com/joshrosie/crystalite
+  code_commit: 79b430d3b5655f39bfa952bf136b2b6b860f7f58 (git archive at <data>/symgen_samples/repos/crystalite_m0_79b430d,
+    with data/mp20/raw CSVs copied from the main checkout)
+  precision: mixed
+  default_batch_size: 128
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: crystalite
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    data_root: null
+    dataset_name: mp20
+    nmax: 20
+    sample_num_steps: 150
+    sample_mode: ema
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 42.1
+    timing_gpu: rtx_3090
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 16.84
+    peak_gpu_memory_gb: null
+- id: crystallm__mp20__fresh
+  run_name: crystallm__mp20__fresh__job_292341
+  model_name: CrystaLLM
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/lantunes/CrystaLLM
+  code_commit: 8e81a86f9e064f219f09312f29ecbfc867211784
+  precision: mixed
+  default_batch_size: 1
+  min_batch_size: 1
+  max_batch_cap: 1024
+  supports_batching: true
+  adapter: crystallm
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    prompt: data_
+    temperature: 0.7
+    top_k: 30
+    max_new_tokens: 3000
+    compile: true
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 1704.0
+    timing_gpu: rtx_6000_ada
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 1192.8
+    peak_gpu_memory_gb: 3.74
+- id: crystallm_pi__alexmp20__fresh
+  run_name: crystallm_pi__alexmp20__fresh__job_291805
+  model_name: CrystaLLM-pi
+  training_set: alex-mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/C-Bone-UCL/CrystaLLM-pi
+  code_commit: 12f1d728ca49fd1797e9ff2bfd40c5cbb0a457b3
+  precision: mixed
+  default_batch_size: 20
+  min_batch_size: 1
+  max_batch_cap: 1024
+  supports_batching: true
+  adapter: hf_causal_lm
+  adapter_args:
+    model_id: c-bone/CrystaLLM-pi_alex_mp_20_base
+    revision: 6866713cdd724108d3ffc6e52762ecaeeaa3a4b4
+    prompt: '<bos>
+
+      data_['
+    prompt_token_ids:
+    - 372
+    - 142
+    - 124
+    - 374
+    pad_token_id: 371
+    eos_token_id: 373
+    do_sample: true
+    temperature: 1.25
+    top_k: 50
+    top_p: 0.95
+    max_length: 1024
+    renormalize_logits: true
+    remove_invalid_values: true
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 97.7
+    timing_gpu: rtx_6000_ada
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 68.39
+    peak_gpu_memory_gb: null
+- id: crystallm_pi__mp20__fresh
+  run_name: crystallm_pi__mp20__fresh__job_291803
+  model_name: CrystaLLM-pi
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/C-Bone-UCL/CrystaLLM-pi
+  code_commit: 12f1d728ca49fd1797e9ff2bfd40c5cbb0a457b3
+  precision: mixed
+  default_batch_size: 20
+  min_batch_size: 1
+  max_batch_cap: 1024
+  supports_batching: true
+  adapter: hf_causal_lm
+  adapter_args:
+    model_id: c-bone/CrystaLLM-pi_mp_20_base
+    revision: 101422ff9c45fd5b86910943bb9aa56ada8386e2
+    prompt: '<bos>
+
+      data_['
+    prompt_token_ids:
+    - 372
+    - 142
+    - 124
+    - 374
+    pad_token_id: 371
+    eos_token_id: 373
+    do_sample: true
+    temperature: 1.0
+    top_k: 50
+    top_p: 0.95
+    max_length: 1024
+    renormalize_logits: true
+    remove_invalid_values: true
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 117.5
+    timing_gpu: rtx_6000_ada
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 82.25
+    peak_gpu_memory_gb: null
+- id: diffcsp__mp20__fresh
+  run_name: diffcsp__mp20__fresh__job_291797
+  model_name: DiffCSP
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/jiaor17/DiffCSP
+  code_commit: 7121d159826efa2ba9500bf299250d96da37f146
+  precision: fp32
+  default_batch_size: 100
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: diffcsp
+  adapter_args:
+    repo_dir: null
+    ckpt_dir: null
+    dataset: mp_20
+    step_lr: 5.0e-06
+    variant: diffcsp
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 659.3
+    timing_gpu: titan_rtx
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 428.545
+    peak_gpu_memory_gb: null
+- id: diffcsp_pp__mp20__fresh
+  run_name: diffcsp_pp__mp20__fresh__job_291805
+  model_name: DiffCSP++
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/jiaor17/DiffCSP-PP
+  code_commit: e82e7ffa7cb2a383bde69b067a343ca137d73e47
+  precision: fp32
+  default_batch_size: 500
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: diffcsp
+  adapter_args:
+    repo_dir: null
+    ckpt_dir: null
+    dataset: mp_20
+    step_lr: 5.0e-06
+    variant: diffcsp_pp
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 2161.6
+    timing_gpu: titan_rtx
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 1405.04
+    peak_gpu_memory_gb: null
+- id: llamat2__mp20__fresh
+  run_name: llamat2__mp20__fresh__job_292927
+  model_name: LLaMat2
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/M3RG-IITD/llamat
+  code_commit: 1dbee74e4c78c47480ac9af43fb1c0110d0746a4
+  precision: mixed
+  default_batch_size: 64
+  min_batch_size: 1
+  max_batch_cap: 512
+  supports_batching: true
+  adapter: hf_causal_lm
+  adapter_args:
+    model_id: m3rg-iitd/llamat-2-cif
+    revision: 896278c804dc0c0dea333e69cb032b83ec972d36
+    peft_adapter_id: m3rg-iitd/llamat-2-cif
+    peft_adapter_revision: 896278c804dc0c0dea333e69cb032b83ec972d36
+    peft_adapter_subfolder: adapter_ckpt
+    quantization: 8bit
+    add_special_tokens:
+      pad_token: '[PAD]'
+      unk_token: <unk>
+    prompt: 'Below is a description of a bulk material. Generate a description of the lengths and angles of the lattice vectors
+      and then the element type and coordinates for each atom within the lattice:
+
+      '
+    do_sample: true
+    temperature: 0.9
+    top_p: 0.9
+    max_new_tokens: 500
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 1013.1
+    timing_gpu: rtx_6000_ada
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 709.17
+    peak_gpu_memory_gb: null
+- id: llamat3__mp20__fresh
+  run_name: llamat3__mp20__fresh__job_292928
+  model_name: LLaMat3
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/M3RG-IITD/llamat
+  code_commit: 1dbee74e4c78c47480ac9af43fb1c0110d0746a4
+  precision: mixed
+  default_batch_size: 64
+  min_batch_size: 1
+  max_batch_cap: 512
+  supports_batching: true
+  adapter: hf_causal_lm
+  adapter_args:
+    model_id: m3rg-iitd/llamat-3-cif
+    revision: 847ed6cebdd4adff1fabe2ead1e04edc301ae63e
+    peft_adapter_id: m3rg-iitd/llamat-3-cif
+    peft_adapter_revision: 847ed6cebdd4adff1fabe2ead1e04edc301ae63e
+    peft_adapter_subfolder: adapter_ckpt
+    quantization: 8bit
+    add_special_tokens:
+      pad_token: '[PAD]'
+      unk_token: <unk>
+    prompt: 'Below is a description of a bulk material. Generate a description of the lengths and angles of the lattice vectors
+      and then the element type and coordinates for each atom within the lattice:
+
+      '
+    do_sample: true
+    temperature: 0.9
+    top_p: 0.9
+    max_new_tokens: 500
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 1000.2
+    timing_gpu: rtx_6000_ada
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 700.14
+    peak_gpu_memory_gb: null
+- id: matra_genoa__mp__fresh
+  run_name: matra_genoa__mp__fresh__job_291799
+  model_name: Matra-Genoa
+  training_set: other
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/ppdebreuck/matra-genoa
+  code_commit: 560cd6d141b92eb34398b4fdcdf9ce0397ec1db0
+  precision: fp32
+  default_batch_size: 16
+  min_batch_size: 1
+  max_batch_cap: 2048
+  supports_batching: true
+  adapter: matra_genoa
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    model_name: Matra-Genoa-MP
+    forward: 150
+    temperature: 0.75
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 117.25
+    timing_gpu: rtx_3090
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 111.387
+    peak_gpu_memory_gb: null
+- id: mattergen__mp20__fresh
+  run_name: mattergen__mp20__fresh__job_291801
+  model_name: MatterGen
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/microsoft/mattergen
+  code_commit: 92423660a8bd70e83679086e88f88596d484dc16
+  precision: fp32
+  default_batch_size: 16
+  min_batch_size: 1
+  max_batch_cap: 1024
+  supports_batching: true
+  adapter: mattergen
+  adapter_args:
+    repo_dir: null
+    pretrained_name: mp_20_base
+    model_path: null
+    sampling_config_name: default
+    diffusion_guidance_factor: 0.0
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 5487.7
+    timing_gpu: rtx_6000_ada
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 8505.935
+    peak_gpu_memory_gb: null
+- id: mattergen_atomreps__alexmp20__fresh
+  run_name: mattergen_atomreps__alexmp20__fresh__job_292335
+  model_name: MatterGen
+  training_set: alex-mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/microsoft/mattergen
+  code_commit: 92423660a8bd70e83679086e88f88596d484dc16
+  precision: fp32
+  default_batch_size: 64
+  min_batch_size: 1
+  max_batch_cap: 1024
+  supports_batching: true
+  adapter: mattergen
+  adapter_args:
+    repo_dir: null
+    pretrained_name: mattergen_base
+    model_path: null
+    sampling_config_name: default
+    diffusion_guidance_factor: 0.0
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: null
+    timing_gpu: null
+    timing_precision: null
+    a100_est_seconds_per_1000: null
+    peak_gpu_memory_gb: null
+- id: miad__mp20__fresh
+  run_name: miad__mp20__fresh__job_291800
+  model_name: MiAD
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/andrey-okhotin/miad
+  code_commit: 946a01cafeba7799f064654b82c4d4656b077e10
+  precision: fp32
+  default_batch_size: 64
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: miad
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    diffusion_steps: 1000
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 1774.6
+    timing_gpu: rtx_3090
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 1685.87
+    peak_gpu_memory_gb: 0.97
+- id: omatg__mp20__fresh
+  run_name: omatg__mp20__fresh__job_291804
+  model_name: OMatG
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/FERMat-ML/OMatG
+  code_commit: fcb9ba2c2cfd70505b0f142a5b3c44944d78e7f0
+  precision: mixed
+  default_batch_size: 512
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: omatg
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    config_path: null
+    integration_time_steps: 840
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 241.9
+    timing_gpu: rtx_6000_ada
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 169.33
+    peak_gpu_memory_gb: 1.44
+- id: orbitol__alexmp20__fresh
+  run_name: orbitol__alexmp20__fresh__job_291798
+  model_name: Orbitol
+  training_set: alex-mp-20
+  sample_source: sampled_own_model
+  public_weights: false
+  code_url: https://github.com/stases/orbitol
+  code_commit: e2dbd730e297d6a444bc3421c032ad5b42fa2a2c
+  precision: mixed
+  default_batch_size: 256
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: orbitol
+  adapter_args:
+    repo_dir: null
+    core_root: null
+    data_home: null
+    ckpt_path: null
+    sample_num_steps: 150
+    S_churn: 60.0
+    sigma_min: 0.002
+    sigma_max: 80.0
+    use_packed: false
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 18.32
+    timing_gpu: rtx_6000_ada
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 12.824
+    peak_gpu_memory_gb: 1.13
+- id: orbitol__mp20__fresh
+  run_name: orbitol__mp20__fresh__job_291799
+  model_name: Orbitol
+  training_set: mp-20
+  sample_source: sampled_own_model
+  public_weights: true
+  code_url: https://github.com/stases/orbitol
+  code_commit: 62ca92e6befc765845ad5c60da3f0f8dccd1a99d
+  precision: mixed
+  default_batch_size: 256
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: orbitol
+  adapter_args:
+    repo_dir: null
+    core_root: null
+    data_home: null
+    ckpt_path: null
+    sample_num_steps: 25
+    S_churn: 10.0
+    sigma_min: 0.01
+    sigma_max: 3.0
+    use_packed: true
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 0.795
+    timing_gpu: rtx_6000_ada
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 0.556
+    peak_gpu_memory_gb: 1.85
+- id: plaidpp__mp20__fresh
+  run_name: plaidpp__mp20__fresh__job_291813
+  model_name: PLaID++
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/andaero/PLaID
+  code_commit: 9ac91f07a263594bbaef1574efbf483a98152f0c
+  precision: mixed
+  default_batch_size: 256
+  min_batch_size: 1
+  max_batch_cap: 1024
+  supports_batching: true
+  adapter: hf_causal_lm
+  adapter_args:
+    model_id: Qwen/Qwen2.5-7B
+    peft_adapter_id: HOPE-Lab-HMC/PLaID
+    peft_adapter_revision: 91f3acacc43bbcc5256f50f1f92badfdcc323094
+    peft_adapter_subfolder: train_dpo
+    quantization: 4bit
+    prompt: 'Below is a description of a bulk material. Generate a description of the lengths and angles of the lattice vectors
+      and then the element type and coordinates for each atom within the lattice:
+
+      '
+    do_sample: true
+    temperature: 1.3
+    top_p: 0.9
+    max_new_tokens: 500
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 137.8
+    timing_gpu: rtx_6000_ada
+    timing_precision: mixed
+    a100_est_seconds_per_1000: 96.46
+    peak_gpu_memory_gb: 15.65
+- id: sgequidiff__mp20__fresh
+  run_name: sgequidiff__mp20__fresh__job_291803
+  model_name: SGEquiDiff
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/rees-c/sgequidiff
+  code_commit: 2231031fdabbf6b372031f3f233f8638922fa91e
+  precision: fp32
+  default_batch_size: 500
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: sgequidiff
+  adapter_args:
+    repo_dir: null
+    ckpt_dir: null
+    load_best_submodules: true
+    temperature: 1.0
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 348.0
+    timing_gpu: rtx_6000_ada
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 539.4
+    peak_gpu_memory_gb: 2.59
+- id: sgfm__mp20__fresh
+  run_name: sgfm__mp20__fresh__job_291798
+  model_name: SGFM
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/omri1348/SGFM
+  code_commit: b6f09d4c591513ce53c58accab238b1d24fcf4cb
+  precision: fp32
+  default_batch_size: 1
+  min_batch_size: 1
+  max_batch_cap: 1024
+  supports_batching: true
+  adapter: sgfm
+  adapter_args:
+    repo_dir: null
+    ckpt_dir: null
+    num_steps: 500
+    slope_k: 3.0
+    slope_x: 5.0
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 2226.99
+    timing_gpu: rtx_6000_ada
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 3451.834
+    peak_gpu_memory_gb: null
+- id: symmcd_retrained__mp20__fresh
+  run_name: symmcd_retrained__mp20__fresh__job_291800
+  model_name: SymmCD
+  training_set: mp-20
+  sample_source: sampled_own_training
+  public_weights: false
+  code_url: https://github.com/sibasmarak/SymmCD
+  code_commit: 56c2166ccfb933a379ddd191c5826387795fa2bc
+  precision: fp32
+  default_batch_size: 128
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: symmcd
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    step_lr: 1.0e-05
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 731.3
+    timing_gpu: titan_rtx
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 475.345
+    peak_gpu_memory_gb: null
+- id: wyformer__mp20__fresh
+  run_name: wyformer__mp20__fresh__job_291797
+  model_name: WyFormer
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/SymmetryAdvantage/WyckoffTransformer
+  code_commit: d54050bf38454e99429f916f7f5723d4228af8fb
+  precision: fp32
+  default_batch_size: 128
+  min_batch_size: 1
+  max_batch_cap: 2048
+  supports_batching: true
+  adapter: wyformer
+  adapter_args:
+    wyformer_repo_dir: null
+    wyformer_model_path: kazeevn/WyFormer-MP20
+    diffcsp_pp_repo_dir: null
+    diffcsp_pp_ckpt_dir: null
+    temperature: 1.0
+    step_lr: 5.0e-06
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 1538.8
+    timing_gpu: rtx_3090
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 1461.86
+    peak_gpu_memory_gb: null
+- id: zatom_1_wd__mp20__fresh
+  run_name: zatom_1_wd__mp20__fresh__job_292334
+  model_name: Zatom-1-WD
+  training_set: mp-20
+  sample_source: sampled_pretrained
+  public_weights: true
+  code_url: https://github.com/Zatom-AI/zatom
+  code_commit: 0d4676571d9958e1bc072fe57144451474d2e3ac
+  precision: fp32
+  default_batch_size: 1000
+  min_batch_size: 1
+  max_batch_cap: 4096
+  supports_batching: true
+  adapter: zatom
+  adapter_args:
+    repo_dir: null
+    ckpt_path: null
+    steps: 100
+    cfg_scale: 0.0
+  python: null
+  baseline_timing:
+    gpu_seconds_per_1000: 38.19
+    timing_gpu: titan_rtx
+    timing_precision: fp32
+    a100_est_seconds_per_1000: 24.823
+    peak_gpu_memory_gb: null
