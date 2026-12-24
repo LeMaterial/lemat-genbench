@@ -27,7 +27,7 @@ from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 from lemat_genbench.v2.cross import cross_matches, cross_unique
 from lemat_genbench.v2.matching import known_matches, matching_pairs
 from lemat_genbench.v2.prototypes import unique_prototypes
-from lemat_genbench.v2.rankings import credited, drift_rate, rule_rate, symmetry_rate
+from lemat_genbench.v2.rankings import credited, rule_rate
 from lemat_genbench.v2.repetition import earlier_matches, uniqueness_curve
 from lemat_genbench.v2.substitution import substitution_matches, substitution_unique
 from lemat_genbench.v2.views import (
@@ -170,12 +170,11 @@ def substitution_free_rate(cross, hits, submitted, ends, e, energy, anyhit, cols
     cols["sf_unresolved"] = unresolved
 
 
-def score(records, config, index, validity, jobs=1, training=None, cross=None):
+def score(records, config, index, validity, jobs=1, cross=None):
     """Per-attempt table, summary counts and rankings, and sample-size curves of one run.
 
     ``index`` is the LeMat-Bulk ``ReferenceIndex``; ``validity(structures)`` gives the endpoints' validity flags.
-    ``training`` (counts over the model's training set: ``n``, ``elements``, ``n_elements`` and ``space_group`` at
-    0.1 Å) enables drift and symmetry. ``cross`` (a ``cross.CrossIndex`` over the same references) enables SF-SUN and ×-SUN.
+    ``cross`` (a ``cross.CrossIndex`` over the same references) enables SF-SUN and ×-SUN.
     """
     n = len(records)
     if not n:
@@ -287,13 +286,6 @@ def score(records, config, index, validity, jobs=1, training=None, cross=None):
     hits = {mode: credited(raw, views, mode) for mode in ("raw", "relaxed")}
     rankings = {"raw": {"sun_msun": 100 * float((raw["sun"] | raw["msun"]).sum()) / n},
                 "relaxed": {"sun_msun": rule_rate(hits["relaxed"], np.ones(n, bool), n)}}
-    if training:
-        elements = [s and {e.symbol for e in s.composition} for s in submitted]
-        groups_at = {"raw": cols["space_group_number_symprec0p1"],
-                     "relaxed": {m: cols[f"relaxed_space_group_number_symprec0p1_{m}"] for m in MODELS}}
-        for mode, h in hits.items():
-            rankings[mode]["sun_msun_drift"] = drift_rate(h, elements, training, n)
-            rankings[mode]["sun_msun_symmetry"] = symmetry_rate(h, groups_at[mode], training, n)
     anyhit = np.logical_or.reduce([h for mode in hits.values() for h in mode.values()])
     if cross is not None:
         cross_rate(cross, hits, submitted, ends, e, energy, anyhit, cols, rankings, n, jobs)

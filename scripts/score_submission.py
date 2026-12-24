@@ -1,9 +1,10 @@
 """Score one submission: relax and score its structures, then write its leaderboard entry.
 
-    uv run scripts/score_submission.py SUBMISSION OUT
+    uv run scripts/score_submission.py SUBMISSION OUT [--training NAME]
 
 SUBMISSION is the uploaded folder, with its manifest.yaml and structures file. OUT receives every file of the run, with
 the leaderboard entry in OUT/bundle. If the run stops, the same command continues from the structures it finished.
+Drift compares the run with the manifest's training_set, or with the training set NAME.
 """
 
 import argparse
@@ -24,6 +25,8 @@ from hf_scoring import (
     write_attempts,
     write_board_fields,
 )
+
+from lemat_genbench.v2.drift import training_sets
 
 
 def prepare(submission, out):
@@ -60,10 +63,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("submission", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--training", choices=training_sets(), help="training set drift compares the run with")
     args = parser.parse_args()
     prepare(args.submission, args.out)
     if problems_of(args.out) != []:
-        run_job(args.out, V2_CONFIG)
+        run_job(args.out, V2_CONFIG, training=args.training)
     if problems := problems_of(args.out):
         raise SystemExit("Finished with problems: " + "; ".join(problems))
     print(f"Leaderboard entry: {args.out / BUNDLE}")
