@@ -189,6 +189,8 @@ def main():
     training = args.training or submission.get("training_set")
     if training in training_sets():
         counts["drift"] = {"training_set": training, **band_tabs(df, training_sets()[training])}
+    else:
+        print(f"No drift: training set {training!r} has no counts; pass --training to pick one", file=sys.stderr)
     summary = {
         **submission,
         "protocol_version": f"lemat-genbench-v2 {CONFIG}", "n_attempts": len(df), **counts,
