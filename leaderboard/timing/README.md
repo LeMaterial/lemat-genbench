@@ -30,23 +30,21 @@ Check the pipeline on any CUDA GPU with the synthetic adapter, which needs only 
 uv run --no-sync python leaderboard/timing/bench.py run \
   --model synthetic_test --adapter synthetic \
   --adapter-args '{"extra_mib_per_sample": 32.0}' \
-  --python .venv/bin/python --precision mixed --warmup 1 --trials 3
+  --python .venv/bin/python --precision mixed --warmup 1 --trials 3 --out-dir /tmp/timing-check
 ```
 
-Find the largest batch size for a catalog model without timing it:
+A catalog model runs with the settings of the board's measurements: its search bounds, granularity, number of timed batches, `adapter_args` and search paths all come from `models.yaml`, with paths under `$TIMING_ROOT` (see [Slurm](#slurm)). Command-line options override them. Find the largest batch size for a catalog model without timing it:
 
 ```sh
-uv run --no-sync python leaderboard/timing/bench.py search \
-  --model chemeleon2__mp20__fresh --python /path/to/chemeleon2-env/bin/python \
-  --adapter-args '{"repo_dir": "/path/to/chemeleon2", "ldm_ckpt_path": "...", "vae_ckpt_path": "..."}'
+TIMING_ROOT=/path/to/timing-work uv run --no-sync python leaderboard/timing/bench.py search \
+  --model chemeleon2__mp20__fresh --python /path/to/chemeleon2-env/bin/python
 ```
 
 Search and time it. `--batch-size` skips the search, and `--also-default-bs` also times the batch size used when the run was sampled:
 
 ```sh
-uv run --no-sync python leaderboard/timing/bench.py run \
-  --model chemeleon2__mp20__fresh --python /path/to/chemeleon2-env/bin/python \
-  --adapter-args '{...}' --warmup 1 --trials 3 --granularity 8 --plateau-pct 3
+TIMING_ROOT=/path/to/timing-work uv run --no-sync python leaderboard/timing/bench.py run \
+  --model chemeleon2__mp20__fresh --python /path/to/chemeleon2-env/bin/python --plateau-pct 3
 ```
 
 Write the report and add the successful runs to the board's file:
@@ -56,7 +54,7 @@ uv run --no-sync python leaderboard/timing/bench.py report \
   --results-dir leaderboard/local/timing --compute-json leaderboard/local/compute.json
 ```
 
-`--compute-json` keys each run by its catalog `run_name`, the name the board knows it by, or by the model id when the catalog has none. It replaces the entries of the runs in the results folder and keeps the others and the existing `_comment`. Each entry holds:
+`--compute-json` keys each run by its catalog `run_name`, the name the board knows it by, and stops without writing if a successful run has none. It replaces the entries of the runs in the results folder and keeps the others. Each entry holds:
 
 | Key | Value |
 | --- | --- |
@@ -76,11 +74,11 @@ Write an adapter in `adapters/` that subclasses `SamplerAdapter` from `adapters/
 --adapter generic_command --adapter-args '{"command": "python sample.py --n {batch_size} --seed {seed} --out {out_dir}"}'
 ```
 
-Then add an entry to `models.yaml` with its `run_name`, adapter, `adapter_args`, precision and batch bounds.
+Then add an entry to `models.yaml` with its `run_name`, adapter, `adapter_args`, precision, batch bounds and, if it needs them, `granularity`, `trials`, `probe_timeout`, `slurm_time` and `env` (extra `PYTHONPATH` or `LD_LIBRARY_PATH` entries, put in front of the inherited ones).
 
 ## Slurm
 
-`slurm_run.sbatch` times one model. Submit it from the repository root with your cluster's partition and account flags, and `MODEL`, `MODEL_PY` and `TIMING_ROOT` in the environment; its header lists the optional settings. `submit_slurm.sh` submits it with the search bounds and `adapter_args` used for the board's measurements, for one or more catalog models (`PARTITION`, `CONSTRAINT` and `ACCOUNT` are optional). Both expect the model repositories, checkpoints and shared extra packages under `$TIMING_ROOT/repos`, `$TIMING_ROOT/ckpts` and `$TIMING_ROOT/hf_deps`. `stage.sh` downloads the public ones at pinned commits. The other checkpoints, including the unpublished `orbitol__alexmp20__fresh` and `symmcd_retrained__mp20__fresh`, are staged by hand at the paths `submit_slurm.sh` names.
+`slurm_run.sbatch` times one model. Submit it from the repository root with your cluster's partition and account flags, and `MODEL`, `MODEL_PY` and `TIMING_ROOT` in the environment; its header lists the optional overrides. `submit_slurm.sh` submits it for one or more catalog models, or `all`, with each model's `slurm_time` (`PARTITION`, `CONSTRAINT` and `ACCOUNT` are optional). Both expect the model repositories, checkpoints and shared extra packages under `$TIMING_ROOT/repos`, `$TIMING_ROOT/ckpts` and `$TIMING_ROOT/hf_deps`. `stage.sh` downloads the public ones at pinned commits. The other checkpoints, including the unpublished `orbitol__alexmp20__fresh` and `symmcd_retrained__mp20__fresh`, are staged by hand at the paths `models.yaml` names.
 
 ```sh
 MODEL_PY=/path/to/env/bin/python TIMING_ROOT=/path/to/timing-work bash leaderboard/timing/stage.sh chemeleon2

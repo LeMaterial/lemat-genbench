@@ -20,6 +20,10 @@ Config keys:
   - wyck_types: int (default 28)
   - top_p: float (default 1.0)
   - temperature: float (default 1.0)
+  - space_group: int (default 225, the most frequent MP-20 space group)
+
+sample_crystal compiles one program per space group (and batch size), so every batch uses the same space group:
+the warmup compiles exactly what the timed trials run.
 """
 
 from __future__ import annotations
@@ -31,9 +35,6 @@ from pathlib import Path
 from typing import Any
 
 from adapters.base import SamplerAdapter
-
-# Representative frequent MP-20 space groups cycled across seeds.
-MP20_SPACEGROUPS = (225, 194, 166, 62, 139, 12, 14, 2, 15, 221, 148, 63)
 
 
 class CrystalFormerAdapter(SamplerAdapter):
@@ -55,6 +56,7 @@ class CrystalFormerAdapter(SamplerAdapter):
         self.wyck_types = int(self.config.get("wyck_types", 28))
         self.top_p = float(self.config.get("top_p", 1.0))
         self.temperature = float(self.config.get("temperature", 1.0))
+        self.space_group = int(self.config.get("space_group", 225))
         self.params = None
         self.transformer = None
         self._sample_crystal = None
@@ -138,7 +140,6 @@ class CrystalFormerAdapter(SamplerAdapter):
 
         assert self.params is not None and self.transformer is not None and self._sample_crystal is not None
         key = jax.random.PRNGKey(int(seed))
-        sg = MP20_SPACEGROUPS[int(seed) % len(MP20_SPACEGROUPS)]
         out = self._sample_crystal(
             key,
             self.transformer,
@@ -149,7 +150,7 @@ class CrystalFormerAdapter(SamplerAdapter):
             self.wyck_types,
             self.kx,
             self.kl,
-            sg,
+            self.space_group,
             None,
             self._atom_mask,
             self.top_p,

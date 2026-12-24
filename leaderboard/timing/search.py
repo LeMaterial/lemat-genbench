@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -64,7 +66,7 @@ def invoke_worker(
         "--precision",
         precision,
         "--gpu-index",
-        str(gpu_index),
+        "0",  # build_worker_env leaves the worker one visible GPU
         "--seed",
         str(seed),
         "--warmup",
@@ -80,21 +82,32 @@ def invoke_worker(
         cmd.extend(["--vram-cap-fraction", str(vram_cap_fraction)])
 
     env = build_worker_env(gpu_index=gpu_index, extra_env=extra_env)
+    # The worker gets its own process group, cleared once it returns or times out, so that the processes it
+    # started cannot keep GPU memory through the next probe.
+    proc = subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
     try:
-        proc = subprocess.run(
-            cmd,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
-        parsed = parse_worker_output(proc.stdout)
-        return proc.returncode, parsed, proc.stdout, proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        stderr = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        stdout, stderr = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc.pid)
+        stdout, stderr = proc.communicate()
         return -1, {"ok": False, "oom": False, "error": f"TimeoutExpired after {timeout_s}s"}, stdout, stderr
+    finally:
+        _kill_group(proc.pid)
+    return proc.returncode, parse_worker_output(stdout), stdout, stderr
+
+
+def _kill_group(pgid: int) -> None:
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def probe_batch_size(

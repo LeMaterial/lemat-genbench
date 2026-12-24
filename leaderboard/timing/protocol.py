@@ -42,6 +42,16 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def visible_gpu_id(gpu_index: int) -> str:
+    """The id nvidia-smi knows the gpu_index-th visible GPU by.
+
+    nvidia-smi ignores CUDA_VISIBLE_DEVICES, so on a shared node, where Slurm may hand out GPU 3, index 0 would
+    read another job's GPU.
+    """
+    visible = [d.strip() for d in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if d.strip()]
+    return visible[gpu_index] if gpu_index < len(visible) else str(gpu_index)
+
+
 def query_nvidia_smi(gpu_index: int = 0) -> dict[str, Any]:
     """Query GPU metadata using nvidia-smi (does not require PyTorch)."""
     fields = [
@@ -57,7 +67,7 @@ def query_nvidia_smi(gpu_index: int = 0) -> dict[str, Any]:
     ]
     cmd = [
         "nvidia-smi",
-        f"--id={gpu_index}",
+        f"--id={visible_gpu_id(gpu_index)}",
         f"--query-gpu={','.join(fields)}",
         "--format=csv,noheader,nounits",
     ]
@@ -122,7 +132,7 @@ class NvidiaSmiMonitor:
     def _run(self) -> None:
         cmd = [
             "nvidia-smi",
-            f"--id={self.gpu_index}",
+            f"--id={visible_gpu_id(self.gpu_index)}",
             "--query-gpu=memory.used,utilization.gpu,power.draw,temperature.gpu",
             "--format=csv,noheader,nounits",
         ]
@@ -338,10 +348,15 @@ def build_worker_env(gpu_index: int = 0, extra_env: dict[str, str] | None = None
     # Respect an existing single-device CUDA_VISIBLE_DEVICES if already pinned,
     # otherwise explicitly pin to gpu_index.
     if "CUDA_VISIBLE_DEVICES" not in env or "," in env["CUDA_VISIBLE_DEVICES"]:
-        env["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
+        env["CUDA_VISIBLE_DEVICES"] = visible_gpu_id(gpu_index)
     env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     env.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
     env["PYTHONUNBUFFERED"] = "1"
-    if extra_env:
-        env.update(extra_env)
+    for key, value in (extra_env or {}).items():
+        # Search paths from the catalog go in front of the inherited ones.
+        env[key] = (
+            f"{value}:{env[key]}"
+            if key in ("PYTHONPATH", "LD_LIBRARY_PATH") and env.get(key)
+            else value
+        )
     return env

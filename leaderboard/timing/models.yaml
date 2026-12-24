@@ -1,8 +1,8 @@
 # Catalog of the generative runs on the LeMat-GenBench leaderboard, for leaderboard/timing/bench.py.
 # run_name is the key the board reads in leaderboard/local/compute.json.
 # baseline_timing is the time recorded with each run when it was sampled, before the unified-GPU re-measurement.
-# Fill `python` (the model environment's interpreter) and the local paths in `adapter_args` before running,
-# or pass them with --python and --adapter-args.
+# The settings are those of the board's L4 measurements. Paths sit under ${TIMING_ROOT}, the folder stage.sh fills;
+# pass the model environment's interpreter with --python (or fill `python`) and other paths with --adapter-args.
 
 schema_version: 1
 models:
@@ -19,11 +19,14 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/adit
   adapter: adit
   adapter_args:
-    repo_dir: null
-    ldm_ckpt_path: null
-    vae_ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/adit
+    ldm_ckpt_path: ${TIMING_ROOT}/ckpts/adit/ldm.ckpt
+    vae_ckpt_path: ${TIMING_ROOT}/ckpts/adit/vae.ckpt
     num_timesteps: 500
     cfg_scale: 2.0
     dataset_idx: 0
@@ -45,14 +48,23 @@ models:
   precision: fp32
   default_batch_size: 16
   min_batch_size: 1
-  max_batch_cap: 256
+  max_batch_cap: 128
   supports_batching: true
+  granularity: 4
+  probe_timeout: 1200
+  slurm_time: 04:00:00
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/alm_deps:${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/mattergen_alm:${TIMING_ROOT}/repos/alm/src:${TIMING_ROOT}/repos/alm/src/alm:${TIMING_ROOT}/repos/alm/src/alm/utils:${TIMING_ROOT}/repos/alm/src/alm/inference:${TIMING_ROOT}/repos/alm/src/alm/eval/lib:${TIMING_ROOT}/repos/alm/src/alm/train
   adapter: alm
   adapter_args:
-    repo_dir: null
+    repo_dir: ${TIMING_ROOT}/repos/alm
     mattergen_pretrained: mattergen_base
     guidance_factor: 0.5
     prompt: __unconditional__
+    mattergen_repo_dir: ${TIMING_ROOT}/repos/mattergen_alm
+    alm_checkpoint: ${TIMING_ROOT}/ckpts/alm/alm-gen
+    atoms_mapper: ${TIMING_ROOT}/ckpts/alm/alm-gen/atoms_mapper.pt
+    attn_implementation: sdpa
   python: null
   baseline_timing:
     gpu_seconds_per_1000: 9397.0
@@ -73,11 +85,15 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/chemeleon-dng
   adapter: chemeleon1
   adapter_args:
-    repo_dir: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/chemeleon-dng
+    ckpt_path: ${TIMING_ROOT}/ckpts/chemeleon_dng/ckpts/chemeleon_dng_alex_mp_20_v0.0.2.ckpt
     task: dng
+    num_atom_distribution: mp-20
   python: null
   baseline_timing:
     gpu_seconds_per_1000: 119.42
@@ -98,11 +114,15 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/chemeleon-dng
   adapter: chemeleon1
   adapter_args:
-    repo_dir: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/chemeleon-dng
+    ckpt_path: ${TIMING_ROOT}/ckpts/chemeleon_dng/ckpts/chemeleon_dng_mp_20_v0.0.2.ckpt
     task: dng
+    num_atom_distribution: mp-20
   python: null
   baseline_timing:
     gpu_seconds_per_1000: 115.55
@@ -123,11 +143,14 @@ models:
   min_batch_size: 1
   max_batch_cap: 8192
   supports_batching: true
+  granularity: 32
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/chemeleon2
   adapter: chemeleon2
   adapter_args:
-    repo_dir: null
-    ldm_ckpt_path: null
-    vae_ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/chemeleon2
+    ldm_ckpt_path: ${TIMING_ROOT}/ckpts/chemeleon2/alex_mp_20/ldm/ldm_rl_dng_tuor5vgd.ckpt
+    vae_ckpt_path: ${TIMING_ROOT}/ckpts/chemeleon2/alex_mp_20/vae/dng_j1jgz9t0_v1.ckpt
     num_atom_distribution: mp-20
     sampler: ddim
     sampling_steps: 50
@@ -152,11 +175,14 @@ models:
   min_batch_size: 1
   max_batch_cap: 8192
   supports_batching: true
+  granularity: 32
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/chemeleon2
   adapter: chemeleon2
   adapter_args:
-    repo_dir: null
-    ldm_ckpt_path: null
-    vae_ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/chemeleon2
+    ldm_ckpt_path: ${TIMING_ROOT}/ckpts/chemeleon2/mp_20/ldm/ldm_rl_dng_xxq3a0mn.ckpt
+    vae_ckpt_path: ${TIMING_ROOT}/ckpts/chemeleon2/mp_20/vae/dng_m4owq4i5_v0.ckpt
     num_atom_distribution: mp-20
     sampler: ddim
     sampling_steps: 50
@@ -181,11 +207,15 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/CrystalFlow:${TIMING_ROOT}/repos/CrystalFlow/scripts
   adapter: crystalflow
   adapter_args:
-    repo_dir: null
-    ckpt_dir: null
+    repo_dir: ${TIMING_ROOT}/repos/CrystalFlow
+    ckpt_dir: ${TIMING_ROOT}/ckpts/crystalflow/ckpt-v1.0.0/DNG-mp-20
     ode_int_steps: 100
+    dataset: mp_20
   python: null
   baseline_timing:
     gpu_seconds_per_1000: 65.8
@@ -206,10 +236,14 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 32
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/jax_deps:${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/CrystalFormer
+    LD_LIBRARY_PATH: ${TIMING_ROOT}/jax_deps/nvidia/cudnn/lib:${TIMING_ROOT}/jax_deps/nvidia/cublas/lib:${TIMING_ROOT}/jax_deps/nvidia/cusolver/lib:${TIMING_ROOT}/jax_deps/nvidia/cusparse/lib:${TIMING_ROOT}/jax_deps/nvidia/cufft/lib
   adapter: crystalformer
   adapter_args:
-    repo_dir: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/CrystalFormer
+    ckpt_path: ${TIMING_ROOT}/ckpts/crystalformer/mp20/epoch_009800.pkl
     Nf: 5
     Kx: 16
     Kl: 4
@@ -238,17 +272,19 @@ models:
   sample_source: sampled_own_model
   public_weights: true
   code_url: https://github.com/joshrosie/crystalite
-  code_commit: 79b430d3b5655f39bfa952bf136b2b6b860f7f58 (git archive at <data>/symgen_samples/repos/crystalite_m0_79b430d,
-    with data/mp20/raw CSVs copied from the main checkout)
+  code_commit: 79b430d3b5655f39bfa952bf136b2b6b860f7f58
   precision: mixed
   default_batch_size: 128
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/crystalite
   adapter: crystalite
   adapter_args:
-    repo_dir: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/crystalite
+    ckpt_path: ${TIMING_ROOT}/ckpts/crystalite/best.pt
     data_root: null
     dataset_name: mp20
     nmax: 20
@@ -272,12 +308,17 @@ models:
   precision: mixed
   default_batch_size: 1
   min_batch_size: 1
-  max_batch_cap: 1024
+  max_batch_cap: 256
   supports_batching: true
+  granularity: 8
+  probe_timeout: 900
+  slurm_time: 03:00:00
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps
   adapter: crystallm
   adapter_args:
-    repo_dir: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/CrystaLLM
+    ckpt_path: ${TIMING_ROOT}/ckpts/crystallm_mp_20_large/cif_model_mp_20_large/ckpt.pt
     prompt: data_
     temperature: 0.7
     top_k: 30
@@ -303,6 +344,10 @@ models:
   min_batch_size: 1
   max_batch_cap: 1024
   supports_batching: true
+  granularity: 8
+  trials: 5
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps
   adapter: hf_causal_lm
   adapter_args:
     model_id: c-bone/CrystaLLM-pi_alex_mp_20_base
@@ -344,6 +389,10 @@ models:
   min_batch_size: 1
   max_batch_cap: 1024
   supports_batching: true
+  granularity: 8
+  trials: 5
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps
   adapter: hf_causal_lm
   adapter_args:
     model_id: c-bone/CrystaLLM-pi_mp_20_base
@@ -385,10 +434,13 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/DiffCSP:${TIMING_ROOT}/repos/DiffCSP/scripts
   adapter: diffcsp
   adapter_args:
-    repo_dir: null
-    ckpt_dir: null
+    repo_dir: ${TIMING_ROOT}/repos/DiffCSP
+    ckpt_dir: ${TIMING_ROOT}/ckpts/diffcsp
     dataset: mp_20
     step_lr: 5.0e-06
     variant: diffcsp
@@ -412,10 +464,13 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/DiffCSP-PP:${TIMING_ROOT}/repos/DiffCSP-PP/scripts
   adapter: diffcsp
   adapter_args:
-    repo_dir: null
-    ckpt_dir: null
+    repo_dir: ${TIMING_ROOT}/repos/DiffCSP-PP
+    ckpt_dir: ${TIMING_ROOT}/ckpts/diffcsp_pp/mp_gen
     dataset: mp_20
     step_lr: 5.0e-06
     variant: diffcsp_pp
@@ -437,8 +492,13 @@ models:
   precision: mixed
   default_batch_size: 64
   min_batch_size: 1
-  max_batch_cap: 512
+  max_batch_cap: 256
   supports_batching: true
+  granularity: 4
+  probe_timeout: 900
+  slurm_time: 03:00:00
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps
   adapter: hf_causal_lm
   adapter_args:
     model_id: m3rg-iitd/llamat-2-cif
@@ -476,8 +536,13 @@ models:
   precision: mixed
   default_batch_size: 64
   min_batch_size: 1
-  max_batch_cap: 512
+  max_batch_cap: 256
   supports_batching: true
+  granularity: 4
+  probe_timeout: 900
+  slurm_time: 03:00:00
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps
   adapter: hf_causal_lm
   adapter_args:
     model_id: m3rg-iitd/llamat-3-cif
@@ -517,10 +582,14 @@ models:
   min_batch_size: 1
   max_batch_cap: 2048
   supports_batching: true
+  granularity: 8
+  trials: 5
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps
   adapter: matra_genoa
   adapter_args:
-    repo_dir: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/matra-genoa
+    ckpt_path: ${TIMING_ROOT}/ckpts/matraMP.ckpt
     model_name: Matra-Genoa-MP
     forward: 150
     temperature: 0.75
@@ -542,13 +611,18 @@ models:
   precision: fp32
   default_batch_size: 16
   min_batch_size: 1
-  max_batch_cap: 1024
+  max_batch_cap: 512
   supports_batching: true
+  granularity: 8
+  probe_timeout: 900
+  slurm_time: 03:00:00
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/mattergen
   adapter: mattergen
   adapter_args:
-    repo_dir: null
+    repo_dir: ${TIMING_ROOT}/repos/mattergen
     pretrained_name: mp_20_base
-    model_path: null
+    model_path: ${TIMING_ROOT}/ckpts/mattergen/mp_20_base
     sampling_config_name: default
     diffusion_guidance_factor: 0.0
   python: null
@@ -569,13 +643,18 @@ models:
   precision: fp32
   default_batch_size: 64
   min_batch_size: 1
-  max_batch_cap: 1024
+  max_batch_cap: 512
   supports_batching: true
+  granularity: 8
+  probe_timeout: 900
+  slurm_time: 03:00:00
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/mattergen
   adapter: mattergen
   adapter_args:
-    repo_dir: null
+    repo_dir: ${TIMING_ROOT}/repos/mattergen
     pretrained_name: mattergen_base
-    model_path: null
+    model_path: ${TIMING_ROOT}/ckpts/mattergen/mattergen_base
     sampling_config_name: default
     diffusion_guidance_factor: 0.0
   python: null
@@ -596,12 +675,16 @@ models:
   precision: fp32
   default_batch_size: 64
   min_batch_size: 1
-  max_batch_cap: 4096
+  max_batch_cap: 2048
   supports_batching: true
+  granularity: 16
+  probe_timeout: 900
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/miad/lib:${TIMING_ROOT}/repos/miad
   adapter: miad
   adapter_args:
-    repo_dir: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/miad
+    ckpt_path: ${TIMING_ROOT}/ckpts/miad/miad_mp20_epoch8000.pt
     diffusion_steps: 1000
   python: null
   baseline_timing:
@@ -623,11 +706,14 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/OMatG
   adapter: omatg
   adapter_args:
-    repo_dir: null
-    ckpt_path: null
-    config_path: null
+    repo_dir: ${TIMING_ROOT}/repos/OMatG
+    ckpt_path: ${TIMING_ROOT}/ckpts/omatg/checkpoint.ckpt
+    config_path: ${TIMING_ROOT}/ckpts/omatg/train.yaml
     integration_time_steps: 840
   python: null
   baseline_timing:
@@ -649,12 +735,15 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 32
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/orbitol
   adapter: orbitol
   adapter_args:
-    repo_dir: null
-    core_root: null
-    data_home: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/orbitol
+    core_root: ${TIMING_ROOT}/repos/crystalite_03603fe
+    data_home: ${TIMING_ROOT}/ckpts/orbitol
+    ckpt_path: ${TIMING_ROOT}/ckpts/orbitol/checkpoints/mp20_x_postper_2500k/step_1500000.pt
     sample_num_steps: 150
     S_churn: 60.0
     sigma_min: 0.002
@@ -680,17 +769,20 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 32
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/orbitol
   adapter: orbitol
   adapter_args:
-    repo_dir: null
-    core_root: null
-    data_home: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/orbitol
+    core_root: ${TIMING_ROOT}/repos/crystalite_03603fe
+    data_home: ${TIMING_ROOT}/ckpts/orbitol
+    ckpt_path: ${TIMING_ROOT}/ckpts/orbitol/checkpoints/mp20_x_postper_2500k/step_1500000.pt
     sample_num_steps: 25
     S_churn: 10.0
     sigma_min: 0.01
     sigma_max: 3.0
-    use_packed: true
+    use_packed: false
   python: null
   baseline_timing:
     gpu_seconds_per_1000: 0.795
@@ -709,8 +801,13 @@ models:
   precision: mixed
   default_batch_size: 256
   min_batch_size: 1
-  max_batch_cap: 1024
+  max_batch_cap: 512
   supports_batching: true
+  granularity: 8
+  probe_timeout: 900
+  slurm_time: 03:00:00
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps
   adapter: hf_causal_lm
   adapter_args:
     model_id: Qwen/Qwen2.5-7B
@@ -746,10 +843,13 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/sgequidiff/src:${TIMING_ROOT}/repos/sgequidiff/scripts:${TIMING_ROOT}/repos/sgequidiff
   adapter: sgequidiff
   adapter_args:
-    repo_dir: null
-    ckpt_dir: null
+    repo_dir: ${TIMING_ROOT}/repos/sgequidiff
+    ckpt_dir: ${TIMING_ROOT}/ckpts/sgequidiff
     load_best_submodules: true
     temperature: 1.0
   python: null
@@ -770,12 +870,16 @@ models:
   precision: fp32
   default_batch_size: 1
   min_batch_size: 1
-  max_batch_cap: 1024
+  max_batch_cap: 1
   supports_batching: true
+  granularity: 1
+  trials: 10
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/SGFM/src:${TIMING_ROOT}/repos/SGFM
   adapter: sgfm
   adapter_args:
-    repo_dir: null
-    ckpt_dir: null
+    repo_dir: ${TIMING_ROOT}/repos/SGFM
+    ckpt_dir: ${TIMING_ROOT}/ckpts/sgfm
     num_steps: 500
     slope_k: 3.0
     slope_x: 5.0
@@ -799,9 +903,14 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  probe_timeout: 900
+  slurm_time: 03:00:00
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/SymmCD:${TIMING_ROOT}/repos/SymmCD/scripts
   adapter: symmcd
   adapter_args:
-    repo_dir: null
+    repo_dir: ${TIMING_ROOT}/repos/SymmCD
     ckpt_path: null
     step_lr: 1.0e-05
   python: null
@@ -822,16 +931,22 @@ models:
   precision: fp32
   default_batch_size: 128
   min_batch_size: 1
-  max_batch_cap: 2048
+  max_batch_cap: 256
   supports_batching: true
+  granularity: 16
+  probe_timeout: 900
+  slurm_time: 03:00:00
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/WyckoffTransformer/src:${TIMING_ROOT}/repos/DiffCSP-PP:${TIMING_ROOT}/repos/DiffCSP-PP/scripts
   adapter: wyformer
   adapter_args:
-    wyformer_repo_dir: null
+    wyformer_repo_dir: ${TIMING_ROOT}/repos/WyckoffTransformer
     wyformer_model_path: kazeevn/WyFormer-MP20
-    diffcsp_pp_repo_dir: null
-    diffcsp_pp_ckpt_dir: null
+    diffcsp_pp_repo_dir: ${TIMING_ROOT}/repos/DiffCSP-PP
+    diffcsp_pp_ckpt_dir: ${TIMING_ROOT}/ckpts/diffcsp_pp/mp_csp
     temperature: 1.0
-    step_lr: 5.0e-06
+    step_lr: 1.0e-05
+    gene_device: cpu
   python: null
   baseline_timing:
     gpu_seconds_per_1000: 1538.8
@@ -852,10 +967,13 @@ models:
   min_batch_size: 1
   max_batch_cap: 4096
   supports_batching: true
+  granularity: 16
+  env:
+    PYTHONPATH: ${TIMING_ROOT}/hf_deps:${TIMING_ROOT}/repos/zatom
   adapter: zatom
   adapter_args:
-    repo_dir: null
-    ckpt_path: null
+    repo_dir: ${TIMING_ROOT}/repos/zatom
+    ckpt_path: ${TIMING_ROOT}/ckpts/zatom/zatom_1_wd_joint_pretraining_paper_weights.ckpt
     steps: 100
     cfg_scale: 0.0
   python: null

@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import bench
+import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -36,7 +37,10 @@ def test_report_writes_the_compute_json_the_board_reads(tmp_path, monkeypatch):
     ):
         (results / f"{rec['model_id']}.json").write_text(json.dumps(rec))
     catalog = tmp_path / "models.yaml"
-    catalog.write_text(yaml.safe_dump({"models": [{"id": "torch_model", "run_name": "torch_model__job_1"}]}))
+    catalog.write_text(yaml.safe_dump({"models": [
+        {"id": "torch_model", "run_name": "torch_model__job_1"},
+        {"id": "jax_model", "run_name": "jax_model__job_3"},
+    ]}))
     compute = tmp_path / "compute.json"
     compute.write_text(json.dumps({"_comment": "kept", "other__job_2": {"gpu_seconds_per_1000": 1.0}}))
 
@@ -44,10 +48,10 @@ def test_report_writes_the_compute_json_the_board_reads(tmp_path, monkeypatch):
 
     written = json.loads(compute.read_text())
     assert written == {
-        "_comment": "kept",
+        "_comment": bench.COMPUTE_COMMENT,
         "other__job_2": {"gpu_seconds_per_1000": 1.0},
         "torch_model__job_1": {"gpu": "NVIDIA L4", "gpu_seconds_per_1000": 360.0, "precision": "mixed", "batch_size": 480, "peak_vram_gb": 1.14},
-        "jax_model": {"gpu": "NVIDIA L4", "gpu_seconds_per_1000": 12.12, "precision": "mixed", "batch_size": 3872, "peak_vram_gb": 8.93},
+        "jax_model__job_3": {"gpu": "NVIDIA L4", "gpu_seconds_per_1000": 12.12, "precision": "mixed", "batch_size": 3872, "peak_vram_gb": 8.93},
     }
 
     monkeypatch.setattr(build_data, "COMPUTE", compute)
@@ -73,3 +77,20 @@ def test_report_writes_the_compute_json_the_board_reads(tmp_path, monkeypatch):
         "peak_vram_gb": 1.14,
     }
     assert run["modes"]["raw"]["values"]["gpu_hours_per_sun"] == 0.5
+
+
+def test_report_refuses_runs_without_a_run_name(tmp_path):
+    results = tmp_path / "results"
+    results.mkdir()
+    (results / "torch_model.json").write_text(
+        json.dumps(result("torch_model", 360.0, 480, 1.0, 1.0))
+    )
+    catalog = tmp_path / "models.yaml"
+    catalog.write_text(yaml.safe_dump({"models": [{"id": "torch_model"}]}))
+    compute = tmp_path / "compute.json"
+    args = ["report", "--results-dir", str(results), "--compute-json", str(compute)]
+    with pytest.raises(SystemExit, match="torch_model"):
+        bench.main(["--catalog", str(catalog), *args])
+    with pytest.raises(SystemExit, match="Catalog does not exist"):
+        bench.main(["--catalog", str(tmp_path / "nope.yaml"), *args])
+    assert not compute.exists()

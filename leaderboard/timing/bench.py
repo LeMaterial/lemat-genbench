@@ -16,6 +16,8 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -37,7 +39,7 @@ COMPUTE_COMMENT = (
 
 def load_catalog(path: Path) -> dict[str, Any]:
     if not path.is_file():
-        return {"models": []}
+        raise SystemExit(f"Catalog does not exist: {path}")
     return yaml.safe_load(path.read_text("utf-8")) or {"models": []}
 
 
@@ -136,6 +138,23 @@ def _resolve_run_spec(args: argparse.Namespace, catalog: dict[str, Any]) -> dict
     adapter_args = dict(entry.get("adapter_args") or {})
     if args.adapter_args:
         adapter_args.update(json.loads(args.adapter_args))
+    # Catalog paths are written under ${TIMING_ROOT}, the folder stage.sh fills.
+    adapter_args = {
+        k: os.path.expandvars(v) if isinstance(v, str) else v
+        for k, v in adapter_args.items()
+    }
+    extra_env = {
+        k: os.path.expandvars(str(v)) for k, v in (entry.get("env") or {}).items()
+    }
+    strings = [
+        v for v in [*adapter_args.values(), *extra_env.values()] if isinstance(v, str)
+    ]
+    if unset := sorted(
+        {name for v in strings for name in re.findall(r"\$\{(\w+)\}", v)}
+    ):
+        raise SystemExit(
+            f"Set {', '.join(unset)}: the catalog entry for {args.model!r} uses it in its paths"
+        )
 
     if args.precision == "auto":
         precision = entry.get("precision") or "fp32"
@@ -149,6 +168,7 @@ def _resolve_run_spec(args: argparse.Namespace, catalog: dict[str, Any]) -> dict
     default_bs = entry.get("default_batch_size")
     if entry.get("supports_batching") is False and args.max_bs is None:
         max_bs = min_bs
+    trials = getattr(args, "trials", None)
 
     return {
         "model_id": args.model,
@@ -161,7 +181,10 @@ def _resolve_run_spec(args: argparse.Namespace, catalog: dict[str, Any]) -> dict
         "start_bs": int(start_bs) if start_bs is not None else None,
         "max_bs": max_bs,
         "default_bs": int(default_bs) if isinstance(default_bs, int) else None,
-        "extra_env": dict(entry.get("env") or {}),
+        "extra_env": extra_env,
+        "granularity": args.granularity or int(entry.get("granularity", 1)),
+        "probe_timeout": args.probe_timeout or int(entry.get("probe_timeout", 600)),
+        "trials": trials or int(entry.get("trials", 3)),
     }
 
 
@@ -203,14 +226,14 @@ def cmd_search(args: argparse.Namespace) -> int:
         min_bs=spec["min_bs"],
         start_bs=spec["start_bs"],
         max_bs=spec["max_bs"],
-        granularity=args.granularity,
+        granularity=spec["granularity"],
         rel_tol=args.rel_tol,
         safety_factor=args.safety_factor,
         vram_cap_fraction=args.vram_cap_fraction,
         plateau_pct=args.plateau_pct,
         gpu_index=args.gpu_index,
         seed=args.seed,
-        timeout_s=args.probe_timeout,
+        timeout_s=spec["probe_timeout"],
         extra_env=spec["extra_env"],
     )
     print(json.dumps({"model_id": spec["model_id"], "gpu": gpu_info, "search": res.to_dict()}, indent=2))
@@ -242,14 +265,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             min_bs=spec["min_bs"],
             start_bs=spec["start_bs"],
             max_bs=spec["max_bs"],
-            granularity=args.granularity,
+            granularity=spec["granularity"],
             rel_tol=args.rel_tol,
             safety_factor=args.safety_factor,
             vram_cap_fraction=args.vram_cap_fraction,
             plateau_pct=args.plateau_pct,
             gpu_index=args.gpu_index,
             seed=args.seed,
-            timeout_s=args.probe_timeout,
+            timeout_s=spec["probe_timeout"],
             extra_env=spec["extra_env"],
         )
         search_dict = sres.to_dict()
@@ -286,7 +309,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         gpu_index=args.gpu_index,
         seed=args.seed,
         warmup=args.warmup,
-        trials=args.trials,
+        trials=spec["trials"],
         min_samples=args.min_samples,
         max_total_seconds=args.max_total_seconds,
         vram_cap_fraction=args.vram_cap_fraction,
@@ -310,7 +333,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             gpu_index=args.gpu_index,
             seed=args.seed + 5000,
             warmup=args.warmup,
-            trials=args.trials,
+            trials=spec["trials"],
             min_samples=0,
             max_total_seconds=args.max_total_seconds,
             vram_cap_fraction=args.vram_cap_fraction,
@@ -514,15 +537,24 @@ def generate_report(results_dir: Path) -> dict[str, Any]:
 
 def write_compute_json(rows: list[dict[str, Any]], catalog: dict[str, Any], path: Path) -> int:
     """Merge successful rows into the leaderboard's compute.json, keyed by the catalog's run_name."""
+    rows = [
+        r
+        for r in rows
+        if r["status"] == "ok" and r["seconds_per_1000_mean"] is not None
+    ]
+    # The board matches entries by run_name: one written under another key would be ignored without a word.
+    names = {
+        r["model_id"]: (find_model_entry(catalog, r["model_id"]) or {}).get("run_name")
+        for r in rows
+    }
+    if missing := sorted(k for k, v in names.items() if not v):
+        raise SystemExit(f"No run_name in the catalog for: {', '.join(missing)}")
     compute = json.loads(path.read_text("utf-8")) if path.is_file() else {}
-    compute.setdefault("_comment", COMPUTE_COMMENT)
+    compute["_comment"] = COMPUTE_COMMENT
     n = 0
     for r in rows:
-        if r["status"] != "ok" or r["seconds_per_1000_mean"] is None:
-            continue
-        entry = find_model_entry(catalog, r["model_id"]) or {}
         peak = r["peak_alloc_gb"] or r["peak_nvidia_smi_gb"]
-        compute[entry.get("run_name") or r["model_id"]] = {
+        compute[names[r["model_id"]]] = {
             "gpu": r["gpu"],
             "gpu_seconds_per_1000": round(r["seconds_per_1000_mean"], 2),
             "precision": r["precision"],
@@ -571,7 +603,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--min-bs", type=int, default=None)
         p.add_argument("--start-bs", type=int, default=None)
         p.add_argument("--max-bs", type=int, default=None)
-        p.add_argument("--granularity", type=int, default=1, help="Batch size step granularity")
+        p.add_argument("--granularity", type=int, help="Batch size step granularity (default: catalog, else 1)")
         p.add_argument("--rel-tol", type=float, default=0.05, help="Relative binary search stop tolerance")
         p.add_argument("--safety-factor", type=float, default=0.95, help="Headroom multiplier on max_batch_size")
         p.add_argument("--vram-cap-fraction", type=float, default=0.95, help="Max fraction of total VRAM allowed")
@@ -581,7 +613,11 @@ def build_parser() -> argparse.ArgumentParser:
             default=None,
             help="Optional early-stop threshold: halt exponential ramp once doubling BS improves samples/s by < pct%%",
         )
-        p.add_argument("--probe-timeout", type=int, default=300)
+        p.add_argument(
+            "--probe-timeout",
+            type=int,
+            help="Seconds per probe (default: catalog, else 600)",
+        )
 
     p_search = sub.add_parser("search", help="Find max batch size for one model")
     _add_common_exec_args(p_search)
@@ -591,7 +627,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_exec_args(p_run)
     p_run.add_argument("--batch-size", type=int, default=None, help="Skip search and benchmark this exact batch size")
     p_run.add_argument("--warmup", type=int, default=1, help="Number of warmup batches (excluded from timing)")
-    p_run.add_argument("--trials", type=int, default=5, help="Number of timed sampling batches")
+    p_run.add_argument("--trials", type=int, help="Number of timed sampling batches (default: catalog, else 3)")
     p_run.add_argument("--min-samples", type=int, default=0, help="Keep running trials until at least N samples are generated")
     p_run.add_argument("--max-total-seconds", type=float, default=0.0, help="Soft wall-clock cap after --trials are met")
     p_run.add_argument("--bench-timeout", type=int, default=4500)
