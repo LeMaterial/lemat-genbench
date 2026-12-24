@@ -162,7 +162,7 @@ class BaseMLIPCalculator(ABC):
         # Relax structure
         # dyn = FIRE(FrechetCellFilter(atoms), logfile=None)
         dyn = BFGSLineSearch(FrechetCellFilter(atoms), logfile=None)
-        dyn.run(fmax=fmax, steps=steps)
+        converged = dyn.run(fmax=fmax, steps=steps)
 
         # Get final results
         final_energy = atoms.get_potential_energy()
@@ -174,7 +174,10 @@ class BaseMLIPCalculator(ABC):
         result = CalculationResult(
             energy=final_energy,
             forces=final_forces,
-            metadata={"relaxation_steps": dyn.get_number_of_steps()},
+            metadata={
+                "relaxation_steps": dyn.get_number_of_steps(),
+                "relaxation_converged": bool(converged),
+            },
         )
 
         return final_structure, result

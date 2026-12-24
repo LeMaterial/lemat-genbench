@@ -1,0 +1,14 @@
+node_modules/
+__pycache__/
+.pytest_cache/
+site/data/
+v2_runs/
+.ruff_cache/
+structure_types.json.gz
+/primitive_sites_cache.json.gz
+/materialite_samples_v1/
+/local/
+/compute.json
+/models.json
+/training_sets.json
+/primitive_sites.json.gz

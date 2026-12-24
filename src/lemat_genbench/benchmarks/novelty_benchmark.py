@@ -33,6 +33,7 @@ class NoveltyBenchmark(BaseBenchmark):
         description: str | None = None,
         metadata: Dict[str, Any] | None = None,
         n_jobs: int = 1,
+        use_reference_index: bool = False,
     ):
         """Initialize the novelty benchmark.
 
@@ -42,6 +43,8 @@ class NoveltyBenchmark(BaseBenchmark):
             HuggingFace dataset name to use as reference for known materials.
         reference_config : str, default="compatible_pbe"
             Configuration/subset of the reference dataset to use.
+        use_reference_index : bool, default=False
+            Opt into composition-indexed matching; the default uses upstream matching.
         fingerprint_method : str, default="bawl"
             Method to use for structure fingerprinting.
         cache_reference : bool, default=True
@@ -67,6 +70,7 @@ class NoveltyBenchmark(BaseBenchmark):
             reference_dataset=reference_dataset,
             reference_config=reference_config,
             fingerprint_method=fingerprint_method,
+            use_reference_index=use_reference_index,
             cache_reference=cache_reference,
             max_reference_size=max_reference_size,
             n_jobs=n_jobs,

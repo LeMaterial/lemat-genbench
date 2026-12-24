@@ -35,6 +35,7 @@ from lemat_genbench.metrics.base import MetricConfig
 from lemat_genbench.utils.diversity_utils import (
     compute_packing_factor,
     compute_vendi_score_with_uncertainty,
+    primitive_site_count,
 )
 from lemat_genbench.utils.logging import logger
 
@@ -912,7 +913,7 @@ class SiteNumberComponentMetric(BaseMetric):
 
         """
         try:
-            number_of_sites_in_structure = len(structure.sites)
+            number_of_sites_in_structure = primitive_site_count(structure)
             site_number_histogram[number_of_sites_in_structure] += 1
 
             return number_of_sites_in_structure

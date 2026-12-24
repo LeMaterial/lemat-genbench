@@ -1,6 +1,7 @@
 import numpy as np
 from pymatgen.analysis.molecule_structure_comparator import CovalentRadius
 from pymatgen.core.structure import Structure
+from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
 from lemat_genbench.utils.oxidation_state import (
     get_inequivalent_site_info,
@@ -59,6 +60,31 @@ def compute_vendi_score_with_uncertainty(site_number) -> dict[str, float]:
         "entropy_variance": entropy_variance,
         "entropy_std": entropy_std,
     }
+
+
+def primitive_site_count(structure: Structure, symprec: float = 0.1) -> int:
+    """
+    Number of sites in the primitive cell, so a crystal counts the same whether it is
+    written in its conventional or its primitive cell.
+
+    Parameters
+    ----------
+    structure : Structure
+        A pymatgen Structure object, in any cell setting.
+    symprec : float, default=0.1
+        Symmetry tolerance in Å, the one of the space-group metrics.
+
+    Returns
+    -------
+    int
+        Sites in the primitive cell, or in the cell as given when spglib finds no symmetry.
+    """
+    try:
+        return len(
+            SpacegroupAnalyzer(structure, symprec=symprec).find_primitive() or structure
+        )
+    except ValueError:
+        return len(structure)
 
 
 def compute_packing_factor(structure: Structure) -> float:

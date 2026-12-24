@@ -16,6 +16,17 @@ try:
         PymatgenStructureSimilarity,
     )
     STRUCTURE_MATCHER_AVAILABLE = True
+
+    class DisorderAwareSimilarity(PymatgenStructureSimilarity):
+        """pymatgen's matcher, where orderings of interchangeable elements also match."""
+
+        def is_equivalent(self, structure1, structure2, threshold=None):
+            from lemat_genbench.metrics.sun_variants import mixed_fit
+
+            return super().is_equivalent(
+                structure1, structure2, threshold
+            ) or mixed_fit(structure1, structure2)
+
 except ImportError:
     STRUCTURE_MATCHER_AVAILABLE = False
 
@@ -29,7 +40,7 @@ def get_fingerprinter(fingerprint_method: str) -> Any:
         Method to use for structure fingerprinting.
         Supported methods:
         - "bawl", "short-bawl": BAWL fingerprinting
-        - "structure-matcher": Pymatgen structure similarity (if available)
+        - "structure-matcher": Pymatgen structure similarity, aware of disorder (if available)
         - "pdd": Pointwise Distance Distribution similarity (if available)
 
     Returns
@@ -63,7 +74,7 @@ def get_fingerprinter(fingerprint_method: str) -> Any:
                 "PymatgenStructureSimilarity is not available. "
                 "Please check your material-hasher installation."
             )
-        return PymatgenStructureSimilarity(tolerance=0.1)
+        return DisorderAwareSimilarity(tolerance=0.1)
     elif fingerprint_method.lower() == "pdd":
         if not PDD_AVAILABLE:
             raise ImportError(

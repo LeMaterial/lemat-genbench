@@ -138,6 +138,11 @@ class DistributionBenchmark(BaseBenchmark):
         JSDistance_results = evaluator_results.get("JSDistance")
         if JSDistance_results:
             final_scores["JSDistance"] = JSDistance_results.get("combined_value")
+            # JSDistance is the mean of one distance per property; keep each one too.
+            js = JSDistance_results.get("metric_results", {}).get("JSDistance")
+            for prop, value in (js.metrics.items() if js else ()):
+                if prop != "Average_Jensen_Shannon_Distance":
+                    final_scores[f"JSDistance_{prop}"] = safe_float(value)
 
         # Extract MMD results
         MMD_results = evaluator_results.get("MMD")

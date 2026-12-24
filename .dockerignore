@@ -1,0 +1,11 @@
+# Only what the dashboard runs and what it syncs to the cluster.
+*
+!assets/
+!scripts/
+!src/
+!.gitignore
+!.python-version
+!README.md
+!pyproject.toml
+!uv.lock
+**/__pycache__

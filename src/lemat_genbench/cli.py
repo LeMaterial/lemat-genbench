@@ -61,17 +61,6 @@ def load_benchmark_config(config_name: str) -> dict:
             config_name = f"{config_name}.yaml"
         config_path = CONFIGS_DIR / config_name
 
-    # If config doesn't exist but it's the example config, create it
-    if not config_path.exists() and config_path.name == "example.yaml":
-        example_config = {
-            "type": "example",
-            "quality_weight": 0.4,
-            "diversity_weight": 0.4,
-            "novelty_weight": 0.2,
-        }
-        with open(config_path, "w") as f:
-            yaml.dump(example_config, f, default_flow_style=False)
-
     # If config doesn't exist but it's the validity config, create it
     if not config_path.exists() and config_path.name == "validity.yaml":
         validity_config = {
