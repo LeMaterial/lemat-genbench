@@ -18,7 +18,7 @@ on the local preview. The operator's inputs and caches go in
 | Optional input under `leaderboard/local/` | Purpose |
 | --- | --- |
 | `models.json` | Curated model metadata |
-| `compute.json` | Per-run compute measurements |
+| `compute.json` | Per-run compute measurements, written by `timing/bench.py report --compute-json` (see [`timing/README.md`](timing/README.md)) |
 | `training_sets.json` | Reference distributions created by `build_training_sets.py` |
 | `primitive_sites.json.gz` | Seed cache for primitive-cell counts |
 | `v2_runs/<submission_id>/` | Scored submissions: the `bundle` folder that `scripts/score_submission.py` writes |
